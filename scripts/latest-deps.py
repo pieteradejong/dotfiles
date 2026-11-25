@@ -8,7 +8,13 @@ The exact pins stay as they are. For each project in scope this script:
   3. bumps every npm and PyPI pin to latest stable (template-versions.py's rules and holds:
      @types/node follows .nvmrc, Expo follows npm latest, D78), sets up again, runs ./test.sh again
   4. if that fails and there are majors, starts over with the patch/minor bumps only
-  5. deletes the clone
+  5. deletes the clone (retrying while a left-over process still writes into it; a clone that
+     never settles is moved to LATEST_DEPS_CACHE/.trash, which the next run clears)
+Each tested clone also gets its known vulnerabilities counted, as pinned and with the bumps that
+passed, by osv-scanner against its OFFLINE database (D92): the report's Vulns column ("43→0"),
+and a --summary WARN naming the projects whose tested bump clears some. No osv-scanner or no
+offline database: the column stays blank and nothing else changes. A project whose run raises
+an unexpected exception gets an `error` verdict; the run goes on and still writes its report.
 Then the Expo phase (D78; skip it with --no-expo, run only it with --expo-only). Every Expo app
 in scope (a package.json that lists expo, at the root or up to two levels down, e.g.
 mobile/ or apps/mobile/), plus the extra repos in LATEST_DEPS_EXPO_EXTRA, goes to the latest
@@ -73,11 +79,14 @@ Env:    PROJECTS_ROOT (~/dev/projects) · LATEST_DEPS_OWNER (pieteradejong; comm
         DNT_REGISTER (…/private/registers/do-not-touch.md; required)
         LATEST_DEPS_CMD_TIMEOUT seconds per command (900) · LATEST_DEPS_BUDGET seconds for the
         whole run (14400) · NVM_DIR (~/.nvm) · TODAY YYYY-MM-DD
+        LATEST_DEPS_WIPE_DELAYS seconds between clone-delete retries ("0.2 0.5 1 2 4")
+        LATEST_DEPS_OSV_TIMEOUT seconds per osv-scanner call (120) · LATEST_DEPS_OSV (osv-scanner)
         NPM_REGISTRY, PYPI_URL, JSDELIVR_URL as in template-versions.py (file:// = fixtures)
 """
 
 import concurrent.futures as cf
 import datetime as dt
+import errno
 import importlib.util
 import json
 import os
@@ -349,10 +358,97 @@ def _rm_readonly(func, path, _exc):
     func(path)
 
 
+# A process a test run leaves behind (a watcher, an npm child) can still be writing into the
+# clone, so rmtree fails with ENOTEMPTY (two 2026-11 runs died in a clone's node_modules).
+WIPE_DELAYS = tuple(float(x) for x in os.environ.get("LATEST_DEPS_WIPE_DELAYS", "0.2 0.5 1 2 4").split())
+WIPE_RETRY = {errno.ENOTEMPTY, errno.EBUSY}
+
+
+def trash_dir():
+    return CACHE / ".trash"
+
+
 def wipe(c):
+    """Delete a clone. Retry while something is still writing into it; if it never settles,
+    move it into CACHE/.trash (cleared at the start of the next run) instead of raising."""
     in_cache(c)
-    if c.exists():
-        shutil.rmtree(c, onerror=_rm_readonly)
+    for delay in (*WIPE_DELAYS, None):
+        if not c.exists() and not c.is_symlink():
+            return
+        try:
+            shutil.rmtree(c, onerror=_rm_readonly)
+            return
+        except OSError as e:
+            if e.errno not in WIPE_RETRY:
+                raise
+            if delay is None:
+                break
+            time.sleep(delay)
+    t = trash_dir()
+    t.mkdir(parents=True, exist_ok=True)
+    c.rename(t / f"{c.name}-{time.time_ns()}")
+
+
+def clear_trash():
+    t = trash_dir()
+    if t.exists():
+        in_cache(t)
+        shutil.rmtree(t, ignore_errors=True)
+
+
+def guarded(name, fn, *args):
+    """fn(*args), but an unexpected exception becomes this project's `error` verdict, so one
+    project can't stop the run before the report is written."""
+    try:
+        return fn(*args)
+    except Exception as e:  # noqa: BLE001 — the whole point is to catch anything
+        return result(name, "error", f"crashed: {type(e).__name__}: {e}")
+
+
+# --- known vulnerabilities, offline (D92) ---------------------------------------------------------
+
+# The lockfiles and pinned manifests osv-scanner reads, as scripts/audit/70-deps.sh lists them.
+LOCKFILE_RE = re.compile(r"(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lock|"
+                         r"poetry\.lock|uv\.lock|Pipfile\.lock|pdm\.lock|requirements[^/]*\.txt)$")
+OSV_TIMEOUT = int(os.environ.get("LATEST_DEPS_OSV_TIMEOUT", "120"))
+OSV = os.environ.get("LATEST_DEPS_OSV", "osv-scanner")
+
+
+def vuln_count(c, log):
+    """Known vulnerability groups in a clone's tracked lockfiles, from osv-scanner's OFFLINE
+    database (`--offline`: no package name or version leaves the machine; the database is the
+    one `dev-audit.sh --only deps --osv-download` fetches). None when it can't tell: no
+    osv-scanner, no offline database, a timeout or unreadable output."""
+    if not shutil.which(OSV):
+        return None
+    p = subprocess.run(["git", "-C", str(c), "ls-files"], check=False, capture_output=True, text=True)
+    files = [f for f in p.stdout.splitlines() if LOCKFILE_RE.search(f)]
+    if not files:
+        return 0
+    cmd = [OSV, "scan", "source", "--offline", "--format", "json"]
+    for f in files:
+        cmd += ["-L", f]
+    try:
+        p = subprocess.run(cmd, cwd=c, check=False, capture_output=True, text=True, timeout=OSV_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        log.append("osv-scanner timed out; vulnerabilities not counted")
+        return None
+    if p.returncode not in (0, 1):
+        log.append(f"osv-scanner exit {p.returncode}; vulnerabilities not counted")
+        return None
+    try:
+        doc = json.loads(p.stdout or "{}")
+    except ValueError:
+        return None
+    return sum(len(pk.get("groups") or []) for r in doc.get("results") or [] for pk in r.get("packages") or [])
+
+
+def vulns_text(before, after):
+    """'43→0': known vulnerabilities as pinned → with the bumps that passed. '43→?' when no
+    bump passed; '' when they could not be counted."""
+    if before is None:
+        return ""
+    return f"{before}→{'?' if after is None else after}"
 
 
 def clone(name, src, url, log):
@@ -376,9 +472,9 @@ def reset_clone(c, log):
     subprocess.run(["git", "-C", str(c), "checkout", "--", "."], check=False, capture_output=True)
 
 
-def result(name, verdict, note="", bumps=(), applied="", log=None):
+def result(name, verdict, note="", bumps=(), applied="", log=None, vulns=""):
     return {"project": name, "verdict": verdict, "note": note, "bumps": list(bumps),
-            "applied": applied, "log": "\n".join((log or [])[-TAIL:])}
+            "applied": applied, "log": "\n".join((log or [])[-TAIL:]), "vulns": vulns}
 
 
 def one(name, src, url, holds, deadline):
@@ -403,11 +499,12 @@ def one(name, src, url, holds, deadline):
         if st != "ok":
             return result(name, "already-failing" if st == "fail" else "error",
                           "pinned ./test.sh " + ("fails" if st == "fail" else "timed out"), bumps, log=log)
+        before = vuln_count(c, log)
         st = bump(c, bumps, log)
         if st == "ok":
             st = test(c, ci, log)
         if st == "ok":
-            return result(name, "ok", loose_note, bumps, "all")
+            return result(name, "ok", loose_note, bumps, "all", vulns=vulns_text(before, vuln_count(c, log)))
         first = log[:]
         majors = [r for r in bumps if r["class"] == "major"]
         rest = [r for r in bumps if r["class"] != "major"]
@@ -421,14 +518,15 @@ def one(name, src, url, holds, deadline):
             if st2 == "ok":
                 return result(name, "ok-patch-minor",
                               "majors break it: " + ", ".join(f"{r['name']}@{r['target']}" for r in majors),
-                              bumps, "patch-minor", first)
+                              bumps, "patch-minor", first, vulns=vulns_text(before, vuln_count(c, log)))
+        v = vulns_text(before, None)
         if gate_no_ci:
             return result(name, "needs-ci", "test.sh runs the gate without a --ci flag; "
-                          "the failure may be only its CHANGELOG rule", bumps, log=first)
+                          "the failure may be only its CHANGELOG rule", bumps, log=first, vulns=v)
         if st == "timeout":
-            return result(name, "error", "latest ./test.sh timed out", bumps, log=first)
+            return result(name, "error", "latest ./test.sh timed out", bumps, log=first, vulns=v)
         return result(name, "broken-by-latest",
-                      "patch/minor alone also fail" if majors and rest else "", bumps, log=first)
+                      "patch/minor alone also fail" if majors and rest else "", bumps, log=first, vulns=v)
     finally:
         wipe(c)
 
@@ -605,11 +703,13 @@ def render_md(results, skipped, day):
              ("Each project was tested in a throwaway clone: ./test.sh as pinned, then with every pin "
               "on latest stable. Nothing in the projects was changed. `latest-deps.py --apply NAME` "
               "writes a passing set into the real checkout (uncommitted)."), "",
-             "| Project | Verdict | Bumps | Note |", "|---|---|---|---|"]
+             ("Vulns: known vulnerabilities (osv-scanner, offline database) as pinned → with the "
+              "bumps that passed; ? when none passed, blank when they could not be counted."), "",
+             "| Project | Verdict | Bumps | Vulns | Note |", "|---|---|---|---|---|"]
     for r in sorted(results, key=lambda r: (ORDER.index(r["verdict"]), r["project"])):
         majors = sum(1 for b in r["bumps"] if b["class"] == "major")
         lines.append(f"| {r['project']} | {r['verdict']} | {len(r['bumps'])} ({majors} major) | "
-                     f"{r['note'].replace('|', '/')} |")
+                     f"{r.get('vulns', '')} | {r['note'].replace('|', '/')} |")
     if skipped:
         lines += ["", "## Skipped", ""] + [f"- {name}: {why}" for name, why in skipped]
     for r in sorted(results, key=lambda r: r["project"]):
@@ -621,21 +721,22 @@ def render_md(results, skipped, day):
     return "\n".join(lines) + "\n"
 
 
-TSV_COLS = ["project", "verdict", "applied", "kind", "name", "pinned", "target", "class", "section", "file", "note"]
+TSV_COLS = ["project", "verdict", "applied", "kind", "name", "pinned", "target", "class", "section", "file", "note",
+            "vulns"]
 
 
 def render_tsv(results, skipped):
     out = ["\t".join(TSV_COLS)]
     for r in sorted(results, key=lambda r: r["project"]):
         base = [r["project"], r["verdict"], r["applied"]]
-        note = r["note"].replace("\t", " ")
+        note, vulns = r["note"].replace("\t", " "), r.get("vulns", "")
         if not r["bumps"]:
-            out.append("\t".join(base + ["-"] * 7 + [note]))
+            out.append("\t".join(base + ["-"] * 7 + [note, vulns]))
         for b in r["bumps"]:
             out.append("\t".join(base + [b["kind"], b["name"], b["pinned"], b["target"], b["class"],
-                                         b["section"], b["file"], note]))
+                                         b["section"], b["file"], note, vulns]))
     for name, why in skipped:
-        out.append("\t".join([name, "skipped", ""] + ["-"] * 7 + [why]))
+        out.append("\t".join([name, "skipped", ""] + ["-"] * 7 + [why, ""]))
     return "\n".join(out) + "\n"
 
 
@@ -691,12 +792,17 @@ def summary():
     age = (dt.date.fromisoformat(today()) - dt.date.fromisoformat(day)).days
     if age > 8:
         print(f"WARN\tnewest latest-deps report is {age} days old ({rep.name}) — is the weekly job running?")
-    verdicts = {}
+    verdicts, vulns = {}, {}
     for r in read_tsv(rep):
         verdicts.setdefault(r["project"], (r["verdict"], r["note"]))
+        vulns.setdefault(r["project"], r.get("vulns", ""))
     for p, (v, note) in sorted(verdicts.items()):
         if v in BAD:
             print(f"WARN\t{p}: {v}" + (f" — {note}" if note else "") + f" (see {rep.name})")
+        before, _, after = vulns[p].partition("→")
+        if v in ("ok", "ok-patch-minor") and before.isdigit() and after.isdigit() and int(after) < int(before):
+            print(f"WARN\t{p}: a tested bump clears {int(before) - int(after)} of {before} known "
+                  f"vulnerabilities — latest-deps.py --apply {p} (see {rep.name})")
     n = {v: sum(1 for x, _ in verdicts.values() if x == v) for v in ORDER}
     print("INFO\tlatest-deps " + day + ": " + " · ".join(f"{n[v]} {v}" for v in ORDER if n[v]))
     expo_summary()
@@ -847,10 +953,11 @@ def main(argv):
 
     deadline = time.monotonic() + BUDGET
     day = today()
+    clear_trash()
     results = []
     if not expo_only:
         with cf.ThreadPoolExecutor(jobs) as ex:
-            results = list(ex.map(lambda s: one(s[0], s[1], s[2], holds, deadline), scope))
+            results = list(ex.map(lambda s: guarded(s[0], one, s[0], s[1], s[2], holds, deadline), scope))
         md, tsv = OUT / f"latest-deps-{day}.md", OUT / f"latest-deps-{day}.tsv"
         write_private(md, render_md(results, skipped, day))
         write_private(tsv, render_tsv(results, skipped))
@@ -861,7 +968,8 @@ def main(argv):
     if not no_expo:
         # One project at a time: the apply step runs ./test.sh in real checkouts.
         for name, d, url in escope:
-            expo += expo_one(name, d, url, holds, deadline)
+            r = guarded(name, expo_one, name, d, url, holds, deadline)
+            expo += [r] if isinstance(r, dict) else r
         md, tsv = OUT / f"expo-{day}.md", OUT / f"expo-{day}.tsv"
         write_private(md, render_expo_md(expo, day))
         write_private(tsv, render_tsv(expo, []))

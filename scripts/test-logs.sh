@@ -269,6 +269,39 @@ out_has '^Decisions: docs/DECISIONS.md · 1 entries · last 1 \(2026-10-01\)$' "
 out_has '^Changelog: \[Unreleased\] 1 entries$' "--brief: changelog on one line"
 out_has '^TODO.md: 2 open$' "--brief: TODO on one line"
 
+# known-vulnerable dependencies, read from the newest dotaudit report (D92)
+AR="$DEV_ROOT/audit-reports"; mkdir -p "$AR"
+row() { printf '| %s | `%s` | %s | %s |\n' "$@"; }
+{ echo '# dotaudit'; echo; echo '| Level | Repo | Check | Finding |'; echo '|---|---|---|---|'
+  row WARN full vulnerable-deps '2 critical, 3 high, 1 medium, 0 low/unscored across 1 lockfile(s) (details, still offline: osv-scanner scan source --offline -L <lockfile>)'
+} > "$AR/audit-2026-11-20.md"
+expect 0 "whatsup with a vulnerable-deps row for this repo" "$WHATSUP" --brief
+out_has '^⚠ deps: 2 critical, 3 high, 1 medium, 0 low/unscored across 1 lockfile\(s\) \(dotaudit 2026-11-20\) — latest-deps.py --project full, then --apply full$' "--brief: the deps row, its report date and the fix command"
+out_lacks 'details, still offline' "the report's details hint is dropped"
+lines_le 6 "--brief stays at most six lines with the deps line"
+expect 0 "whatsup full view with the row" "$WHATSUP"
+out_has 'Dependencies +⚠ deps: 2 critical' "full view: a Dependencies section"
+{ echo '| Level | Repo | Check | Finding |'; echo '|---|---|---|---|'
+  row INFO full vulnerable-deps '0 critical, 0 high, 4 medium, 0 low/unscored across 1 lockfile(s)'
+  row FAIL fuller vulnerable-deps '9 critical, 0 high, 0 medium, 0 low/unscored across 1 lockfile(s)'
+  row WARN full gitignore-gaps 'not ignored: venv/x'
+} > "$AR/audit-2026-11-24.md"
+expect 0 "whatsup when the newest report has no WARN/FAIL deps row for this repo" "$WHATSUP" --brief
+out_lacks 'deps:' "the newest report wins; INFO rows, other repos' rows and other checks are not shown"
+row FAIL full vulnerable-deps '1 critical, 0 high, 0 medium, 0 low/unscored across 2 lockfile(s)' >> "$AR/audit-2026-11-24.md"
+expect 0 "whatsup with a FAIL deps row" "$WHATSUP" --brief
+out_has '^⚠ deps: 1 critical, 0 high, 0 medium, 0 low/unscored across 2 lockfile\(s\) \(dotaudit 2026-11-24\)' "FAIL rows are shown too"
+echo 'not a report' > "$AR/audit-latest.md"; echo x > "$AR/audit-2026-11-24.md.bak"
+expect 0 "whatsup ignores files that are not dated reports" "$WHATSUP" --brief
+out_has '\(dotaudit 2026-11-24\)' "only audit-YYYY-MM-DD.md counts as a report"
+chmod 000 "$AR/audit-2026-11-24.md"
+expect 0 "whatsup exits 0 when the newest report is unreadable" "$WHATSUP" --brief
+out_lacks 'deps:' "an unreadable report shows nothing"
+chmod 600 "$AR/audit-2026-11-24.md"
+AUDIT_REPORTS="$T/nowhere" expect 0 "whatsup with no reports directory" "$WHATSUP" --brief
+out_lacks 'deps:' "no reports: no deps line"
+rm -rf "$AR"
+
 mk_bare_repo none
 expect 0 "whatsup exits 0 in a repo with neither log" "$WHATSUP"
 out_has '⚠ no decision log' "flags the missing decision log"

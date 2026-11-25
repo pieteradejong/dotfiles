@@ -4,6 +4,24 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-11-24 — `latest-deps.py` survives a clone that won't delete; vulnerabilities at session start (D92)
+
+- Why: a private project carried 43 open Dependabot alerts for three weeks with a fix available.
+  dotaudit flagged them daily, but `latest-deps.py`, which should have offered the tested bump, had
+  crashed in both weekly runs before writing a report.
+- Changed: `latest-deps.py` retries a clone delete, then moves the clone aside to `.trash`. Each
+  project's run is wrapped, so a crash becomes an `error` verdict. Clones get offline osv-scanner
+  counts (`vulns` column, `--summary` WARN with the `--apply` command). `bin/whatsup` shows the
+  newest dotaudit report's vulnerable-deps row for the current repo.
+- Verified: `./test.sh latestdeps` 24 passed. The leftover-writer test reproduces the old crash
+  (`Errno 66`, 5 of 5 runs) and passes on the new code (5 of 5). `./test.sh logs` 301 passed.
+  Full `./test.sh` on the working tree: all suites passed in 1061 s (`restore` skipped: needs
+  `--docker`). A real `latest-deps.py --project local-llm --no-expo` run wrote its report in 85 s:
+  `ok`, 11 bumps (2 major), Vulns `0→0` (that repo's HEAD already had the fixed pin).
+- Records: D92, CHANGELOG `[Unreleased]` (Added and Fixed), `docs/maintenance.md` § Latest-stable
+  test run, `bin/README.md`, `scripts/README.md`.
+- Committed alone on `daily-report`. The other uncommitted work in this checkout was not staged.
+
 ## 2026-11-19 — `pwd-gen` review and randomness tests (D82)
 
 **Asked:** where `pwd-gen` lives, whether it is hardened against tampering, what else to

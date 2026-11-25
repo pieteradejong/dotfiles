@@ -595,6 +595,26 @@ no origin, every project the do-not-touch register names, `scratch/`, and the pr
 ~/dev/dotfiles/scripts/latest-deps.py --apply NAME              # write the passing set, uncommitted
 ```
 
+#### Known vulnerabilities in the tested clones (D92)
+
+Each clone's tracked lockfiles also go through `osv-scanner --offline`, as pinned and with the
+bumps that passed (the offline database is the one `dev-audit.sh --only deps --osv-download`
+fetches). The report's *Vulns* column reads `43→0`: 43 known vulnerability groups as pinned, 0
+with the tested bumps. `?` means no bump passed, and blank means they could not be counted.
+`--summary`, and so section 10 of the audit, adds
+`WARN  NAME: a tested bump clears N of M known vulnerabilities — latest-deps.py --apply NAME`.
+
+`whatsup` shows the other side in the repo you are working in. When the newest dotaudit report
+has a WARN or FAIL `vulnerable-deps` row for it, `--brief`, and so the SessionStart hook, prints:
+
+```
+⚠ deps: 6 critical, 26 high, 10 medium, 1 low/unscored across 1 lockfile(s) (dotaudit 2026-11-24) — latest-deps.py --project NAME, then --apply NAME
+```
+
+It reads the report and runs no scan, so the line stays until the next dotaudit run after the fix.
+A clone that won't delete (a left-over process still writing into it) is retried, then moved into
+`~/Library/Caches/latest-deps/.trash`, which the next run clears.
+
 #### Expo on latest stable (D78)
 
 After that run, the same job moves every Expo app to the latest stable Expo. That covers apps at a

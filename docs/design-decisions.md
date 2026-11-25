@@ -2977,3 +2977,52 @@ blocks a turn to ask for log entries, the Mac can show two banners for one task.
   The live `~/.claude/CLAUDE.md` is byte-identical to `claude/CLAUDE.md`.
 - **NOT YET:** a banner seen on screen and a push received on the phone in a new session.
 
+## D92 — Known-vulnerable dependencies are shown at session start, with a tested fix; nothing is applied unattended · 2026-11-24
+
+**Problem.** local-llm sat at 41, then 43, open Dependabot alerts from 2026-11-03 to 2026-11-24.
+All of them were one transitive pin (Pillow, via matplotlib) with a fixed release out. Detection
+worked: dotaudit's `deps` check (D87) flagged it every day. But it was a WARN (private, not
+deployed), one of several hundred, and `supply-chain.md` §4 says to fix such repos "at next
+touch", which nothing pointed out at the touch. The tool meant to propose the fix,
+`latest-deps.py` (D76), had never written a report: both weekly runs died in `wipe()` with
+`Errno 66 Directory not empty` in a clone's `node_modules`. A process that had escaped the
+command's process group was still writing there (`run()` kills the group, so only a `setsid`
+child survives), and the exception was not caught.
+
+**Decision.**
+- `wipe()` retries `rmtree` on `ENOTEMPTY`/`EBUSY` (`LATEST_DEPS_WIPE_DELAYS`, 0.2–4 s), then
+  moves the clone into `CACHE/.trash`, which the next run clears first. Any other error still
+  raises. Each project's run is wrapped, so an unexpected exception becomes that project's
+  `error` verdict and the report is still written.
+- Every tested clone gets its known vulnerabilities counted by `osv-scanner --offline`, as pinned
+  and with the bumps that passed. The report's `vulns` column holds `before→after`, and
+  `--summary` WARNs per project whose tested bump clears some, with the `--apply` command.
+  `--offline` means no package name or version leaves the machine, the same rule as D87.
+- `whatsup` shows the newest dotaudit report's WARN/FAIL `vulnerable-deps` row for the current
+  repo, so the "next touch" of §4 is the SessionStart hook. It reads the report, never scans.
+- Applying stays manual: `latest-deps.py --apply NAME` writes the tested set, uncommitted, and
+  the usual CHANGELOG line and gate follow.
+
+**Rejected.**
+- *Dependabot version-update PRs*: content would reach GitHub through the API instead of
+  `git push`, skipping the gate and the CHANGELOG rule (hard rule in `~/dev/CLAUDE.md`), and it
+  would open PRs on every own repo at once.
+- *Auto-applying a passing bump from the weekly job*: a dependency change without a person
+  reading it, in repos holding work in progress. The Expo phase (D78) does this only for clean
+  checkouts and one stack; widening that is a separate decision.
+- *Raising private-repo findings to FAIL*: the audit already has hundreds of lines; one line in
+  the repo you are working in is louder than one more FAIL in the weekly list.
+- *A new standalone vulnerability checker*: dotaudit's `deps` and Dependabot already detect;
+  the gap was after detection.
+
+**Cost.** The whatsup line lags the fix by up to a day, until the next dotaudit run. Rows are
+matched by repo basename, so two repos with the same name share a line. A clone that never
+settles costs disk in `.trash` until the next run.
+
+**Verified:** 2026-11-24. `./test.sh latestdeps`: 24 passed. The new leftover-writer test fails
+against the previous `latest-deps.py` with the same `Errno 66` in 5 of 5 runs, and passes
+against the new one in 5 of 5. `./test.sh logs`: 301 passed, 0 failed. `whatsup --brief` in
+local-llm printed `⚠ deps: 6 critical, 26 high, 10 medium, 1 low/unscored across 1 lockfile(s)
+(dotaudit 2026-11-24)`. A real `latest-deps.py --project local-llm --no-expo` run wrote
+`latest-deps-2026-11-24.{md,tsv}` (verdict `ok`, Vulns `0→0`). Full `./test.sh`: all suites passed.
+Still open: the first scheduled run with the fix (TODO.md).

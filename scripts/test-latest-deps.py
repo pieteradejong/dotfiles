@@ -11,13 +11,17 @@ be forced. NVM_DIR points at nothing, so nvm is never used.
 Usage:  scripts/test-latest-deps.py [--verbose]     Exit: 0 all passed, 1 otherwise.
 """
 
+import errno
 import hashlib
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
+import types
 import unittest
 from pathlib import Path
 
@@ -57,6 +61,9 @@ class Fixture:
         write(self.priv / "do-not-touch.md", "# register\n- `projects/memorial` — never.\n")
         write(self.priv / "skip.txt", "# name<TAB>reason\nslowpoke\tneeds a GPU\n")
         write(self.priv / "holds.tsv", "")
+        # Fixture osv-scanner: 3 vulnerability groups while a lockfile pins vuln==1.0.0.
+        self.osv = self.tmp / "stub" / "osv-scanner"
+        write(self.osv, OSV_STUB, 0o755)
 
     def genv(self):
         return {**os.environ, "GIT_CONFIG_GLOBAL": str(self.gitcfg), "GIT_CONFIG_NOSYSTEM": "1"}
@@ -96,7 +103,8 @@ class Fixture:
             "NVM_DIR": str(self.tmp / "no-nvm"), "TODAY": "2030-01-05",
             "LATEST_DEPS_LOG": str(self.tmp / "calls.log"),
             "LATEST_DEPS_OWNERS": str(self.priv / "owners.txt"), "LATEST_DEPS_ARGS": str(self.priv / "args.tsv"),
-            "LATEST_DEPS_EXPO_EXTRA": "",
+            "LATEST_DEPS_EXPO_EXTRA": "", "LATEST_DEPS_OSV": str(self.osv),
+            "LATEST_DEPS_WIPE_DELAYS": "0.2 0.5 1 2",
         })
         e.update(extra)
         return e
@@ -114,6 +122,35 @@ class Fixture:
     def calls(self):
         p = self.tmp / "calls.log"
         return p.read_text() if p.is_file() else ""
+
+
+OSV_STUB = """#!/bin/sh
+[ -n "${STUB_OSV_EXIT:-}" ] && exit "$STUB_OSV_EXIT"
+echo "osv $*" >> "$LATEST_DEPS_LOG"
+n=0
+while [ $# -gt 0 ]; do
+  if [ "$1" = -L ]; then shift; grep -q '^vuln==1.0.0' "$1" && n=3; fi
+  shift
+done
+if [ "$n" = 0 ]; then echo '{"results":[]}'; exit 0; fi
+echo '{"results":[{"packages":[{"package":{"name":"vuln","version":"1.0.0"},"groups":[{},{},{}]}]}]}'
+exit 1
+"""
+
+
+def load_module(env):
+    """latest-deps.py imported in-process with env applied (it reads env at import)."""
+    import importlib.util
+    old = dict(os.environ)
+    os.environ.update(env)
+    try:
+        spec = importlib.util.spec_from_file_location(f"latest_deps_{id(env)}", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    finally:
+        os.environ.clear()
+        os.environ.update(old)
+    return mod
 
 
 # test.sh bodies: fail when the bumped version is in the clone's requirements.txt.
@@ -425,6 +462,185 @@ class Expo(unittest.TestCase):
         self.assertIn("expo 58.0.1→59.0.1 (major)", p.stdout)
         self.assertEqual(tree_hash(d), before)
         self.assertFalse(self.f.cache.exists())
+
+
+class Robustness(unittest.TestCase):
+    """The weekly run died twice in rmtree (ENOTEMPTY in a clone's node_modules) and wrote no
+    report. A clone that won't delete, or any project that raises, must not stop the run."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.f = Fixture(self._tmp.name)
+        self.f.pypi("beta", "1.0.1", ["1.0.0"])
+        self.f.cache.mkdir(parents=True)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def mod(self):
+        # Stand-ins on this module object only: never patch the shared shutil/time modules.
+        m = load_module(self.f.env())
+        m.time = types.SimpleNamespace(sleep=lambda _s: None, time_ns=time.time_ns, monotonic=time.monotonic)
+        return m
+
+    def flaky_rmtree(self, m, fails, err=errno.ENOTEMPTY):
+        calls = []
+
+        def rmtree(path, *a, **k):
+            calls.append(path)
+            if fails is None or len(calls) <= fails:
+                raise OSError(err, os.strerror(err), str(path))
+            return shutil.rmtree(path, *a, **k)
+        m.shutil = types.SimpleNamespace(rmtree=rmtree, which=shutil.which)
+        return calls
+
+    def test_wipe_retries_until_the_writer_stops(self):
+        m = self.mod()
+        c = self.f.cache / "proj"
+        write(c / "node_modules" / "x", "busy")
+        calls = self.flaky_rmtree(m, fails=2)
+        m.wipe(c)
+        self.assertFalse(c.exists())
+        self.assertEqual(len(calls), 3, "two ENOTEMPTY failures, then success")
+        self.assertFalse((self.f.cache / ".trash").exists())
+
+    def test_wipe_moves_aside_when_it_never_settles_and_next_run_clears_it(self):
+        m = self.mod()
+        c = self.f.cache / "proj"
+        write(c / "node_modules" / "x", "busy")
+        calls = self.flaky_rmtree(m, fails=None)
+        m.wipe(c)
+        self.assertFalse(c.exists(), "the clone path is free for the next clone")
+        self.assertEqual(len(calls), len(m.WIPE_DELAYS) + 1)
+        moved = list((self.f.cache / ".trash").iterdir())
+        self.assertEqual(len(moved), 1)
+        self.assertTrue(moved[0].name.startswith("proj-"))
+        m2 = self.mod()
+        m2.clear_trash()
+        self.assertFalse((self.f.cache / ".trash").exists())
+
+    def test_wipe_raises_other_errors(self):
+        m = self.mod()
+        c = self.f.cache / "proj"
+        write(c / "f", "x")
+        self.flaky_rmtree(m, fails=None, err=errno.EACCES)
+        with self.assertRaises(PermissionError):
+            m.wipe(c)
+
+    def test_wipe_refuses_outside_the_cache(self):
+        m = self.mod()
+        with self.assertRaises(RuntimeError):
+            m.wipe(self.f.tmp / "projects")
+
+    def test_a_crashing_project_becomes_error_and_the_report_is_written(self):
+        self.f.project("fine", "beta==1.0.0\n")
+        self.f.project("bad", "beta==1.0.0\n")
+        m = self.mod()
+        real_one = m.one
+
+        def one(name, *a):
+            if name == "bad":
+                raise RuntimeError("boom")
+            return real_one(name, *a)
+        m.one = one
+        old = dict(os.environ)
+        os.environ.update(self.f.env())
+        try:
+            rc = m.main(["--no-expo"])
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        self.assertEqual(rc, 1)
+        r = self.f.tsv()
+        self.assertEqual(r["bad"]["verdict"], "error")
+        self.assertIn("crashed: RuntimeError: boom", r["bad"]["note"])
+        self.assertEqual(r["fine"]["verdict"], "ok")
+
+    def test_a_left_over_writer_in_the_clone_does_not_stop_the_run(self):
+        # test.sh leaves a process writing into the clone's node_modules. run() kills each
+        # command's process group, so like the real culprit (a daemon or watcher) it escapes
+        # with setsid. That is the shape of the 2026-11 crash. It stops by itself once the
+        # clone directory (its cwd) is gone, or after 4000 files.
+        writer = ("python3 -c 'import os, sys\n"
+                  "if os.fork(): sys.exit(0)\n"
+                  "os.setsid()\n"
+                  "for i in range(4000):\n"
+                  "    try:\n"
+                  "        os.makedirs(\"node_modules/a/b\", exist_ok=True)\n"
+                  "        open(\"node_modules/a/b/f%d\" % i, \"w\").close()\n"
+                  "    except OSError:\n"
+                  "        break\n' </dev/null >/dev/null 2>&1\nexit 0")
+        self.f.project("busy", "beta==1.0.0\n", writer)
+        self.f.project("fine", "beta==1.0.0\n")
+        write(self.f.cache / ".trash" / "old-1" / "f", "from a previous run")
+        p = self.f.run("--no-expo")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        r = self.f.tsv()
+        self.assertEqual((r["busy"]["verdict"], r["fine"]["verdict"]), ("ok", "ok"))
+        time.sleep(2)  # let the writer run out before looking
+        left = [x.name for x in self.f.cache.iterdir() if x.name != ".trash"]
+        self.assertEqual(left, [], "no clone left at its path")
+        self.assertFalse((self.f.cache / ".trash" / "old-1").exists(), "the run cleared old trash")
+
+
+class Vulns(unittest.TestCase):
+    """Known vulnerabilities as pinned → with the passing bumps, counted offline (D92)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.f = Fixture(self._tmp.name)
+        self.f.pypi("vuln", "1.0.1", ["1.0.0"])
+        self.f.pypi("beta", "1.0.1", ["1.0.0"])
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_counts_and_summary(self):
+        f = self.f
+        f.project("fixable", "vuln==1.0.0\n")
+        f.project("stuck", "vuln==1.0.0\n", FAIL_IF.format(pin="vuln==1.0.1"))
+        f.project("clean", "beta==1.0.0\n")
+        p = f.run("--no-expo")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        r = f.tsv()
+        self.assertEqual(r["fixable"]["vulns"], "3→0")
+        self.assertEqual(r["stuck"]["vulns"], "3→?", "no bump passed: the count after is unknown")
+        self.assertEqual(r["clean"]["vulns"], "0→0")
+        self.assertIn("osv scan source --offline --format json -L requirements.txt", f.calls(),
+                      "osv-scanner always runs offline, on tracked lockfiles")
+        md = (f.out / "latest-deps-2030-01-05.md").read_text()
+        self.assertIn("| fixable | ok | 1 (0 major) | 3→0 |", md)
+        s = f.run("--summary").stdout
+        self.assertIn("WARN\tfixable: a tested bump clears 3 of 3 known vulnerabilities — "
+                      "latest-deps.py --apply fixable", s)
+        self.assertNotIn("stuck: a tested bump", s)
+        self.assertNotIn("clean: a tested bump", s)
+
+    def test_osv_missing_or_failing_leaves_the_column_blank(self):
+        self.f.project("fixable", "vuln==1.0.0\n")
+        p = self.f.run("--no-expo", LATEST_DEPS_OSV="no-such-osv-scanner")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.f.tsv()["fixable"]["vulns"], "")
+        self.assertEqual(self.f.tsv()["fixable"]["verdict"], "ok")
+        p = self.f.run("--no-expo", STUB_OSV_EXIT="127")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.f.tsv()["fixable"]["vulns"], "")
+        self.assertNotIn("clears", self.f.run("--summary").stdout)
+
+    def test_apply_still_reads_a_report_with_the_new_column(self):
+        d = self.f.project("fixable", "vuln==1.0.0\n")
+        self.f.run("--no-expo")
+        p = self.f.run("--apply", "fixable")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("vuln==1.0.1", (d / "requirements.txt").read_text())
+
+    def test_summary_reads_an_old_report_without_the_column(self):
+        self.f.out.mkdir(parents=True)
+        cols = "project\tverdict\tapplied\tkind\tname\tpinned\ttarget\tclass\tsection\tfile\tnote"
+        write(self.f.out / "latest-deps-2030-01-04.tsv", cols + "\nold\tok\tall\tpypi\tbeta\t1.0.0\t1.0.1\tpatch\t-\trequirements.txt\t\n")
+        p = self.f.run("--summary")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("INFO\tlatest-deps 2030-01-04: 1 ok", p.stdout)
 
 
 if __name__ == "__main__":

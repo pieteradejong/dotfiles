@@ -6,6 +6,8 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
 
 ## Verify after the next scheduled runs
 
+- [ ] 2026-11-24 — After Saturday's `latest-deps` run: the report exists in `~/dev/audit-reports/latest-deps/`, the log has no traceback, and the *Vulns* column is filled. Check whether anything landed in `~/Library/Caches/latest-deps/.trash`, and if so which process left it (D92, Verified covers the tests only).
+- [ ] 2026-11-24 — `latest-deps.py` plans bumps from the project's working tree (`plan_bumps(name, src, …)`) but tests a clone of the committed HEAD. With an uncommitted pin change, the planned set and the tested clone disagree, and a bump for a pin changed only in the working tree is silently missed. Plan from the clone instead (D92 session).
 - [ ] D84, 2026-11-20: in a new Claude Code session, check that a finished turn shows a "Finished in <dir>" Mac banner right away, and that a finished task sends a push to the phone while Remote Control is connected. If no banner appears, check System Settings → Notifications for Script Editor. Record it in D84's `Verified:`.
 - [ ] D79, 2026-11-17: after the Sunday audit (2026-11-22), check section 11 *CI status*: counts match a by-hand `scripts/ci-status.py`, `~/dev/audit-reports/ci-status/ci-status-2026-11-22.{md,tsv}` exist at mode 600, and red security workflows are FAIL lines. Check the next daily report's `## CI` line and its one Needs-action line. Record it in D79's `Verified:`.
 
