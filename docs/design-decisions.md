@@ -3026,3 +3026,41 @@ local-llm printed `⚠ deps: 6 critical, 26 high, 10 medium, 1 low/unscored acro
 (dotaudit 2026-11-24)`. A real `latest-deps.py --project local-llm --no-expo` run wrote
 `latest-deps-2026-11-24.{md,tsv}` (verdict `ok`, Vulns `0→0`). Full `./test.sh`: all suites passed.
 Still open: the first scheduled run with the fix (TODO.md).
+
+## D100 — Curated templates are GitHub template repos; the drift check also watches what GitHub serves · 2026-11-26
+
+**Context.** "Latest stable" (D55) was checked every week but applied by hand. On 2026-11-24 all
+eight curated templates were behind, and seven of them were not on GitHub at all, since
+`templates/` is not a repo. Pieter asked whether every stack has a GitHub template on latest stable.
+
+**Decision.**
+- Each curated template is its own private repo marked `is_template`, one per variant
+  (`templates/DECISIONS.md` W5 lists them).
+- `template-versions.py --summary` (security audit § 8) WARNs on a curated template that is not
+  a git repo, has uncommitted files, has no upstream branch, or has commits not pushed or behind
+  its upstream. It reads local refs only and never fetches.
+- `--apply` ends by listing the template repos it left with uncommitted bumps. It still never
+  commits or pushes.
+- `--apply` puts `init.sh`'s side effects (the LICENSE fill) back before `test.sh`, not only
+  after. rn-supabase's `placeholders` step checks that the template still carries the
+  placeholders, so every rn-supabase apply failed. That is why its 2026-11-03 bump was done by hand.
+
+**Rejected.**
+- *Auto-commit and push from `--apply` or the weekly job*: a push is an outward action, confirmed
+  each time (`~/dev/CLAUDE.md`).
+- *Fetching in `--summary`* to see "behind": the audit stays read-only and offline for git. The
+  "behind" count is as of the last fetch.
+- *Restoring the LICENSE fill only after the run*: `test.sh` would still see the scaffold state.
+
+**Cost.** Eight more repos to keep pushed, and the audit's WARN says so. The canary (D79) now
+overlaps each repo's own CI (templates `TODO.md` item 31).
+
+**Verified:** 2026-11-26.
+- `python3 scripts/test-template-versions.py`: 15 tests OK.
+- The three new tests (`test_summary_reports_repo_state`, `test_test_sh_sees_template_placeholders`,
+  the uncommitted-bumps assertion) fail against the previous script (3 failures) and pass against
+  the new one.
+- A real `--apply` of rn-supabase with the fixed script: `APPLIED all 12; ./init.sh and
+  ./test.sh --ci passed`.
+- `template-versions.py --quiet` over the eight: `0 major · 0 minor · 0 patch · 11 held · 212
+  current · 0 FAIL`.

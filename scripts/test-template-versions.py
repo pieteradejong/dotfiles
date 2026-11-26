@@ -210,6 +210,45 @@ class Check(unittest.TestCase):
         self.assertIn("WARN\tweb: runner runs-on ubuntu-latest -> ubuntu-<version> (by hand: pin a runner version)", p.stdout)
         self.assertIn("WARN\tweb: 2 major · 1 minor · 1 patch to take (1 held)", p.stdout)
 
+    def test_summary_reports_repo_state(self):
+        """W5: each curated template is its own GitHub template repo; --summary says when the repo
+        on disk is not what GitHub serves. Every git call is pinned to a path under the fixture."""
+        cfg = self.f.tmp / "gitconfig"
+        write(cfg, "[user]\n    name = t\n    email = t@users.noreply.github.com\n")
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": str(cfg), "GIT_CONFIG_NOSYSTEM": "1"}
+
+        def g(path, *args):
+            path = Path(path).resolve()
+            assert str(path).startswith(str(self.f.tmp.resolve())), f"git outside the fixture: {path}"
+            subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True, env=env)
+
+        t = self.f.root / "repo"
+        write(t / "package.json", json.dumps({"dependencies": {"left": "1.2.3"}}))
+        self.f.npm("left", "1.2.3")
+        plain = self.f.root / "plain"
+        write(plain / "package.json", json.dumps({"dependencies": {"left": "1.2.3"}}))
+
+        def warns(name):
+            p = self.f.run([name], "--summary", GIT_CONFIG_GLOBAL=str(cfg), GIT_CONFIG_NOSYSTEM="1")
+            return [x for x in p.stdout.splitlines() if x.startswith(f"WARN\t{name}: repo:")]
+
+        self.assertEqual(len(warns("plain")), 1)
+        self.assertIn("not a git repo", warns("plain")[0])
+        g(t, "init", "-q", "-b", "main")
+        g(t, "add", "-A")
+        g(t, "commit", "-qm", "fixture")
+        self.assertIn("no upstream branch", " ".join(warns("repo")))
+        remote = self.f.tmp / "remote.git"
+        g(self.f.tmp, "init", "-q", "--bare", str(remote))
+        g(t, "remote", "add", "origin", str(remote))
+        g(t, "push", "-q", "-u", "origin", "main")
+        self.assertEqual(warns("repo"), [], "clean and pushed: no repo line")
+        write(t / "README.md", "x\n")
+        self.assertIn("1 uncommitted file(s)", " ".join(warns("repo")))
+        g(t, "add", "-A")
+        g(t, "commit", "-qm", "two")
+        self.assertIn("1 commit(s) not pushed", " ".join(warns("repo")))
+
     def test_missing_template_fetch_error_and_usage(self):
         p = self.f.run(["nope"])
         self.assertEqual(p.returncode, 1)
@@ -264,6 +303,13 @@ class Apply(unittest.TestCase):
         self.assertEqual((self.t / "requirements.txt").read_text(),
                          "alpha==2.0.0\nbeta==1.0.1  # keep this comment\n")
         self.assertEqual((self.t / "LICENSE").read_text(), "Copyright (c) <YEAR> <HOLDER>\n")
+
+    def test_test_sh_sees_template_placeholders(self):
+        # rn-supabase's placeholders step: test.sh fails when init.sh's LICENSE fill is still there.
+        self.write_test_sh("grep -q '<YEAR> <HOLDER>' LICENSE || { echo 'LICENSE placeholders missing'; exit 1; }")
+        p = self.f.run(["py"], "--apply")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("APPLIED all 2", p.stdout)
 
     def test_major_rejected_rest_applied(self):
         self.write_test_sh("grep -q 'alpha==2' requirements.txt && { echo 'boom: alpha 2 broke it'; exit 1; }; exit 0")
@@ -322,6 +368,8 @@ class Apply(unittest.TestCase):
         self.assertEqual((self.t / "README.md").read_text(), "readme\n")
         self.assertIn("alpha==2.0.0", (self.t / "requirements.txt").read_text())
         self.assertEqual((self.t / "LICENSE").read_text(), "Copyright (c) <YEAR> <HOLDER>\n")
+        self.assertIn("Uncommitted bumps in these template repos", p.stdout)
+        self.assertIn(str(self.t), p.stdout)
 
     def test_refuses_dirty_own_repo(self):
         self.write_test_sh("exit 0")

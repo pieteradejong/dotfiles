@@ -30,7 +30,11 @@ Usage:  scripts/template-versions.py                        check, markdown tabl
                                                             YYYY-MM-DD.{md,tsv} (mode 600)
                                                             and print both paths
         scripts/template-versions.py --summary              one LEVEL<TAB>text line per
-                                                            template (for security-audit.sh)
+                                                            template (for security-audit.sh),
+                                                            plus a WARN per template whose
+                                                            repo is not a git repo, has
+                                                            uncommitted files, no upstream,
+                                                            or commits not pushed / behind
         scripts/template-versions.py --apply [--dry-run]    bump the npm and pypi rows
         scripts/template-versions.py --template ts-web/minimal-mvp ...   only these
         scripts/template-versions.py -h | --help
@@ -43,7 +47,8 @@ puts LICENSE back (init.sh fills its placeholders) and, in an own-repo template,
 any other tracked file changed outside the manifests. On failure it restores the snapshot and retries with
 patch/minor only; on a second failure it restores again and marks the template failed;
 ./init.sh runs after every restore. node, python, action and runner rows are reported,
-never applied. Never commits, never runs ./test.sh --integration. Run it under the Node
+never applied. Never commits, never runs ./test.sh --integration. At the end it lists the
+template repos left with uncommitted bumps, to commit and push. Run it under the Node
 major the template's .nvmrc names (nvm use). --dry-run prints the plan and runs nothing.
 Exit:   check: 0 everything current or held · 1 a bump is available or a FAIL
         --apply: 0 every planned bump applied and tested · 1 a major rejected or a template
@@ -499,9 +504,39 @@ def render_tsv(rows):
     return "\t".join(cols) + "\n" + "".join("\t".join(r[c] for c in cols) + "\n" for r in rows)
 
 
+def git(tdir, *args):
+    p = subprocess.run(["git", "-C", str(tdir), *args], check=False, capture_output=True, text=True)
+    return p.returncode, p.stdout.strip()
+
+
+def repo_state(tdir):
+    """Why this template's GitHub template repo is not what is on disk, as short phrases; [] when
+    it is clean and pushed. Reads only local refs (no fetch), so 'behind' is as of the last fetch."""
+    if not (tdir / ".git").exists():
+        return ["not a git repo, so no GitHub template repo (templates/DECISIONS.md W5)"]
+    out = []
+    _, st = git(tdir, "status", "--porcelain")
+    if st:
+        out.append(f"{len(st.splitlines())} uncommitted file(s)")
+    rc, counts = git(tdir, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
+    if rc != 0:
+        out.append("no upstream branch, so nothing pushed")
+    else:
+        ahead, behind = (int(x) for x in counts.split())
+        if ahead:
+            out.append(f"{ahead} commit(s) not pushed")
+        if behind:
+            out.append(f"{behind} commit(s) behind its upstream")
+    return out
+
+
 def summary(rows, fails, errors, templates):
     lines = [f"FAIL\t{f}" for f in fails] + [f"WARN\tfetch failed: {e}" for e in errors]
     for t in templates:
+        tdir = ROOT / t
+        if tdir.is_dir():
+            for s in repo_state(tdir):
+                lines.append(f"WARN\t{t}: repo: {s} — commit and push it (the ship skill)")
         mine = [r for r in rows if r["template"] == t]
         pkgs = [r for r in mine if r["kind"] in ("npm", "pypi")]
         n = {c: sum(1 for r in pkgs if r["class"] == c) for c in ("major", "minor", "patch")}
@@ -586,7 +621,7 @@ def install_cmds(bumps):
     return cmds
 
 
-def attempt(tdir, bumps, log):
+def attempt(tdir, bumps, log, snap):
     for cmd in install_cmds(bumps):
         if not run(cmd, tdir, log):
             return False
@@ -595,7 +630,12 @@ def attempt(tdir, bumps, log):
         rewrite_python(tdir, py)
     # --ci: every template's test.sh skips its local gate scan with it, which would always block an
     # uncommitted bump for want of a CHANGELOG line; the gate runs on the commit instead.
-    return run(["./init.sh"], tdir, log) and run(["./test.sh", "--ci"], tdir, log)
+    # init.sh personalises a copy (LICENSE); put that back before test.sh, whose placeholder step
+    # (rn-supabase) checks the template still carries what init.sh rewrites.
+    if not run(["./init.sh"], tdir, log):
+        return False
+    restore(tdir, snap, manifests=False)
+    return run(["./test.sh", "--ci"], tdir, log)
 
 
 def note_stray(files):
@@ -608,6 +648,16 @@ def tail(log, n=15):
 
 
 def apply(templates, rows, dry):
+    rc = apply_each(templates, rows, dry)
+    if not dry:
+        to_ship = [t for t in templates if (ROOT / t / ".git").exists() and git(ROOT / t, "status", "--porcelain")[1]]
+        if to_ship:
+            print("\nUncommitted bumps in these template repos; commit and push them (the ship skill), "
+                  "so their GitHub template repo serves them:\n" + "\n".join(f"  {ROOT / t}" for t in to_ship))
+    return rc
+
+
+def apply_each(templates, rows, dry):
     rc = 0
     for t in templates:
         tdir = ROOT / t
@@ -639,7 +689,7 @@ def apply(templates, rows, dry):
             snap = Path(snap)
             snapshot(tdir, snap)
             log = []
-            if attempt(tdir, bumps, log):
+            if attempt(tdir, bumps, log, snap):
                 print(f"- APPLIED all {len(bumps)}; ./init.sh and ./test.sh --ci passed")
                 note_stray(undo_side_effects(tdir, snap, is_git))
                 continue
@@ -649,7 +699,7 @@ def apply(templates, rows, dry):
             rest = [r for r in bumps if r["class"] != "major"]
             if majors and rest:
                 log = []
-                if attempt(tdir, rest, log):
+                if attempt(tdir, rest, log, snap):
                     note_stray(undo_side_effects(tdir, snap, is_git))
                     print(f"- APPLIED {len(rest)} patch/minor; REJECTED majors: "
                           + ", ".join(f"{r['name']}@{r['target']}" for r in majors))
