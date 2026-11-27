@@ -25,6 +25,17 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
 - [ ] D81, 2026-11-19: after the next reboot or login, check that `com.pieterdejong.notesapp` came
       back up (`launchctl print gui/$(id -u)/com.pieterdejong.notesapp | grep state`) and that the
       bookmark still works with the same token. Record it in D81's `Verified:`.
+- [ ] D102, 2026-11-27: merge `feat/deploy-project` (worktree `dotfiles-wt-deploy-project`,
+      rebased onto `daily-report` `8a61587`) into `daily-report`, once `~/dev/dotfiles`' uncommitted
+      work (D93–D101) is committed. Both append to `design-decisions.md`, `CHANGELOG.md`,
+      `SESSIONS.md`, `TODO.md` and `test.sh`, so keep both sides. Until then `deploy` isn't on PATH.
+- [ ] D102, 2026-11-27: first real `deploy` run, on one listed public satellite (e.g. cnc-web):
+      `deploy --dry-run`, then `--yes` once Pieter confirms. Check that it reports green checks,
+      production serving the SHA, and padj's `/projects/<slug>/` showing it. Record it in D102's
+      `Verified:`. The 2026-11-27 dry run on cnc-web passed (0 commits to push, plan: padj
+      rebuild), but astropieter's CI was red in the 2026-11-24 audit (`link-report`,
+      `site / live`), so the padj step may be held: check that first.
+
 - [ ] D70, 2026-11-14: check the first scheduled 07:00 run of `com.pieterdejong.dailyreport` (Sun
       2026-11-15): `~/dev/audit-reports/daily/daily-2026-11-15.md` exists, its window starts at the
       2026-11-14 run, Administrative work is a real diff (no baseline note), the notification

@@ -3026,3 +3026,92 @@ local-llm printed `⚠ deps: 6 critical, 26 high, 10 medium, 1 low/unscored acro
 (dotaudit 2026-11-24)`. A real `latest-deps.py --project local-llm --no-expo` run wrote
 `latest-deps-2026-11-24.{md,tsv}` (verdict `ok`, Vulns `0→0`). Full `./test.sh`: all suites passed.
 Still open: the first scheduled run with the fix (TODO.md).
+
+## D102 — `deploy`: one command from a local repo to GitHub, Vercel production and the portfolio page · 2026-11-19, committed 2026-11-27
+
+**Problem.** Pieter wants to deploy any project, or its latest commit, quickly: to a GitHub repo
+(private or public), from there to Vercel, and onto its padj page with the latest deploy
+highlighted. The path existed only as a checklist: deploy-pipeline.md § 5 and the `go-live` skill
+run `vercel-project`, `ship` and a manual wait in turn. padj shows a satellite's status only as of
+padj's last build (astropieter DECISIONS #28, #30).
+
+**Decision.** `bin/deploy [PATH] [--dry-run] [--yes] [--no-padj]` runs the checklist and
+stops at the first refusal. Every check that is read-only runs before the one confirmation.
+- **Before anything leaves:**
+  - main, a clean tree, and not on the skip list (`skip:`/`fork:`; missing list → exit 2);
+  - an origin owned by `pieteradejong`, or none;
+  - `security.yml` and a `tests` job;
+  - `./test.sh`;
+  - `github-security-sweep.sh --check`;
+  - the newest security audit at most 7 days old with no `- FAIL:` under `New:`;
+  - `ship-preflight` READY or CLEAN;
+  - `vercel-project check`.
+- **No origin:** `gh repo create … --private` only. `--public` is refused at parse time. Going
+  public stays the go-public checklist.
+- **Vercel drift:** shows `vercel-project init --dry-run`, and runs `init` only with `--yes`.
+- **Push:** through the gate, never with the hook-skipping flag. A HEAD that is already pushed but
+  not live gets its own deployment rebuilt with `vercel redeploy`. It never runs `vercel promote`:
+  a held build stays held.
+- **Wait:** for `tests`, `security / gitleaks`, `security / gate` and, where the repo has one, the
+  live check (`live` or `live / live`), then for the production URL's `build-commit` meta to equal
+  HEAD.
+  - One commit can carry a skipped and a successful run of the same name (push and
+    `deployment_status` events). Any success passes, and a check fails only once every run has
+    completed without one.
+- **padj:** only for a public repo whose `portfolio.md` says `public: true`.
+  - A changed `portfolio.md` starts `sync-projects` (a PR to merge, astropieter #29).
+  - Otherwise padj's served deployment is rebuilt with `vercel redeploy` through the CLI login,
+    and the command waits until `/projects/<slug>/` shows the new short SHA.
+- **Reuse:** `vercel-project`, `github-security-sweep.sh` and the `ship` skill's preflight are
+  called, not copied. Every one of them, and the audit directory, can be pointed at stubs through
+  `DEPLOY_*` variables.
+- **Name and history.** It was written on 2026-11-19 as `deploy-project` (draft number D81), but
+  never committed. Meanwhile D81 went to notes-app, and the `go-live` skill pointed at a command
+  that wasn't on PATH. On 2026-11-27 Pieter chose the name `deploy` (nothing else on PATH has it)
+  and kept repo creation private-only. The command was then rebased onto `daily-report` and
+  committed as D102.
+
+**Rejected.**
+- *Keeping the name `deploy-project`*: Pieter asked for `deploy`, and the old name was never on
+  PATH, so nothing depends on it.
+- *`deploy` as an alias beside `deploy-project`*: two names for one command, both to keep in the
+  docs and the tests.
+- *A scheduled padj rebuild* (cron in Actions through a deploy hook): a long-lived hook URL as a
+  secret, and status is still hours stale.
+- *Each satellite's live job calling padj's deploy hook*: the same secret in every repo, which
+  astropieter #20 rejected.
+- *`gh repo create --public` behind a flag*: new repos start private, and publishing has its own
+  checklist.
+- *Promoting a held build*: Deployment Checks exist to hold it.
+- *Copying the preflight's gate rules*: two copies drift. The skill's script is the one source.
+
+**Cost.** The confirmation is the only step between a dry run and a push, and `--yes` skips it.
+That is the point of a quick deploy, and the dry run prints the same plan. The command needs the
+`ship` skill installed at `~/dev/skills` (`DEPLOY_PREFLIGHT` to move it) and the private skip list.
+
+**Verified: PARTIAL.** 2026-11-19:
+- `bash scripts/test-bin.sh` → 241 passed, 0 failed. Of those, 50 cases cover `deploy`
+  against stub `gh`, `vercel`, `curl`, `vercel-project`, sweep and preflight, and a `git` wrapper
+  that logs only push and fetch. The fixture repos are committed through this machine's real gate.
+  The cases cover:
+  - every refusal, each asserting that nothing outward ran;
+  - the full run, with ordering;
+  - the private, `--no-padj`, `public: false` and changed-`portfolio.md` paths;
+  - the already-live and pushed-but-not-live paths;
+  - a red check, a red live check, a timeout, a held alias, and a padj page that never updates;
+  - a new repo;
+  - static checks: no hook-skipping flag, `vercel promote`, `--public`, `.env` read or token.
+- Mutations were caught:
+  - skip list ignored → 4 failed;
+  - a red check ignored → `red gate check` failed;
+  - always refusing → 5+ failed.
+- shellcheck clean at default severity (`SHELLCHECK_FILES`); `./test.sh coverage` passes.
+- 2026-11-27, after the rename and the rebase onto `daily-report`:
+  - `bash scripts/test-bin.sh` → 241 passed, 0 failed (50 `deploy` cases).
+  - Skip list ignored, on a scratch copy → 4 failed.
+  - `shellcheck bin/deploy` is clean, and `./test.sh coverage`, `shellcheck` and `logs` pass.
+  - A real read-only run, `deploy --dry-run ~/dev/projects/games` (cnc-web, PUBLIC) → rc 0. All 7
+    checks passed, including the live sweep and the 2026-11-24 audit, whose 5 new items are all
+    WARN. The plan was 0 commits to push and a padj rebuild.
+- **NOT YET:** a real `deploy --yes`, which pushes or rebuilds production and so waits for Pieter
+  (`TODO.md`).

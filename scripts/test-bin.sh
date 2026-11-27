@@ -955,6 +955,283 @@ rm -f "$VDIR/.gitignore"
 vp init --dry-run; rc=$?
 [ "$rc" = 2 ] && grep -q 'not gitignored' "$OUT" && pass "init refuses when .vercel/ is not gitignored" || fail "init refuses when .vercel/ is not gitignored (rc=$rc)"
 
+header "deploy (stub gh, vercel, curl, git push; throwaway repos; no network)"
+
+# Every outside effect is a stub that logs its argv to $DCALLS, so each test can
+# assert what ran and, as important, what did not: no push after a refusal, no
+# gh repo create --public, no padj rebuild after a red check. Real git runs for
+# everything but push and fetch, against real throwaway repos.
+DP="$BIN_DIR/deploy"
+DSTUB="$T/dp-stub"; DCALLS="$T/dp.calls"; mkdir -p "$DSTUB" "$T/dp-audit"
+REAL_GIT="$(command -v git)"
+cat > "$DSTUB/git" <<STUBEOF
+#!/usr/bin/env bash
+case "\$1" in push|fetch) echo "git \$*" >> "$DCALLS"; exit 0 ;; esac
+exec "$REAL_GIT" "\$@"
+STUBEOF
+# gh: canned JSON by API path, with --jq applied by the real jq, as gh does.
+cat > "$DSTUB/gh" <<STUBEOF
+#!/usr/bin/env bash
+echo "gh \$*" >> "$DCALLS"
+jqx=""; n=0
+while [ \$# -gt 0 ]; do
+  case "\$1" in --jq) jqx="\$2"; shift 2 ;; *) n=\$((n + 1)); eval "a\$n=\\"\\\$1\\""; shift ;; esac
+done
+out() { if [ -n "\$jqx" ]; then jq -r "\$jqx" "\$1"; else cat "\$1"; fi; }
+case "\$a1 \$a2" in
+  "repo view") printf '{"visibility":"%s"}\n' "\$(cat "$T/dp-vis")" > "$T/dp-vis.json"; out "$T/dp-vis.json" ;;
+  "repo create") "$REAL_GIT" remote add origin "git@github.com:\$a3.git" ;;
+  "workflow run") exit 0 ;;
+  "api "*)
+    p="\$a2"; who=proj; case "\$p" in *astropieter*) who=padj ;; esac
+    case "\$p" in
+      *"/check-runs"*) out "$T/dp-runs.json" ;;
+      *"/statuses"*) out "$T/dp-\$who-statuses.json" ;;
+      *"/deployments?"*) out "$T/dp-\$who-deps.json" ;;
+      *) exit 1 ;;
+    esac ;;
+esac
+STUBEOF
+# curl: the project's production page, padj's home page, padj's project page.
+cat > "$DSTUB/curl" <<STUBEOF
+#!/usr/bin/env bash
+for u in "\$@"; do :; done
+echo "curl \$u" >> "$DCALLS"
+case "\$u" in
+  https://padj.test/projects/*) cat "$T/dp-padj-page.html" ;;
+  https://padj.test*) cat "$T/dp-padj.html" ;;
+  *) cat "$T/dp-prod.html" ;;
+esac
+STUBEOF
+printf '#!/usr/bin/env bash\necho "vercel $*" >> "%s"\n' "$DCALLS" > "$DSTUB/vercel"
+printf '#!/usr/bin/env bash\necho "sweep $*" >> "%s"\nexit "$(cat "%s")"\n' "$DCALLS" "$T/dp-sweep-rc" > "$DSTUB/sweep"
+printf '#!/usr/bin/env bash\necho "preflight $*" >> "%s"\nprintf "VERDICT REPO\\n%%s   .\\n" "$(cat "%s")"\n' "$DCALLS" "$T/dp-verdict" > "$DSTUB/preflight"
+cat > "$DSTUB/vercel-project" <<STUBEOF
+#!/usr/bin/env bash
+echo "vercel-project \$*" >> "$DCALLS"
+case "\$*" in
+  check) echo "vercel-project check: demo"; echo "  production: https://demo.vercel.app"; exit "\$(cat "$T/dp-vp-rc")" ;;
+  "init --dry-run") echo "  would add deployment check 'tests'" ;;
+  init) echo 0 > "$T/dp-vp-rc" ;;
+esac
+STUBEOF
+chmod +x "$DSTUB"/*
+printf '# test\nskip:secretrepo:do-not-touch\nfork:upstream:someone else'"'"'s code\n' > "$T/dp-skip.conf"
+
+# Fixture commits go through this machine's real gate (hooks are hook.* config,
+# nothing here turns them off), so the fixtures are real-shaped: pinned
+# workflows, a noreply author. test.sh reads its exit code from outside the
+# repo, so a red test.sh needs no commit the gate would refuse.
+fx_git() { git -C "$1" -c commit.gpgsign=false -c user.name=t -c user.email=t@users.noreply.github.com "${@:2}" >/dev/null 2>&1; }
+echo 0 > "$T/dp-test-rc"
+# dp_repo <dir> [owner]: a ready repo with two commits, origin/main at the first
+# (one commit to push). Owner "" means no origin at all.
+dp_repo() {
+  local d="$1" owner="${2-pieteradejong}"
+  rm -rf "$d"; mkdir -p "$d/.github/workflows" && git -C "$d" init -q -b main
+  printf 'name: security\non: [push, pull_request]\npermissions:\n  contents: read\njobs:\n  security:\n    uses: pieteradejong/dotfiles/.github/workflows/security-reusable.yml@main\n' > "$d/.github/workflows/security.yml"
+  printf 'name: ci\non: [push, deployment_status]\npermissions:\n  contents: read\njobs:\n  tests:\n    runs-on: ubuntu-latest\n    steps:\n      - run: ./test.sh\n  live:\n    uses: pieteradejong/dotfiles/.github/workflows/vercel-live-reusable.yml@main\n    with:\n      site_url: https://demo.vercel.app\n' > "$d/.github/workflows/ci.yml"
+  printf '#!/usr/bin/env bash\nexit "$(cat "%s")"\n' "$T/dp-test-rc" > "$d/test.sh"; chmod +x "$d/test.sh"
+  printf -- '---\ntitle: "Demo"\npublic: true\n---\nBody.\n' > "$d/portfolio.md"
+  fx_git "$d" add -A && fx_git "$d" commit -qm one
+  echo change > "$d/app.txt"; fx_git "$d" add -A && fx_git "$d" commit -qm two
+  [ -n "$owner" ] && git -C "$d" remote add origin "git@github.com:$owner/$(basename "$d").git"
+  [ -n "$owner" ] && git -C "$d" update-ref refs/remotes/origin/main "$(git -C "$d" rev-parse HEAD~1)"
+  return 0
+}
+# dp_reset: every stub back to "all green": public repo, sweep and preflight OK,
+# Vercel configured, checks passing (with the duplicate skipped run GitHub makes),
+# production serving HEAD, padj serving an older build and then the new SHA.
+dp_reset() {
+  local head; head="$(git -C "$DDIR" rev-parse HEAD)"
+  echo PUBLIC > "$T/dp-vis"; echo 0 > "$T/dp-sweep-rc"; echo READY > "$T/dp-verdict"; echo 0 > "$T/dp-vp-rc"
+  printf '{"check_runs":[{"name":"tests","status":"completed","conclusion":"skipped"},{"name":"tests","status":"completed","conclusion":"success"},{"name":"security / gitleaks","status":"completed","conclusion":"success"},{"name":"security / gate","status":"completed","conclusion":"success"},{"name":"live / live","status":"completed","conclusion":"success"}]}\n' > "$T/dp-runs.json"
+  printf '<meta name="build-commit" content="%s">\n' "$head" > "$T/dp-prod.html"
+  printf '[{"id":5,"sha":"%s","environment":"Production"}]\n' "$head" > "$T/dp-proj-deps.json"
+  printf '[{"state":"failure","environment_url":"https://demo-abc-pieteradejongs-projects.vercel.app"}]\n' > "$T/dp-proj-statuses.json"
+  printf '<meta name="build-commit" content="%s">\n' aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa > "$T/dp-padj.html"
+  printf '[{"id":9,"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","environment":"Production – padj"}]\n' > "$T/dp-padj-deps.json"
+  printf '[{"state":"success","environment_url":"https://padj-old-pieteradejongs-projects.vercel.app"}]\n' > "$T/dp-padj-statuses.json"
+  printf '<code data-astro-cid-x>%s</code>\n' "${head:0:7}" > "$T/dp-padj-page.html"
+  printf '# audit\n\n## Since last run\n\nNew:\n\n- WARN: something new but not a FAIL\n\nResolved:\n\n- FAIL: an old one, fixed\n' > "$T/dp-audit/security-audit-2026-11-16.md"
+}
+dp() {
+  : > "$DCALLS"; : > "$OUT"
+  ( cd "$DDIR" && env PATH="$DSTUB:$PATH" DEPLOY_SKIPLIST="${DP_SKIP-$T/dp-skip.conf}" DEPLOY_SWEEP="$DSTUB/sweep" \
+      DEPLOY_AUDIT_DIR="$T/dp-audit" DEPLOY_PREFLIGHT="$DSTUB/preflight" DEPLOY_VERCEL_PROJECT="$DSTUB/vercel-project" \
+      DEPLOY_PADJ_URL=https://padj.test DEPLOY_WAIT_SECS="${DP_WAIT:-3}" DEPLOY_POLL_SECS=1 DEPLOY_TODAY="${DP_TODAY:-2026-11-19}" \
+      "$DP" "$@" < /dev/null ) > "$OUT" 2>&1
+}
+called() { grep -qE "$1" "$DCALLS"; }
+nothing_outward() { ! called '^git push|^gh repo create|^gh workflow run|^vercel redeploy|^vercel-project init$'; }
+
+/bin/bash -n "$DP" && pass "deploy parses under /bin/bash (3.2)" || fail "deploy parses under /bin/bash (3.2)"
+: > "$OUT"; "$DP" -h > "$OUT" 2>&1; rc=$?
+[ "$rc" = 0 ] && grep -q 'deploy \[PATH\]' "$OUT" && grep -q 'never this script' "$OUT" \
+  && pass "deploy -h prints the header, exit 0" || fail "deploy -h (rc=$rc)"
+DDIR="$T/demo"; dp_repo "$DDIR"; dp_reset
+dp --frobnicate; rc=$?
+[ "$rc" = 2 ] && [ ! -s "$DCALLS" ] && pass "unknown option: exit 2, nothing called" || fail "unknown option (rc=$rc)"
+dp --public; rc=$?
+[ "$rc" = 2 ] && grep -q 'new repos start private' "$OUT" && [ ! -s "$DCALLS" ] \
+  && pass "--public is refused: new repos start private" || fail "--public is refused (rc=$rc)"
+DP_SKIP="$T/no-such-skiplist" dp --dry-run; rc=$?
+[ "$rc" = 2 ] && grep -q 'skip list not found' "$OUT" && [ ! -s "$DCALLS" ] \
+  && pass "missing skip list: exit 2 before any call (fails closed)" || fail "missing skip list fails closed (rc=$rc)"
+
+# ── Refusals: each exits 1 with its reason and nothing outward runs ─────────
+dp_refuses() { # <label> <expected text> [dp args...]
+  local label="$1" want="$2"; shift 2
+  dp "$@"; rc=$?
+  if [ "$rc" = 1 ] && grep -q "$want" "$OUT" && nothing_outward && grep -q 'stopped; nothing was created, pushed or rebuilt' "$OUT"; then pass "refuses: $label"
+  else fail "refuses: $label (rc=$rc, want '$want')"; fi
+}
+DDIR="$T/plain"; rm -rf "$DDIR"; mkdir -p "$DDIR"
+dp_refuses "not a git repository" "not a git repository" --yes
+for n in secretrepo upstream; do
+  DDIR="$T/$n"; dp_repo "$DDIR"; dp_reset
+  dp_refuses "'$n' is on the skip list" "is on the skip list" --yes
+  called '^gh ' && fail "skip-listed '$n': gh was called before the refusal" || pass "skip-listed '$n': refused before any gh call"
+done
+DDIR="$T/demo"; dp_repo "$DDIR"; dp_reset
+git -C "$DDIR" checkout -q -b feature
+dp_refuses "not on main" "not main" --yes
+git -C "$DDIR" checkout -q main
+echo dirty >> "$DDIR/app.txt"
+dp_refuses "uncommitted changes" "uncommitted changes" --yes
+git -C "$DDIR" checkout -q -- app.txt
+DDIR="$T/theirs"; dp_repo "$DDIR" someone-else; dp_reset
+dp_refuses "origin owned by someone else" "owned by someone-else" --yes
+DDIR="$T/demo"; dp_repo "$DDIR"; rm "$DDIR/.github/workflows/security.yml"; fx_git "$DDIR" commit -qam nosec; dp_reset
+dp_refuses "no security.yml" "no .github/workflows/security.yml" --yes
+dp_repo "$DDIR"; sed -i.bak 's/^  tests:/  unit:/' "$DDIR/.github/workflows/ci.yml"; rm "$DDIR/.github/workflows/ci.yml.bak"; fx_git "$DDIR" commit -qam notests; dp_reset
+dp_refuses "no job named tests" "no workflow job named 'tests'" --yes
+dp_repo "$DDIR"; dp_reset; echo 1 > "$T/dp-test-rc"
+dp_refuses "a red ./test.sh" "./test.sh failed" --yes
+echo 0 > "$T/dp-test-rc"
+dp_repo "$DDIR"; dp_reset
+echo 1 > "$T/dp-sweep-rc"
+dp_refuses "sweep --check fails" "github-security-sweep.sh --check failed" --yes
+called '^sweep --check --quiet' && pass "the sweep runs as --check --quiet (never --apply)" || fail "the sweep runs as --check --quiet"
+dp_reset; DP_TODAY=2026-11-24 dp_refuses "the newest audit is 8 days old" "8 days old" --yes
+DP_TODAY=2026-11-23 dp --dry-run; rc=$?
+[ "$rc" = 0 ] && pass "an audit exactly 7 days old is accepted" || fail "an audit 7 days old is accepted (rc=$rc)"
+printf 'New:\n\n- FAIL: pieteradejong/x: secret in history\n' > "$T/dp-audit/security-audit-2026-11-18.md"
+dp_refuses "the newest audit has a new FAIL" "has new FAIL" --yes
+rm "$T/dp-audit/security-audit-2026-11-18.md"
+dp --dry-run; rc=$?
+[ "$rc" = 0 ] && pass "a FAIL listed under Resolved: (not New:) does not block" || fail "a resolved FAIL does not block (rc=$rc)"
+rm "$T/dp-audit"/*.md
+dp_refuses "no audit report at all" "no security-audit report" --yes
+dp_reset; echo FIX > "$T/dp-verdict"
+dp_refuses "ship-preflight predicts a gate block" "ship-preflight: FIX" --yes
+dp_reset; echo SKIP > "$T/dp-verdict"
+dp_refuses "ship-preflight says SKIP" "ship-preflight: SKIP" --yes
+
+# ── Vercel: drift needs --yes ───────────────────────────────────────────────
+dp_reset; echo 1 > "$T/dp-vp-rc"
+dp_refuses "Vercel drift without --yes" "rerun with --yes to run vercel-project init"
+called '^vercel-project init --dry-run' && ! called '^vercel-project init$' \
+  && pass "Vercel drift without --yes shows init --dry-run only" || fail "Vercel drift without --yes shows init --dry-run only"
+dp_reset; echo 1 > "$T/dp-vp-rc"
+dp --yes; rc=$?
+[ "$rc" = 0 ] && called '^vercel-project init$' && [ "$(grep -nE '^vercel-project init$' "$DCALLS" | cut -d: -f1)" -lt "$(grep -n '^git push' "$DCALLS" | cut -d: -f1)" ] \
+  && pass "Vercel drift with --yes: init runs, before the push" || fail "Vercel drift with --yes (rc=$rc)"
+
+# ── Dry run and confirmation ────────────────────────────────────────────────
+dp_reset; dp --dry-run; rc=$?
+[ "$rc" = 0 ] && grep -q 'dry run, nothing changed' "$OUT" && grep -q '1 commit(s) to push' "$OUT" \
+  && grep -q "rebuild https://padj.test" "$OUT" && nothing_outward \
+  && pass "--dry-run prints the plan (1 to push, padj rebuild) and changes nothing" || fail "--dry-run plan (rc=$rc)"
+dp; rc=$?
+[ "$rc" = 1 ] && grep -q 'rerun with --yes' "$OUT" && nothing_outward \
+  && pass "no --yes and no terminal: refused, nothing pushed" || fail "no --yes and no terminal (rc=$rc)"
+
+# ── The full run ────────────────────────────────────────────────────────────
+HEAD7="$(git -C "$DDIR" rev-parse --short=7 HEAD)"
+dp_reset; dp --yes; rc=$?
+lp() { grep -nE "$1" "$DCALLS" | head -1 | cut -d: -f1; }
+if [ "$rc" = 0 ] && called '^git push origin main$' && called '^vercel redeploy https://padj-old-pieteradejongs-projects.vercel.app --target production$' \
+  && [ "$(lp '^git push')" -lt "$(lp '^vercel redeploy')" ] && grep -q "padj.test/projects/demo/ shows $HEAD7" "$OUT" \
+  && ! called '^gh workflow run'; then
+  pass "full run: push, checks (a skipped duplicate run ignored), production serves HEAD, then padj rebuilt and shows $HEAD7"
+else fail "full run (rc=$rc): $(tr '\n' '|' < "$DCALLS")"; fi
+! grep -q -- '--no-verify' "$DCALLS" && ! called 'vercel promote' \
+  && pass "full run: never --no-verify, never vercel promote" || fail "full run used --no-verify or vercel promote"
+
+dp_repo "$DDIR"; printf -- '---\ntitle: "Demo 2"\npublic: true\n---\nNew body.\n' > "$DDIR/portfolio.md"; fx_git "$DDIR" commit -qam page; dp_reset
+dp --yes; rc=$?
+[ "$rc" = 0 ] && called '^gh workflow run sync-projects.yml -R pieteradejong/astropieter$' && ! called '^vercel redeploy' \
+  && pass "portfolio.md changed: starts sync-projects (a PR), no padj rebuild" || fail "portfolio.md changed (rc=$rc)"
+dp_repo "$DDIR"; dp_reset; echo PRIVATE > "$T/dp-vis"
+dp --yes; rc=$?
+[ "$rc" = 0 ] && called '^git push' && ! called '^vercel redeploy|^gh workflow run' && grep -q 'the repo is PRIVATE' "$OUT" \
+  && pass "private repo: deployed, padj left alone" || fail "private repo (rc=$rc)"
+dp_reset; dp --yes --no-padj; rc=$?
+[ "$rc" = 0 ] && ! called '^vercel redeploy|^gh workflow run' && pass "--no-padj: deployed, padj left alone" || fail "--no-padj (rc=$rc)"
+sed -i.bak 's/^public: true/public: false/' "$DDIR/portfolio.md"; rm "$DDIR/portfolio.md.bak"; fx_git "$DDIR" commit -qam unlist; dp_reset
+dp --yes; rc=$?
+[ "$rc" = 0 ] && ! called '^vercel redeploy|^gh workflow run' && grep -q 'no portfolio.md with public: true' "$OUT" \
+  && pass "portfolio.md public: false: padj left alone" || fail "public: false (rc=$rc)"
+
+# ── Already pushed ─────────────────────────────────────────────────────────
+dp_repo "$DDIR"; git -C "$DDIR" update-ref refs/remotes/origin/main "$(git -C "$DDIR" rev-parse HEAD)"; dp_reset
+dp --yes; rc=$?
+[ "$rc" = 0 ] && ! called '^git push' && grep -q 'already pushed and live' "$OUT" && ! called 'demo-abc' \
+  && pass "HEAD already pushed and live: no push, no project rebuild" || fail "already pushed and live (rc=$rc)"
+printf '<meta name="build-commit" content="%s">\n' bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb > "$T/dp-prod.html"
+DP_WAIT=2 dp --yes; rc=$?
+called '^vercel redeploy https://demo-abc-pieteradejongs-projects.vercel.app --target production$' && ! called '^git push' \
+  && pass "HEAD pushed but not live: its own deployment is rebuilt (vercel redeploy), not pushed again" || fail "pushed but not live (rc=$rc)"
+printf '[]\n' > "$T/dp-proj-deps.json"
+dp_refuses "HEAD pushed, not live, and no deployment to rebuild" "no Vercel production deployment to rebuild" --yes
+
+# ── Waiting ────────────────────────────────────────────────────────────────
+dp_repo "$DDIR"; dp_reset
+sed -i.bak 's/"name":"security \/ gate","status":"completed","conclusion":"success"/"name":"security \/ gate","status":"completed","conclusion":"failure"/' "$T/dp-runs.json"; rm "$T/dp-runs.json.bak"
+dp --yes; rc=$?
+[ "$rc" = 1 ] && grep -q "check 'security / gate' failed" "$OUT" && ! called '^vercel redeploy' && grep -q 'stopped; .* was pushed to main$' "$OUT" \
+  && pass "a red security / gate: exit 1, padj not rebuilt" || fail "red gate check (rc=$rc)"
+dp_reset; printf '{"check_runs":[{"name":"tests","status":"in_progress","conclusion":null}]}\n' > "$T/dp-runs.json"
+DP_WAIT=2 dp --yes; rc=$?
+[ "$rc" = 1 ] && grep -q 'timed out after 2s' "$OUT" && ! called '^vercel redeploy' \
+  && pass "checks still running at the deadline: timed out, exit 1" || fail "timeout (rc=$rc)"
+dp_reset; printf '<meta name="build-commit" content="%s">\n' cccccccccccccccccccccccccccccccccccccccc > "$T/dp-prod.html"
+DP_WAIT=2 dp --yes; rc=$?
+[ "$rc" = 1 ] && grep -q 'serves cccccccccc' "$OUT" && ! called '^vercel redeploy' \
+  && pass "production serving another commit (alias held): exit 1, padj not rebuilt" || fail "build-commit mismatch (rc=$rc)"
+dp_reset; sed -i.bak 's/"name":"live \/ live","status":"completed","conclusion":"success"/"name":"live \/ live","status":"completed","conclusion":"failure"/' "$T/dp-runs.json"; rm "$T/dp-runs.json.bak"
+dp --yes; rc=$?
+[ "$rc" = 1 ] && grep -q 'the live check failed' "$OUT" && ! called '^vercel redeploy' \
+  && pass "a red live check: exit 1, padj not rebuilt" || fail "red live check (rc=$rc)"
+dp_reset; printf '<code>0000000</code>\n' > "$T/dp-padj-page.html"
+DP_WAIT=2 dp --yes; rc=$?
+[ "$rc" = 1 ] && grep -q "does not show $(git -C "$DDIR" rev-parse --short=7 HEAD)" "$OUT" \
+  && grep -q 'stopped; .* was pushed to main, and padj was rebuilt' "$OUT" \
+  && pass "padj rebuilt but the page never shows the SHA: exit 1, and the closing line says what already happened" || fail "padj page check (rc=$rc)"
+
+# ── A new repo ─────────────────────────────────────────────────────────────
+DDIR="$T/newproj"; dp_repo "$DDIR" ""; dp_reset
+dp --dry-run; rc=$?
+[ "$rc" = 0 ] && grep -q 'would create github.com/pieteradejong/newproj, PRIVATE' "$OUT" && nothing_outward \
+  && pass "no origin, --dry-run: would create a PRIVATE repo, nothing created" || fail "new repo dry run (rc=$rc)"
+dp_refuses "no origin without --yes" "needs vercel-project init"
+printf '<meta name="build-commit" content="%s">\n' "$(git -C "$DDIR" rev-parse HEAD)" > "$T/dp-prod.html"
+dp --yes; rc=$?
+[ "$rc" = 0 ] && called '^gh repo create pieteradejong/newproj --private --source \. --remote origin$' && ! grep -q -- '--public' "$DCALLS" \
+  && called '^vercel-project init$' && called '^git push -u origin main$' \
+  && [ "$(lp '^gh repo create')" -lt "$(lp '^preflight')" ] && [ "$(lp '^preflight')" -lt "$(lp '^git push')" ] \
+  && pass "no origin, --yes: gh repo create --private, preflight, vercel-project init, push -u" || fail "new repo (rc=$rc): $(tr '\n' '|' < "$DCALLS")"
+
+# ── Static: what the script must never contain ─────────────────────────────
+code="$(grep -vE '^[[:space:]]*#' "$DP")"
+! printf '%s\n' "$code" | grep -qE 'git [^"]*--no-verify|vercel promote|repo create[^"]*--public' \
+  && pass "deploy never runs --no-verify, vercel promote or repo create --public" || fail "deploy contains a forbidden command"
+! printf '%s\n' "$code" | grep -qE '(cat|source|\.|<) +[^ ]*\.env' \
+  && pass "deploy never reads a .env file" || fail "deploy reads a .env file"
+! printf '%s\n' "$code" | grep -qE -- '--token|GH_TOKEN|VERCEL_TOKEN' \
+  && pass "deploy passes no token: gh and vercel use their own logins" || fail "deploy handles a token"
+
 header "media-backup (stub media repo and caffeinate; nothing uploaded)"
 
 MB="$BIN_DIR/media-backup"

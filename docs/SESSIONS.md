@@ -4,6 +4,34 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-11-27 — `deploy`: one command to GitHub and Vercel (D102)
+
+**Asked:** a single `deploy` script that takes an app to both GitHub and Vercel.
+
+- **Found:** a full draft, `deploy-project`, from 2026-11-19. It was never committed: it sat as
+  uncommitted work on `feat/deploy-project` in the worktree `dotfiles-wt-deploy-project`. Its
+  number D81 had since gone to notes-app, and the `go-live` skill pointed at it although it wasn't
+  on PATH.
+- **Done:**
+  - The draft was saved as a WIP commit and rebased onto `daily-report` (`8a61587`). The
+    conflicts were all append-only, and both sides were kept.
+  - It was renamed `bin/deploy` (Pieter's choice), kept private-only for repo creation, and
+    renumbered D102.
+  - The `go-live` skill in `~/dev/skills` now names `deploy` and D102.
+- **From the 2026-11-19 draft session:**
+  - The first fixtures were placeholder workflows, which this machine's gate refused to commit.
+    They are now real-shaped and committed through the gate; nothing was bypassed.
+  - The refusal line now says what already happened, rather than "nothing was pushed" after a
+    push.
+- **Verified:**
+  - `bash scripts/test-bin.sh` → 241 passed, 0 failed, 50 of them `deploy` cases.
+  - Mutation (skip list ignored, on a scratch copy) → 4 failures.
+  - `shellcheck bin/deploy` is clean.
+  - `./test.sh coverage`, `shellcheck` and `logs` pass. `./test.sh docs` fails only its three
+    "synced" checks, because this branch's `claude/*.md` (unchanged here) lag the live copies.
+- **Open (`TODO.md`):** merge into `daily-report` once that checkout's uncommitted work is
+  committed, then the first real `deploy --yes`. Nothing was pushed.
+
 ## 2026-11-24 — `latest-deps.py` survives a clone that won't delete; vulnerabilities at session start (D92)
 
 - Why: a private project carried 43 open Dependabot alerts for three weeks with a fix available.
@@ -218,7 +246,6 @@ stretch goal, a local web app that makes the notes searchable.
   test fixture before any commit; they were replaced with invented ones. `notes-app` gained
   multiple sources, including a JSON Lines export (`--source`, a local sources file).
 - **Not committed or pushed.**
-
 ## 2026-11-14 — Daily report and `maintenance-app` (D70, D71)
 
 **Asked:** a daily markdown report of what the maintenance scripts and launchd jobs did, kept

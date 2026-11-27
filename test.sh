@@ -138,6 +138,7 @@ scripts/test-mac-maintenance.sh
 scripts/test-bin.sh
 scripts/test-logs.sh
 bin/rcdev
+bin/deploy
 bin/whatsup
 bin/doc-dupes
 bin/media-backup
@@ -243,7 +244,7 @@ suite_what() {
     actionlint) echo "actionlint is clean over this repo's workflows and, on this machine, the curated templates' (D79)" ;;
     zsh-syntax) echo "zsh -n parses the zsh scripts and the shell/ rc files" ;;
     ruff)       echo "ruff check is clean over every Python script" ;;
-    bin)        echo "bin/llm routing and zero-cloud guards; the weekly cleanup, asserted statically" ;;
+    bin)        echo "bin/llm routing and zero-cloud guards; vercel-project and deploy against stubs; the weekly cleanup, asserted statically" ;;
     gate)       echo "the commit/push gate blocks what it must and passes what is clean" ;;
     tools)      echo "the Claude guard hook, the GitHub sweep, the weekly audit, the dotaudit gate module" ;;
     dotaudit)   echo "the read-only workspace audit reports what its fixtures hold" ;;

@@ -131,12 +131,31 @@ pass, and the sync are documented in that repo's `docs/PORTFOLIO.md`.
 
 ## 5. Checklist for a new project
 
+The repo itself, once:
+
 1. First commit per §1, including `security.yml`, and `ci.yml` with `tests`.
 2. Add the `build-commit` meta tag to the page template.
-3. `vercel-project init`, then `vercel-project check` (exit 0).
-4. Add the `live` job to `ci.yml`, push, and wait for `tests`, `security` and `live` to go green.
-5. To list it: the repo goes public (go-public checklist), write `portfolio.md` with
-   `public: true`, then run the sync in the portfolio repo.
+3. Add the `live` job to `ci.yml`.
+4. To list it: the repo goes public (go-public checklist), and `portfolio.md` says `public: true`.
+
+Then every deploy, first or latest, is one command (decision D102):
+
+```bash
+deploy --dry-run   # every check, and the plan; changes nothing
+deploy --yes       # do it
+```
+
+`deploy` runs what used to be manual steps:
+- creates the GitHub repo, PRIVATE, if there is none;
+- runs `vercel-project check`, or `init` with `--yes`;
+- pushes through the gate;
+- waits for `tests`, `security` and `live` and for production to serve the commit;
+- for a listed public repo, rebuilds the portfolio site so its project page shows the new deploy.
+  When `portfolio.md` changed, it starts the portfolio sync instead, a PR to merge.
+
+It refuses first, before anything outward, on a dirty tree, a branch other than main, the skip
+list, someone else's origin, missing CI, a red `./test.sh`, a failing security sweep, or an audit
+that is stale or has a new FAIL.
 
 ## Limits and cost
 
