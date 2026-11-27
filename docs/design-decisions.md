@@ -3026,3 +3026,53 @@ local-llm printed `⚠ deps: 6 critical, 26 high, 10 medium, 1 low/unscored acro
 (dotaudit 2026-11-24)`. A real `latest-deps.py --project local-llm --no-expo` run wrote
 `latest-deps-2026-11-24.{md,tsv}` (verdict `ok`, Vulns `0→0`). Full `./test.sh`: all suites passed.
 Still open: the first scheduled run with the fix (TODO.md).
+
+## D97 — "Identical" means byte-identical: one definition in `lib/same.sh`, one tool `bin/same` · 2026-11-27
+
+**Problem.** "Identical" was checked six ways: `cmp -s`, `diff -q`, `read_bytes() ==`, SHA-256
+alone, and two looser ones. `sync-dotfiles.sh` printed `in sync` when a live file matched the repo
+copy only after `expand_home_paths`, and `cmp`/`diff` follow symlinks, so a link to the source
+passed as an identical file. Every script decided for itself what the word meant, and none of
+them said why two files differed.
+
+**Decision.** Pieter's rule: two files are identical only in byte mode.
+- Two paths are **identical** iff they have the same type under `lstat` and the same bytes.
+  Regular files are compared byte for byte (size first, then `cmp`). Symlinks are never followed:
+  two links match when their target strings match, and a link vs a regular file is different.
+  Two names for one inode are identical (`same inode`).
+- Nothing is normalised first: line endings, BOM, final newline, whitespace, encoding and
+  Unicode form all count. In a tree, names are compared byte for byte too, so an NFC and an NFD
+  spelling are two paths, even though APFS treats them as one name.
+- Name, path, mtime, mode, flags and xattrs are not part of identity. "Unchanged" (bytes plus
+  mtime plus mode, as in the originals tests) is a separate, stronger check, not a synonym.
+- A hash match is a candidate, never proof: `cmp` decides.
+- A weaker match is named for what it is ("equivalent after ~ expansion", "equivalent after
+  sanitising") and is never called identical, same or in sync.
+- One implementation: `lib/same.sh` (`same_bytes`, `same_reason`, `same_type`; exit 0/1/2), and
+  `bin/same` on top (`A B`, `-r` trees with `.git` skipped, `-q`). The reason says where files
+  differ and adds a hint when the only difference is CRLF, a BOM, the final newline or
+  whitespace; a hint never makes a match. FIFOs, devices, missing files and a directory without
+  `-r` exit 2. Python calls `same -q`, so there is no second definition.
+- The rule reaches every session through § File identity in `claude/CLAUDE.md`, added to the
+  live `~/.claude/CLAUDE.md` the same day with Pieter's OK.
+- Callers moved onto it now: `scripts/audit/60-launchd.sh` (drift now names the reason, and a
+  symlinked plist is drift), `scripts/test-entrypoints.sh`, `scripts/test-dotfiles-setup.sh`.
+
+**Rejected.**
+- *`fdupes` / `jdupes`*: an extra dependency, and both have delete modes.
+- *Python `filecmp.cmp`*: follows symlinks, and caches results keyed on `stat` signatures.
+- *Hash-only comparison*: fine for finding candidates, not as the verdict.
+- *Following symlinks*: a link and its own target would count as identical, which hides exactly
+  the drift the launchd and sync checks look for.
+
+**Cost.** One more file to source in shell callers. `same_reason` reads both files a few more
+times for its hints, only when they differ. `-r` forks per path (89 paths in about 2 s); the
+`--dupes` mode will need a faster walk. Not yet moved, because the files are being edited
+elsewhere (TODO.md): `sync-dotfiles.sh` (`diff -q` and the expanded-path match),
+`scripts/test-bin.sh`, `scripts/test-docs.py`.
+
+**Verified:** 2026-11-27, on branch `same-bytes`. `./test.sh same`: 41 passed, 0 failed, covering
+CRLF/BOM/final-newline/whitespace/one-byte near misses, link-target bytes including a trailing
+newline, NFC vs NFD names in `-r`, FIFO and unreadable files, and fixtures byte- and
+mtime-identical afterwards. `./test.sh dotaudit`: new cases for a symlinked and a CRLF plist
+pass. `./test.sh entry`: 18 passed. `coverage` and `shellcheck` pass.

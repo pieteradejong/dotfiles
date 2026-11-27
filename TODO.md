@@ -251,13 +251,19 @@ accepts a match after `expand_home_paths`, which is weaker than "in sync" sugges
       first differing line, and name the copy in the right direction. The check itself stays
       byte-exact. Add a test with `DEV_CLAUDE_MD` pointing at a newer fixture. After both merges —
       2026-11-13
-- [ ] `bin/same`, a read-only comparison tool (bash 3.2): `same A B` (lstat type, size, `cmp`;
-      names CRLF/BOM/final-newline/whitespace-only differences), `-r` trees (`.git` skipped), `--meta`
-      (mode, flags, xattr names), `--nfc` (NFC/NFD name clashes), `--dupes DIR…` (size → SHA-256 → `cmp`,
-      hardlinks reported as already linked, never deletes). No manifest mode: that is
-      `originals verify`'s job. Tests in their own file or in `test-bin.sh` after the merge; decision
-      entry rejecting `fdupes`/`jdupes` (extra dependency, delete modes). After `merge-originals` —
-      2026-11-13
+- [x] `bin/same` core: `same A B`, `-r`, `-q`, on `lib/same.sh`, with `./test.sh same` and D97
+      (rejects `fdupes`/`jdupes`) — 2026-11-13, done 2026-11-27 on branch `same-bytes`
+- [ ] `same --meta` (mode, flags, xattr names), `--nfc` (NFC/NFD name clashes), `--dupes DIR…`
+      (size → SHA-256 → `cmp`, hardlinks reported as already linked, never deletes; needs a walk
+      without a fork per path). No manifest mode: that is `originals verify`'s job — 2026-11-13, D97
+- [ ] Move `scripts/sync-dotfiles.sh` onto `same_bytes` once `daily-report`'s uncommitted edits to it
+      are committed: the `diff -q` in-sync checks, and the expanded-path match reported as
+      `equivalent after ~ expansion` instead of `in sync`; the `~/.claude.json` comparison reported as
+      `equivalent after sanitising`. Same for `scripts/test-bin.sh` (`cmp -s` at the rcdev plist
+      checks) — 2026-11-27, D97
+- [ ] After `merge-originals` and `claude-md-reach` merge: `scripts/test-docs.py` synced checks call
+      `bin/same -q`, and `docs/policy/repo-standards.md` gets a `## Byte identity` section pointing to
+      D97 — 2026-11-27, D97
 - [ ] Hash-check the irreplaceable gitignored data in `~/docs/.backup/dev-includes.txt`.
       `backup_docs.py` runs `rclone check`, which compares local and remote as they are now, so a
       silent local change is synced and passes. Decide whether `originals verify` covers it (move or

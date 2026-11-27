@@ -72,7 +72,7 @@ header "run.sh"
 [ "$rc" = 2 ] && grep -q 'unknown command' "$OUT" && pass "an unknown command exits 2" || fail "unknown command rc=$rc"
 ./run.sh test --help > "$OUT" 2>&1
 ./test.sh --help > "$T/test-help" 2>&1
-cmp -s "$OUT" "$T/test-help" && pass "run.sh test passes its arguments to test.sh" || fail "run.sh test --help differs from test.sh --help"
+bin/same -q "$OUT" "$T/test-help" && pass "run.sh test passes its arguments to test.sh" || fail "run.sh test --help differs from test.sh --help"
 grep -q 'test) *exec ./test.sh "\$@"' run.sh && pass "run.sh test is exec ./test.sh, not a second list" || fail "run.sh test does not exec test.sh"
 ./run.sh warnings --bogus > "$OUT" 2>&1; rc=$?
 [ "$rc" = 0 ] && pass "run.sh warnings is maintenance-status (exits 0 even on a bad option)" || fail "warnings rc=$rc"

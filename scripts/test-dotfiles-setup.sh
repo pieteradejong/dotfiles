@@ -9,6 +9,8 @@
 set -u
 
 DOTFILES_DIR="$HOME/dev/dotfiles"
+# Byte identity (D97) from this checkout, so a worktree tests its own bin/same.
+SAME="$(cd "$(dirname "$0")/.." && pwd)/bin/same"
 BACKUP_ROOT="$HOME/.dotfiles-backup"
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -153,7 +155,7 @@ test_sync_status() {
         if [ ! -f "$local_f" ] && [ ! -f "$repo_f" ]; then return
         elif [ ! -f "$local_f" ]; then warn "$name: missing locally"
         elif [ ! -f "$repo_f" ]; then warn "$name: not in repo"
-        elif diff -q "$local_f" "$repo_f" >/dev/null 2>&1; then pass "$name: in sync"
+        elif "$SAME" -q "$local_f" "$repo_f"; then pass "$name: in sync (byte-identical)"
         else warn "$name: DIFFERS"
         fi
     }

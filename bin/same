@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+#
+# same — are two files identical? Byte for byte, nothing else (D97).
+#
+#   same A B             ✓ identical, or ✗ different with the reason
+#   same -r DIR1 DIR2    every path in two trees: only in one, or differs (.git skipped)
+#   same -q …            no output; the exit code only
+#   same -h              this header
+#
+# Identical means: the same type under lstat (symlinks are never followed; two links
+# match when their target strings match) and the same bytes. Nothing is normalised —
+# not CRLF, BOM, final newline, whitespace, encoding or Unicode form. Name, mtime,
+# mode, flags and xattrs are not part of identity. A hardlink is identical to its
+# other name ("same inode"). In -r, names are compared byte for byte too, so an NFC
+# and an NFD spelling of one name are two different paths.
+#
+# When files differ only by CRLF, a BOM, the final newline or whitespace, the reason
+# says so. That is a hint for the reader; the files are still different.
+#
+# Exit: 0 identical, 1 different, 2 usage error or cannot compare (missing, unreadable,
+# a FIFO or device, a directory without -r).
+#
+# Read-only; never deletes or changes anything. Colour on a terminal; NO_COLOR turns it
+# off, FORCE_COLOR turns it on. In -r, a progress line on stderr every 10 s.
+# The rule lives in lib/same.sh; scripts source that, Python calls `same -q`.
+# Tested by scripts/test-same.sh (./test.sh same). bash 3.2 compatible.
+
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DOTFILES_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=lib/same.sh
+. "$DOTFILES_DIR/lib/same.sh"
+
+usage() { sed -n '3,8p' "$0" | sed 's/^# \{0,1\}//'; }
+help() { sed -n '3,/^$/p' "$0" | sed '/^$/d; s/^# \{0,1\}//'; }
+
+QUIET=0; RECURSIVE=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) help; exit 0 ;;
+    -q|--quiet) QUIET=1 ;;
+    -r|--recursive) RECURSIVE=1 ;;
+    --) shift; break ;;
+    -?*) echo "same: unknown option $1" >&2; usage >&2; exit 2 ;;
+    *) break ;;
+  esac
+  shift
+done
+if [ $# -ne 2 ]; then echo "same: needs two paths" >&2; usage >&2; exit 2; fi
+A="$1"; B="$2"
+
+if [ -n "${NO_COLOR:-}" ]; then COLOR=0
+elif [ -n "${FORCE_COLOR:-}" ] || [ -t 1 ]; then COLOR=1
+else COLOR=0; fi
+if [ "$COLOR" = 1 ]; then
+  BOLD=$'\033[1m'; DIM=$'\033[2m'; RED=$'\033[31m'; GREEN=$'\033[32m'
+  YELLOW=$'\033[33m'; CYAN=$'\033[36m'; RESET=$'\033[0m'
+else
+  BOLD=''; DIM=''; RED=''; GREEN=''; YELLOW=''; CYAN=''; RESET=''
+fi
+say() { [ "$QUIET" = 1 ] || printf '%s\n' "$*"; }
+
+# ── two paths ──────────────────────────────────────────────────────────────────
+if [ "$RECURSIVE" = 0 ]; then
+  same_bytes "$A" "$B"; rc=$?
+  case $rc in
+    0) note=""
+       if [ "$(same_type "$A")" = file ] \
+          && [ "$(stat -f '%d:%i' -- "$A")" = "$(stat -f '%d:%i' -- "$B")" ]; then
+         note=" ${DIM}(same inode)${RESET}"
+       fi
+       say "${GREEN}✓ identical${RESET}$note" ;;
+    1) say "${RED}✗ different${RESET}: $(same_reason "$A" "$B")" ;;
+    *) if [ "$QUIET" = 0 ]; then printf '%s✗ %s%s\n' "$BOLD$RED" "$(same_reason "$A" "$B")" "$RESET" >&2; fi ;;
+  esac
+  exit $rc
+fi
+
+# ── two trees ──────────────────────────────────────────────────────────────────
+for d in "$A" "$B"; do
+  if [ "$(same_type "$d")" != dir ]; then
+    echo "same: $d is not a directory (a symlink to one is not followed)" >&2; exit 2
+  fi
+done
+
+# Byte order everywhere below: sort -z and [[ < ]] must agree, and C makes both strcmp.
+export LC_ALL=C
+T="$(mktemp -d "${TMPDIR:-/tmp}/same.XXXXXX")" || exit 2
+trap 'rm -rf "$T"' EXIT
+# Every path below the root, NUL-separated, sorted by byte (LC_ALL=C), .git pruned.
+list() { (cd "$1" && find . -name .git -prune -o ! -path . -print0) | LC_ALL=C sort -z > "$2"; }
+list "$A" "$T/a"; list "$B" "$T/b"
+TOTAL="$(tr -cd '\0' < "$T/a" | wc -c | tr -d ' ')"
+
+N_SAME=0; N_DIFF=0; N_ONLY_A=0; N_ONLY_B=0; N_ERR=0; DONE=0; LAST_BEAT=$SECONDS
+beat() {
+  [ "$QUIET" = 1 ] && return
+  if [ $((SECONDS - LAST_BEAT)) -ge 10 ]; then
+    printf '%s… [%s/%s] compared%s\n' "$DIM" "$DONE" "$TOTAL" "$RESET" >&2; LAST_BEAT=$SECONDS
+  fi
+}
+show() { [ "$QUIET" = 1 ] || printf '%s%-11s%s %s%s\n' "$2" "$1" "$RESET" "${3#./}" "${4:+: $4}"; }
+
+compare() {   # $1 = relative path present in both trees
+  local p="$1" ta tb rc
+  DONE=$((DONE + 1)); beat
+  ta="$(same_type "$A/$p")"; tb="$(same_type "$B/$p")"
+  if [ "$ta" = dir ] && [ "$tb" = dir ]; then N_SAME=$((N_SAME + 1)); return; fi
+  same_bytes "$A/$p" "$B/$p"; rc=$?
+  case $rc in
+    0) N_SAME=$((N_SAME + 1)) ;;
+    1) N_DIFF=$((N_DIFF + 1)); show "✗ differs" "$RED" "$p" "$(same_reason "$A/$p" "$B/$p")" ;;
+    *) N_ERR=$((N_ERR + 1)); show "✗ error" "$BOLD$RED" "$p" "$(same_reason "$A/$p" "$B/$p")" ;;
+  esac
+}
+
+# Merge-join the two sorted lists: names match only when their bytes match.
+exec 3< "$T/a" 4< "$T/b"
+ra=1; rb=1; pa=""; pb=""
+IFS= read -r -d '' pa <&3 || ra=0
+IFS= read -r -d '' pb <&4 || rb=0
+while [ $ra = 1 ] || [ $rb = 1 ]; do
+  if [ $ra = 1 ] && [ $rb = 1 ] && [ "$pa" = "$pb" ]; then
+    compare "$pa"
+    IFS= read -r -d '' pa <&3 || ra=0
+    IFS= read -r -d '' pb <&4 || rb=0
+  elif [ $rb = 0 ] || { [ $ra = 1 ] && [[ "$pa" < "$pb" ]]; }; then
+    DONE=$((DONE + 1)); beat
+    N_ONLY_A=$((N_ONLY_A + 1)); show "⚠ only in A" "$YELLOW" "$pa"
+    IFS= read -r -d '' pa <&3 || ra=0
+  else
+    N_ONLY_B=$((N_ONLY_B + 1)); show "⚠ only in B" "$YELLOW" "$pb"
+    IFS= read -r -d '' pb <&4 || rb=0
+  fi
+done
+exec 3<&- 4<&-
+
+if [ "$QUIET" = 0 ]; then
+  printf '\n%s▶ same -r summary%s  %s(.git skipped)%s\n' "$BOLD$CYAN" "$RESET" "$DIM" "$RESET"
+  printf '  %s✓ identical  %s%s\n' "$GREEN"  "$N_SAME"   "$RESET"
+  printf '  %s✗ differs    %s%s\n' "$RED"    "$N_DIFF"   "$RESET"
+  printf '  %s⚠ only in A  %s%s\n' "$YELLOW" "$N_ONLY_A" "$RESET"
+  printf '  %s⚠ only in B  %s%s\n' "$YELLOW" "$N_ONLY_B" "$RESET"
+  [ "$N_ERR" = 0 ] || printf '  %s✗ errors     %s%s\n' "$BOLD$RED" "$N_ERR" "$RESET"
+fi
+[ "$N_ERR" = 0 ] || exit 2
+[ $((N_DIFF + N_ONLY_A + N_ONLY_B)) = 0 ] && exit 0 || exit 1

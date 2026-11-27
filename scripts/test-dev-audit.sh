@@ -693,6 +693,11 @@ printf '<plist>old</plist>\n' > "$LD/src/com.test.drifted.plist"
 printf '<plist>@HOME@</plist>\n' > "$LD/src/com.test.template.plist"
 printf '<plist>/Users/x</plist>\n' > "$LD/agents/com.test.template.plist"
 printf '<plist>x</plist>\n' > "$LD/agents/com.test.unlisted.plist"
+# Byte identity (D97): a symlink to the source is not followed, and CRLF is a difference.
+printf '<plist>l</plist>\n' > "$LD/src/com.test.linked.plist"
+ln -s "$LD/src/com.test.linked.plist" "$LD/agents/com.test.linked.plist"
+printf '<plist>c</plist>\n' > "$LD/src/com.test.crlf.plist"
+printf '<plist>c</plist>\r\n' > "$LD/agents/com.test.crlf.plist"
 printf '<plist>x</plist>\n' > "$LD/agents/com.test.unwanted.plist"
 cat > "$LD/launchd.md" <<REG
 | Label | Installed | Trigger | Runs | Source | Last change | Decision |
@@ -700,6 +705,8 @@ cat > "$LD/launchd.md" <<REG
 | \`com.test.listed\` | yes | daily | x | \`$LD/src/com.test.listed.plist\` | - | - |
 | \`com.test.drifted\` | yes | daily | x | \`$LD/src/com.test.drifted.plist\` | - | - |
 | \`com.test.template\` | yes | daily | x | \`$LD/src/com.test.template.plist\` | - | - |
+| \`com.test.linked\` | yes | daily | x | \`$LD/src/com.test.linked.plist\` | - | - |
+| \`com.test.crlf\` | yes | daily | x | \`$LD/src/com.test.crlf.plist\` | - | - |
 | \`com.test.unwanted\` | no | daily | x | \`app\` | - | - |
 | \`com.test.missing\` | yes | daily | x | \`app\` | - | - |
 REG
@@ -711,6 +718,10 @@ assert_finding    "$TSVLD" WARN com.test.unlisted  launchd-unregistered
 assert_finding    "$TSVLD" WARN com.test.unwanted  launchd-installed-not-wanted
 assert_finding    "$TSVLD" WARN com.test.missing   launchd-not-installed
 assert_finding    "$TSVLD" INFO com.test.drifted   launchd-source-drift
+assert_finding    "$TSVLD" INFO com.test.linked    launchd-source-drift
+assert_finding    "$TSVLD" INFO com.test.crlf      launchd-source-drift
+grep -q 'com.test.crlf.*only CRLF line endings differ' "$TSVLD" \
+  && pass "launchd drift names the reason (CRLF only)" || fail "launchd drift reason missing: $(grep com.test.crlf "$TSVLD")"
 assert_no_finding "$TSVLD" com.test.listed   launchd-source-drift
 assert_no_finding "$TSVLD" com.test.template launchd-source-drift
 assert_no_finding "$TSVLD" com.test.listed   launchd-unregistered

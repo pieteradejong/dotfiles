@@ -8,7 +8,7 @@
 #                                        dotaudit | containers | maint | pwdgen | logs |
 #                                        docs | claudemd | templates | latestdeps | models | cistatus |
 #                                        canary |
-#                                        entry |
+#                                        entry | same |
 #                                        restore
 #   ./test.sh --verbose       pass --verbose through to each suite
 #   ./test.sh --docker        also run the restore suite (needs Docker: colima start);
@@ -80,6 +80,8 @@
 #   entry       scripts/test-entrypoints.sh     (init.sh and run.sh: help, usage errors,
 #                                                --check never installs, run.sh test
 #                                                delegates here)
+#   same        scripts/test-same.sh            (byte identity, D97: lib/same.sh and
+#                                                bin/same; every near miss is different)
 #
 # Requires: git 2.54+, gitleaks, shellcheck, jq, ruff, python3, zsh (./init.sh installs
 # the missing ones). pre-commit is optional.
@@ -96,7 +98,7 @@ for a in "$@"; do
     --verbose) VERBOSE="--verbose" ;;
     --docker)  DOCKER=1 ;;
     --list)    LIST=1 ;;
-    toolchain|coverage|scan|shellcheck|actionlint|zsh-syntax|ruff|bin|gate|tools|dotaudit|containers|maint|pwdgen|logs|docs|claudemd|templates|latestdeps|models|cistatus|canary|daily|app|notes|mobile|entry|restore) ONLY="$a" ;;
+    toolchain|coverage|scan|shellcheck|actionlint|zsh-syntax|ruff|bin|gate|tools|dotaudit|containers|maint|pwdgen|logs|docs|claudemd|templates|latestdeps|models|cistatus|canary|daily|app|notes|mobile|entry|same|restore) ONLY="$a" ;;
     -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 2 ;;
   esac
@@ -140,6 +142,8 @@ scripts/test-logs.sh
 bin/rcdev
 bin/whatsup
 bin/doc-dupes
+bin/same
+lib/same.sh
 bin/media-backup
 bin/weekly-cleanup-check
 bin/notify-local
@@ -171,6 +175,7 @@ scripts/test-dev-audit.sh
 scripts/test-dotfiles-setup.sh
 scripts/test-entrypoints.sh
 scripts/test-mobile-vetting.sh
+scripts/test-same.sh
 scripts/test/assertions.sh
 claude/skills/mobile-vetting/scripts/ios-simulator.sh
 "
@@ -263,6 +268,7 @@ suite_what() {
     notes)      echo "notes search on a loopback port: AND/phrase/ranking, escaping, ids, token, Host, CSP" ;;
     mobile)     echo "the mobile-vetting audit: a clean fixture passes, a broken one trips every check (skips without npm ci)" ;;
     entry)      echo "init.sh and run.sh: help, usage errors, --check never installs" ;;
+    same)       echo "byte identity (D97): identical only when the bytes are; links never followed" ;;
     restore)    echo "a clean restore in a debian container ends in the expected state" ;;
     *)          echo "(no description: add one to suite_what)" ;;
   esac
@@ -461,6 +467,7 @@ restore_docker() {
 }
 
 run_suite entry    bash scripts/test-entrypoints.sh $VERBOSE
+run_suite same     bash scripts/test-same.sh $VERBOSE
 if [ "$DOCKER" = 1 ]; then
   run_suite restore restore_docker
 elif [ "$LIST" = 1 ]; then

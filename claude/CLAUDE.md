@@ -90,6 +90,13 @@ When opening files or projects for the user, prefer `code` unless the user indic
   Control is connected, and Claude Code skips it while Pieter is typing at the Mac. Rationale:
   `~/dev/dotfiles/docs/design-decisions.md` D84.
 
+## File identity
+
+- Two files are **identical** only when their bytes are: same type under `lstat`, same length,
+  same bytes. Nothing is normalised, symlinks are never followed, and a hash match is not proof.
+  Check with `same` (`lib/same.sh`, D97). Anything weaker is "equivalent after X", never
+  identical, same or in sync.
+
 ## Workspace do-not-touch register
 
 Repos under `~/dev` that must not be modified. Imported here, not in `~/dev/CLAUDE.md`, so that it

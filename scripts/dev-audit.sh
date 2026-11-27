@@ -63,6 +63,8 @@ done
 
 # shellcheck source=audit/lib.sh
 . "$AUDIT_DIR/lib.sh"
+# shellcheck source=../lib/same.sh
+. "$SCRIPT_DIR/../lib/same.sh"   # same_bytes: byte identity (D97)
 
 # --- output location --------------------------------------------------------
 # Refuse to write findings inside any git repo. This is the guard that keeps a

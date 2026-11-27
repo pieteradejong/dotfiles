@@ -10,7 +10,8 @@
 # Register rows look like:  | `<label>` | yes|no | trigger | runs | `<plist source>` | ... |
 # Column 2 says whether it should be installed. Column 5 is the plist's source
 # (a path, or "app" for one an installer wrote); a source holding @PLACEHOLDERS@
-# is a template and is not compared byte for byte.
+# is a template and is not compared byte for byte. Every other source is, with
+# same_bytes from lib/same.sh (D97): a symlinked plist is drift, never followed.
 #
 # Read-only: reads plists and the register, writes nothing.
 
@@ -46,8 +47,8 @@ audit_launchd() {
       "installed, but the register says installed = no"
     src="$(printf '%s' "$row" | cut -f3)"
     src="${src/#\~/$HOME}"
-    if [ -f "$src" ] && ! grep -q '@[A-Z_]*@' "$src" && ! cmp -s "$src" "$p"; then
-      finding INFO "$CAT" "$label" launchd-source-drift "installed plist differs from its source $src"
+    if [ -f "$src" ] && ! grep -q '@[A-Z_]*@' "$src" && ! same_bytes "$src" "$p"; then
+      finding INFO "$CAT" "$label" launchd-source-drift "installed plist differs from its source $src: $(same_reason "$src" "$p")"
     fi
   done
 
