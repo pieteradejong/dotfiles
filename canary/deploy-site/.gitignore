@@ -1,0 +1,17 @@
+# Deploy canary site (dotfiles canary/deploy-site, D103). Baseline: docs/policy/repo-standards.md.
+.env
+.env.*
+.vercel/
+dist/
+node_modules/
+**/node_modules/
+__pycache__/
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.DS_Store
+.vscode/
+.idea/
+*.log

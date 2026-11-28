@@ -3115,3 +3115,109 @@ That is the point of a quick deploy, and the dry run prints the same plan. The c
     WARN. The plan was 0 commits to push and a padj rebuild.
 - **NOT YET:** a real `deploy --yes`, which pushes or rebuilds production and so waits for Pieter
   (`TODO.md`).
+
+## D103 — A weekly deploy canary proves `deploy` both ways on a private throwaway site · 2026-11-28
+
+**Problem.** `deploy` (D102) passed 50 stub cases and one real dry run, but had never pushed
+anything. Its central promise was untested anywhere real: a commit that is red in CI never
+reaches production. Vercel's Deployment Checks are meant to hold it. Pieter asked for a canary.
+He chose (2026-11-28):
+- a run that proves a good commit **and** a held bad one;
+- a **weekly, unattended** run, shown with the other maintenance tools;
+- a **private** canary repo.
+
+**Decision.**
+- **The site.** The source is `canary/deploy-site/` in this repo, copied into the canary repo on
+  every run.
+  - `build.sh` writes one static page with the `build-commit` meta. It has no dependencies.
+  - `test.sh` fails when `canary.txt` says `mode=fail` **and** `$CI` is set. So `deploy`'s local
+    `./test.sh` passes, the commit is pushed through the gate, and only GitHub's `tests` job goes
+    red. That is a real red check, reached without skipping anything.
+  - CI has `tests`, `security` and `live`, pinned, in the same shape as every deployed repo.
+- **The repo.** `pieteradejong/deploy-canary` is fixed in the script, not taken from the
+  environment, and is used only while `gh` says it is PRIVATE. The Vercel project is
+  `deploy-canary-padj`, because `deploy-canary.vercel.app` already belongs to someone else
+  (checked 2026-11-28: it returns 200).
+- **`scripts/deploy-canary.sh`, three phases**, each a real commit taken by
+  `deploy --yes --no-padj`:
+  - `good`: production serves it → `green`;
+  - `bad`: `deploy` refuses on `tests`, a Vercel deployment of the commit appears, and
+    production keeps the good commit for `CANARY_SETTLE` (300 s) → `held`;
+  - `fix`: as good → `green`.
+- **Verdicts.**
+  - `blocked`: `deploy` refused before pushing anything (a stale audit, a new FAIL, a red sweep, a
+    missing login). The later phases don't run, and the exit code is 2.
+  - `red`: the pipeline did the wrong thing, exit 1.
+  - After a bad phase that pushed, held or red, `fix` always runs, so main never stays red.
+- **The clone.** It is persistent, at `~/Library/Caches/deploy-canary/deploy-canary`, because the
+  gitignored `.vercel/project.json` links it to the project. It is reset to `origin/main` each
+  run, but only after its origin is checked. It clones over HTTPS with only `gh`'s credential
+  helper, because launchd has no SSH agent.
+- **Other safeguards.** A lock directory stops overlapping runs. `CI` is unset for `deploy`.
+  Pushes happen only inside `deploy`, through the gate. The report is
+  `~/dev/audit-reports/deploy-canary/deploy-canary-YYYY-MM-DD.{md,tsv}`, mode 600, and output
+  inside a git repo is refused (exit 3).
+- **Schedule.** `macos/com.pieterdejong.deploycanary.plist` runs Sundays at 12:00, two hours after
+  the 10:00 audit that `deploy` requires to be at most 7 days old. It adds 3 deployments a week,
+  against Hobby's 100 a day.
+- **Standing OK.** Pieter's "weekly unattended" is the standing OK for these pushes. It covers
+  `pieteradejong/deploy-canary` and no other repo.
+- **Shown with the maintenance tools,** after the merge: `ev_deploycanary` in the daily report,
+  whose jobs the control room shows; a `deploy-canary` flow in `private/registers/flows.json`
+  (D95); and the launchd register row (D69). `maintenance-status` already flags any failed
+  `com.pieterdejong.*` job.
+
+**Rejected.**
+- *A good-commit-only canary*: it never shows that a red commit is held, which is the property
+  that matters.
+- *Canarying a real project* (cnc-web): every week it would push to a site people use, and the
+  bad phase would need a red commit on its main.
+- *A public or listed canary repo*: new repos start private, and a listed one would put a canary
+  page on the portfolio. The padj step stays covered by stubs.
+- *SSH push under launchd*: there is no agent there. HTTPS with `gh`'s login, set on this one
+  clone, needs no key on disk.
+- *A `deploy` flag to skip `./test.sh`* so the bad commit gets pushed: it would add a way around a
+  check to the command everyone runs. A test that fails only on CI reaches the same hold with
+  nothing skipped.
+- *A fresh clone each run*: it would lose the gitignored Vercel link.
+- *Both canaries in one `test.sh` suite*: the coverage rule finds each test on its own
+  `run_suite` line, so it gets its own suite, `deploycanary`.
+
+**Cost.**
+- Three commits a week in a private repo, and about 15 minutes of a Sunday's runner and Vercel
+  build time.
+- The settle window takes 5 minutes of every run.
+- If Vercel never reports the held build as a GitHub deployment, the bad phase reads `red`
+  ("the hold was not exercised") until the check is adjusted. That is a risk to check on the
+  first real run.
+
+**Verified: PARTIAL.** 2026-11-28:
+- `bash scripts/test-deploy-canary.sh` → 38 passed, 0 failed. It runs through the real gate to a
+  local stand-in remote, with the real site source and stub `deploy`, `gh` and `curl`. The cases
+  cover:
+  - all three phases green/held/green;
+  - a first run on an empty repo;
+  - red when production moves to the bad commit, when no build appears, when deploy exits 0 on
+    the red commit, on a refusal after the push, and when production serves a different commit;
+  - blocked and not red, with nothing pushed and the clone reset;
+  - a dry run that pushes nothing;
+  - refusals: PUBLIC, unreachable, a foreign clone left alone, a held lock, output inside a git
+    repo;
+  - static checks: no push, hook skip or promote in the script, and the repo not overridable.
+- Each of 7 mutations made the suite fail:
+  - moved counted as held;
+  - PUBLIC allowed;
+  - blocked as red;
+  - fix skipped after held;
+  - reports at 644;
+  - dry run uses `--yes`;
+  - `CI` not unset.
+- `./test.sh deploycanary` and `coverage` pass. `shellcheck` is clean, and so are actionlint on
+  the site's workflows and `plutil -lint` on the plist. The site's own `test.sh` passes with
+  `mode=pass`, and with `mode=fail` it passes locally and fails under `CI=true`.
+- **NOT YET:**
+  - creating the repo and the Vercel project;
+  - the first real run (which also settles D102's NOT YET);
+  - installing the plist;
+  - the daily report, flows and register entries after the merge;
+  - the first Sunday run (`TODO.md`).

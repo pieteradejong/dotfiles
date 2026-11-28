@@ -7,7 +7,7 @@
 #                                        actionlint | zsh-syntax | ruff | bin | gate | tools |
 #                                        dotaudit | containers | maint | pwdgen | logs |
 #                                        docs | claudemd | templates | latestdeps | models | cistatus |
-#                                        canary |
+#                                        canary | deploycanary |
 #                                        entry |
 #                                        restore
 #   ./test.sh --verbose       pass --verbose through to each suite
@@ -64,6 +64,9 @@
 #                                                statuses, scope, errors, read-only; offline)
 #   canary      scripts/test-template-canary.sh (template-canary.sh through the real gate to a
 #                                                local stand-in remote, stub gh; offline)
+#   deploycanary scripts/test-deploy-canary.sh  (deploy-canary.sh: good/bad/fix phases through
+#                                                the real gate to a local stand-in remote,
+#                                                stub deploy, gh and curl; offline)
 #   models      scripts/test-model-versions.py (newer local models vs the llm lineup,
 #                                                against fixture ollama.com pages; offline)
 #   daily       scripts/test-daily-report.py    (the daily report over a fake HOME and ~/dev:
@@ -96,7 +99,7 @@ for a in "$@"; do
     --verbose) VERBOSE="--verbose" ;;
     --docker)  DOCKER=1 ;;
     --list)    LIST=1 ;;
-    toolchain|coverage|scan|shellcheck|actionlint|zsh-syntax|ruff|bin|gate|tools|dotaudit|containers|maint|pwdgen|logs|docs|claudemd|templates|latestdeps|models|cistatus|canary|daily|app|notes|mobile|entry|restore) ONLY="$a" ;;
+    toolchain|coverage|scan|shellcheck|actionlint|zsh-syntax|ruff|bin|gate|tools|dotaudit|containers|maint|pwdgen|logs|docs|claudemd|templates|latestdeps|models|cistatus|canary|deploycanary|daily|app|notes|mobile|entry|restore) ONLY="$a" ;;
     -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 2 ;;
   esac
@@ -131,6 +134,10 @@ scripts/security-audit.sh
 scripts/sync-dotfiles.sh
 scripts/template-canary.sh
 scripts/test-template-canary.sh
+scripts/deploy-canary.sh
+scripts/test-deploy-canary.sh
+canary/deploy-site/build.sh
+canary/deploy-site/test.sh
 scripts/test-security-gate.sh
 scripts/test-security-tools.sh
 scripts/test-containers-doctor.sh
@@ -259,6 +266,7 @@ suite_what() {
     models)     echo "newer local models against the llm lineup, from fixture pages (offline)" ;;
     cistatus)   echo "CI status of every own repo from a stub gh: green/red/stale/none/error, scope, read-only (offline)" ;;
     canary)     echo "template canary through the real gate to a local stand-in remote: copy, rewrite, push, wait (offline)" ;;
+    deploycanary) echo "deploy canary through the real gate to a local stand-in remote: good green, bad held, fix green; blocked vs red (offline)" ;;
     daily)      echo "the daily report over a fake HOME and ~/dev: jobs, repos, TODO diff, privacy (offline)" ;;
     app)        echo "the local web app on a loopback port: token, Host check, paths, escaping, CSP" ;;
     notes)      echo "notes search on a loopback port: AND/phrase/ranking, escaping, ids, token, Host, CSP" ;;
@@ -448,6 +456,7 @@ run_suite latestdeps python3 scripts/test-latest-deps.py $VERBOSE
 run_suite models   python3 scripts/test-model-versions.py $VERBOSE
 run_suite cistatus python3 scripts/test-ci-status.py $VERBOSE
 run_suite canary   bash scripts/test-template-canary.sh $VERBOSE
+run_suite deploycanary bash scripts/test-deploy-canary.sh $VERBOSE
 run_suite daily    python3 scripts/test-daily-report.py $VERBOSE
 run_suite app      python3 scripts/test-maintenance-app.py $VERBOSE
 run_suite notes    python3 scripts/test-notes-app.py $VERBOSE

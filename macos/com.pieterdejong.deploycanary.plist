@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Weekly deploy canary: scripts/deploy-canary.sh, Sundays 12:00 (D103). It deploys the private
+  canary repo three times with `deploy` (good, bad held, fix) and writes the report to
+  ~/dev/audit-reports/deploy-canary/. 12:00 is two hours after Sunday's 10:00 security audit,
+  which `deploy` needs to be at most 7 days old. Each run pushes 3 commits to
+  pieteradejong/deploy-canary and nowhere else (Pieter's standing OK, 2026-11-28).
+  Install:   cp macos/com.pieterdejong.deploycanary.plist ~/Library/LaunchAgents/
+             launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.pieterdejong.deploycanary.plist
+             (and update dotfiles/private/registers/launchd.md, D69)
+  Run now:   launchctl kickstart gui/$(id -u)/com.pieterdejong.deploycanary
+  If the Mac is asleep at 12:00, launchd runs the job once on wake.
+  Exit 1 means a phase is red (the pipeline did the wrong thing); exit 2 means blocked (a
+  precondition of deploy refused, or setup). Both are worth a look.
+  PATH has ~/dev/dotfiles/bin first, set at run time, so deploy finds vercel-project.
+  The script path goes through $HOME so no absolute home path is published here.
+  Documented in docs/maintenance.md.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.pieterdejong.deploycanary</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>-c</string>
+        <string>mkdir -p "$HOME/Library/Logs/deploy-canary" &amp;&amp; export PATH="$HOME/dev/dotfiles/bin:$PATH" &amp;&amp; exec "$HOME/dev/dotfiles/scripts/deploy-canary.sh" &gt;&gt; "$HOME/Library/Logs/deploy-canary/launchd.out" 2&gt;&amp;1</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    </dict>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Weekday</key>
+        <integer>0</integer>
+        <key>Hour</key>
+        <integer>12</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+    <key>RunAtLoad</key>
+    <false/>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>Nice</key>
+    <integer>10</integer>
+    <key>LowPriorityIO</key>
+    <true/>
+</dict>
+</plist>

@@ -157,6 +157,11 @@ It refuses first, before anything outward, on a dirty tree, a branch other than 
 list, someone else's origin, missing CI, a red `./test.sh`, a failing security sweep, or an audit
 that is stale or has a new FAIL.
 
+A weekly canary proves this for real on a private throwaway site: a good commit goes live, a commit
+that is red in CI is held by the Deployment Checks while production keeps the previous one, and a
+fix goes live again. See `scripts/deploy-canary.sh`,
+[maintenance.md § Deploy canary](maintenance.md#deploy-canary) and decision D103.
+
 ## Limits and cost
 
 Vercel Hobby (free) covers many low-traffic projects: 200 projects, 100 GB transfer and 1M

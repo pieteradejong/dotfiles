@@ -4,6 +4,31 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-11-28 — Deploy canary (D103)
+
+**Asked:** a canary test for `deploy`. Pieter chose a run that proves a good commit and a held
+bad one, run weekly and unattended, shown with the maintenance tools, on a private repo.
+
+- **Built:**
+  - `canary/deploy-site/`: a static page whose `test.sh` is red only on CI;
+  - `scripts/deploy-canary.sh`: good, bad and fix phases, each a real `deploy --yes --no-padj`,
+    with the verdicts green, held, red and blocked;
+  - `scripts/test-deploy-canary.sh`: the new `./test.sh deploycanary` suite;
+  - `macos/com.pieterdejong.deploycanary.plist`: Sundays 12:00, written but not installed.
+- **Changed from the plan:**
+  - The clone is persistent, not fresh each run: the gitignored `.vercel/project.json` links it
+    to the Vercel project.
+  - The Vercel project is `deploy-canary-padj`, because `deploy-canary.vercel.app` already answers.
+  - It is its own suite, `deploycanary`, because the coverage rule wants one test per
+    `run_suite` line.
+- **Verified:** 38/38 cases pass. All 7 mutations are caught. `deploycanary` and `coverage`
+  pass. shellcheck, actionlint and `plutil -lint` are clean.
+- **Open (`TODO.md`):**
+  - the daily report and flows entries, after the merge;
+  - creating the repo and the Vercel project, then the first real run;
+  - installing the plist, then the first Sunday run.
+  Nothing was pushed or created on GitHub or Vercel.
+
 ## 2026-11-27 — `deploy`: one command to GitHub and Vercel (D102)
 
 **Asked:** a single `deploy` script that takes an app to both GitHub and Vercel.
