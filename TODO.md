@@ -37,13 +37,20 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
       `sources`, with cases in `scripts/test-daily-report.py` (green, red, blocked, no report yet);
       add a `deploy-canary` flow to `private/registers/flows.json` (schedule `sun` `12:00`,
       launchd check `ok_exit [0]`, `newest` report glob); then `./test.sh daily views flows`.
-- [ ] D103, 2026-11-28, each step confirmed with Pieter: `gh repo create pieteradejong/deploy-canary
-      --private`; clone it into `~/Library/Caches/deploy-canary/deploy-canary` over HTTPS, copy
-      `canary/deploy-site/` in, and push the first commit through the gate; run
-      `vercel-project init --name deploy-canary-padj` there and get `check` to exit 0; then the
-      first `scripts/deploy-canary.sh` by hand. Expect `good green · bad held · fix green`, and
+- [x] D103, 2026-11-28, done 2026-11-30: `gh repo create pieteradejong/deploy-canary --private`,
+      the clone, the first commit through the gate (pushed over SSH: the `gh` token has no `workflow`
+      scope), `vercel-project init --name deploy-canary-padj`, and `check` exits 0.
+- [ ] D103, 2026-11-30: the first `scripts/deploy-canary.sh` by hand. On 2026-11-30 it was
+      `blocked`: the 2026-11-30 audit has a new FAIL, llm-compiler's Gitleaks CI red that day.
+      That FAIL is Pieter's to look at (do-not-touch rules apply to llm-compiler's vault file).
+      Run it once the audit's "new" list has no FAIL. Expect `good green · bad held · fix green`, and
       check that the bad phase's hold detection matches how Vercel reports a held build. Record
       it in D103's `Verified:`.
+- [ ] 2026-11-30, `scripts/security-audit.sh` § Since last run: the 2026-11-29 report listed 5
+      gitleaks FAILs as new (chatbox, chatterbox, chatterbox-server, databases, web-historian),
+      though all 5 are in the 2026-11-24 report. The 2026-11-30 report has them as unchanged.
+      Find why the diff missed them (41 new, 24 resolved hints at a changed finding key). It
+      matters because `deploy` refuses on any "new" FAIL.
 - [ ] D103, 2026-11-28, after that run is green: install `macos/com.pieterdejong.deploycanary.plist`
       (`launchctl bootstrap`), add its launchd register row and a § Changes line (D69), and check
       the first Sunday 12:00 run: the report, the daily report row, and the control room.

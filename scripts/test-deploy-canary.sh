@@ -224,6 +224,12 @@ fresh; echo blocked > "$T/behave/good"; before="$(remote_count)"; run
   && pass "a refused precondition is blocked (exit 2), not red, and nothing after it runs" || fail "blocked rc=$RC good=$(verdict good)"
 [ "$(remote_count)" = "$before" ] && [ "$(git -C "$CLONE" rev-parse HEAD)" = "$(git --git-dir="$BARE" rev-parse main)" ] \
   && pass "nothing pushed, and the unpushed commit is reset away" || fail "blocked left a commit behind"
+# shellcheck disable=SC2016 # the backticks are markdown code spans
+grep -q '| good | blocked | `[0-9a-f]\{12\}` | [0-9]* | deploy refused: newest security audit is 9 days old |' "$MD" \
+  && pass "a blocked row names deploy's reason (its ✗ line), not its closing line" || fail "blocked reason: $(grep '| good |' "$MD")"
+# shellcheck disable=SC2016 # the backticks are markdown code spans
+grep -q '| bad | skipped | `-` | 0 | not run: the good phase is blocked |' "$MD" \
+  && pass "a skipped row keeps its columns (an empty commit does not shift them)" || fail "skipped row: $(grep '| bad |' "$MD")"
 
 fresh; echo tests-red > /dev/null; echo blocked > "$T/behave/bad"; run
 [ "$RC" = 2 ] && [ "$(verdict good)" = green ] && [ "$(verdict bad)" = blocked ] && [ "$(verdict fix)" = skipped ] && [ "$(deploys)" = 2 ] \

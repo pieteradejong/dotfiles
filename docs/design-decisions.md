@@ -3215,9 +3215,30 @@ He chose (2026-11-28):
 - `./test.sh deploycanary` and `coverage` pass. `shellcheck` is clean, and so are actionlint on
   the site's workflows and `plutil -lint` on the plist. The site's own `test.sh` passes with
   `mode=pass`, and with `mode=fail` it passes locally and fails under `CI=true`.
+- 2026-11-30, setup:
+  - `gh repo create pieteradejong/deploy-canary --private` → PRIVATE. Dependabot alerts were
+    turned on for it alone (`gh api -X PUT …/vulnerability-alerts`), and
+    `github-security-sweep.sh --check` exits 0 again.
+  - The first commit (`7b51551`) went through the gate. Over HTTPS, GitHub refused it: the `gh`
+    login has no `workflow` scope, and that scope is needed to push `.github/workflows/`. It was
+    pushed once over SSH from the interactive session.
+  - `vercel-project init --name deploy-canary-padj`, then `check`: all 7 items ✓.
+  - A real `deploy-canary.sh --dry-run` → exit 2, `blocked`: "deploy refused: the 2026-11-30 audit
+    has new FAIL(s)". The new FAIL was llm-compiler's Gitleaks CI, which turned red that day in
+    another repo. The refusal is correct, and it was not worked around.
+  - That dry run found two report bugs, both fixed and tested (40 passed):
+    - a skipped row's empty commit shifted its columns, because `read` with `IFS=tab` merges
+      empty fields;
+    - a blocked row showed `deploy`'s closing line instead of its `✗` reason.
+    Reverting the first fix fails exactly the new case.
+- **The `workflow` scope, decided 2026-11-30.** Weekly runs change only `canary.txt`, which HTTPS
+  can push. A change to `canary/deploy-site/.github/workflows/` is pushed to the canary repo by
+  hand over SSH before the next run. Otherwise that run stops at the push.
+  Rejected: adding `workflow` to the `gh` token, because every tool that uses `gh` would then
+  carry it, for a file that changes about once a year.
 - **NOT YET:**
-  - creating the repo and the Vercel project;
-  - the first real run (which also settles D102's NOT YET);
+  - the first real run, which is blocked until the llm-compiler FAIL is fixed or reported and the
+    audit's "new" list is clear (it also settles D102's NOT YET);
   - installing the plist;
   - the daily report, flows and register entries after the merge;
   - the first Sunday run (`TODO.md`).

@@ -129,7 +129,8 @@ git -C "$REPO_DIR" clean -fdq   # untracked, not ignored: .vercel/ and dist/ sta
 
 # ── phases ───────────────────────────────────────────────────────────────────
 RES="$WORK/results.tsv"; : > "$RES"
-row() { printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$(printf '%s' "$5" | tr '\t\n' '  ' | cut -c1-300)" >> "$RES"; }
+# An empty commit is written as '-': read with IFS=tab merges empty fields and shifts the rest.
+row() { printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "${3:--}" "$4" "$(printf '%s' "$5" | tr '\t\n' '  ' | cut -c1-300)" >> "$RES"; }
 served() { curl -s --max-time 15 "$CANARY_URL" | sed -nE 's/.*<meta name="build-commit" content="([0-9a-f]{7,40})".*/\1/p' | head -1; }
 
 # commit_phase <phase> <mode> — the site source plus canary.txt, one commit through the gate.
@@ -148,6 +149,8 @@ run_deploy() {
   env -u CI "$DEPLOY" "$flag" --no-padj "$REPO_DIR" > "$WORK/deploy-$1.log" 2>&1
 }
 last_line() { grep -v '^ *$' "$WORK/deploy-$1.log" | tail -1; }
+# why_refused <phase> — deploy's own ✗ line (the reason), else its last line.
+why_refused() { local r; r="$(grep '✗' "$WORK/deploy-$1.log" | tail -1 | sed 's/^ *✗ *//')"; if [ -n "$r" ]; then echo "deploy refused: $r"; else last_line "$1"; fi; }
 # Refused before anything left the machine: deploy's own preconditions, not the pipeline.
 refused_early() { [ "$2" = 2 ] || { [ "$2" = 1 ] && grep -q 'stopped; nothing was created, pushed or rebuilt' "$WORK/deploy-$1.log"; }; }
 
@@ -162,7 +165,7 @@ good_phase() {
   say "── $p: ${sha:0:12}, deploy $( [ "$DRY" = 1 ] && echo --dry-run || echo --yes )"
   run_deploy "$p"; rc=$?
   if refused_early "$p" "$rc"; then
-    row "$p" blocked "$sha" $(( $(date +%s) - t0 )) "$(last_line "$p")"; echo blocked; return
+    row "$p" blocked "$sha" $(( $(date +%s) - t0 )) "$(why_refused "$p")"; echo blocked; return
   fi
   if [ "$DRY" = 1 ]; then
     if [ "$rc" = 0 ]; then row "$p" built "$sha" $(( $(date +%s) - t0 )) "dry run: $(last_line "$p")"; echo built
@@ -190,7 +193,7 @@ bad_phase() {
   say "── bad: ${sha:0:12}, deploy --yes (CI must go red, Vercel must hold it)"
   run_deploy bad; rc=$?
   if refused_early bad "$rc"; then
-    row bad blocked "$sha" $(( $(date +%s) - t0 )) "$(last_line bad)"; echo blocked; return
+    row bad blocked "$sha" $(( $(date +%s) - t0 )) "$(why_refused bad)"; echo blocked; return
   fi
   if [ "$rc" = 0 ]; then
     row bad red "$sha" $(( $(date +%s) - t0 )) "the red commit was deployed: $(last_line bad)"; echo red; return

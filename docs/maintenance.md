@@ -205,10 +205,12 @@ links it to the Vercel project. It is reset to `origin/main` on every run, after
 checked. A stale `run.lock` beside it, left after a crash, is removed by hand. It runs at 12:00,
 two hours after the Sunday audit, because `deploy` needs an audit at most 7 days old.
 
-**First-time setup** is each step confirmed with Pieter, in `TODO.md`:
+**First-time setup**, steps 1–3 done 2026-11-30, each step confirmed with Pieter, in `TODO.md`:
 1. `gh repo create pieteradejong/deploy-canary --private`;
 2. clone it into the path above over HTTPS, copy `canary/deploy-site/` in, and push the first
-   commit through the gate (`vercel-project init` needs the site's `.gitignore` in place);
+   commit through the gate (`vercel-project init` needs the site's `.gitignore` in place).
+   Push this one over SSH: the `gh` login has no `workflow` scope, and HTTPS can't push
+   `.github/workflows/`. Do the same by hand whenever the site's workflows change (D103).
 3. `vercel-project init --name deploy-canary-padj` there;
 4. the first `deploy-canary.sh` by hand;
 5. install the plist, and add the launchd register row.

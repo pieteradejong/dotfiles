@@ -4,6 +4,35 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-11-30 — Deploy canary set up; first run blocked by a new audit FAIL (D103)
+
+**Asked:** commit and push everything, create the repo, create the Vercel project and run the
+canary.
+
+- **Pushed:** `feat/deploy-project` to its own remote branch. It is not on `main`, and its
+  upstream was wrongly `origin/main`. `github-security-sweep.sh --check` exited 0 first.
+- **Canary setup:** the private repo `pieteradejong/deploy-canary` (Dependabot alerts turned on;
+  the sweep is clean again), and its first commit through the gate. That commit went over SSH,
+  because the `gh` token has no `workflow` scope. Then `vercel-project init --name
+  deploy-canary-padj`, with `check` all ✓.
+- **Audit:** a full `security-audit.sh` was run because the 2026-11-29 report labelled 5 old
+  gitleaks FAILs as new. The 2026-11-30 report has them as unchanged, but it has 2 new FAILs:
+  - the new canary repo's Dependabot alerts, now fixed;
+  - llm-compiler's Gitleaks CI, red that day. That is another repo's finding, left for Pieter.
+- **Canary dry run:** `blocked` (exit 2) on that FAIL, as designed; nothing was worked around.
+  It also found two report bugs, both fixed:
+  - shifted columns on skipped rows;
+  - blocked rows that lacked `deploy`'s reason.
+- **Tests:** `./test.sh deploycanary` (40/0), plus `shellcheck`, `coverage` and `bin`, all pass. A
+  mutation that reverts the column fix fails exactly the new case.
+- **Records:** D103 `Verified:` and a decision on the `workflow` scope; CHANGELOG § Fixed;
+  `docs/maintenance.md` setup steps; TODO (the first real run, and the audit-diff mislabel).
+- **Open:**
+  - the first real canary run, which waits on the llm-compiler FAIL;
+  - installing the plist;
+  - phase B (daily report and flows);
+  - merging into `daily-report`.
+
 ## 2026-11-28 — Deploy canary (D103)
 
 **Asked:** a canary test for `deploy`. Pieter chose a run that proves a good commit and a held
