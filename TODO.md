@@ -75,7 +75,9 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
       scope), `vercel-project init --name deploy-canary-padj`, and `check` exits 0.
 - [ ] D103, 2026-11-30: the first `scripts/deploy-canary.sh` by hand. On 2026-11-30 it was
       `blocked`: the 2026-11-30 audit has a new FAIL, llm-compiler's Gitleaks CI red that day.
-      That FAIL is Pieter's to look at (do-not-touch rules apply to llm-compiler's vault file).
+      That FAIL was not a leak. llm-compiler's tag-pinned `gitleaks.yml` hit GitHub's API rate
+      limit before scanning. It was fixed in llm-compiler on 2026-11-30 (`8ad4bfb`, its
+      `docs/DECISIONS.md` #1): CI is green, and a full audit was rerun the same evening.
       Run it once the audit's "new" list has no FAIL. Expect `good green · bad held · fix green`, and
       check that the bad phase's hold detection matches how Vercel reports a held build. Record
       it in D103's `Verified:`.
@@ -84,6 +86,11 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
       though all 5 are in the 2026-11-24 report. The 2026-11-30 report has them as unchanged.
       Find why the diff missed them (41 new, 24 resolved hints at a changed finding key). It
       matters because `deploy` refuses on any "new" FAIL.
+- [ ] 2026-11-30: other owned repos may still call `gitleaks/gitleaks-action@v2` beside the shared
+      security workflow. It makes an unauthenticated API call that fails on shared-runner rate
+      limits and reads as "CI red" in the audit (llm-compiler's decision #1). Find them with
+      `grep -l gitleaks-action ~/dev/projects/*/.github/workflows/*`, skipping forks and
+      do-not-touch repos, and remove each duplicate, one repo at a time with Pieter's OK.
 - [ ] D103, 2026-11-28, after that run is green: install `macos/com.pieterdejong.deploycanary.plist`
       (`launchctl bootstrap`), add its launchd register row and a § Changes line (D69), and check
       the first Sunday 12:00 run: the report, the daily report row, and the control room.

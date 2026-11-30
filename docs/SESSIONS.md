@@ -4,6 +4,25 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-11-30 — The canary's blocker cleared: llm-compiler's flaky Gitleaks workflow (D103)
+
+**Asked:** how to fix the llm-compiler Gitleaks FAIL that blocked the canary, then fix it.
+
+- **Cause:** not a leak. llm-compiler's own `gitleaks.yml` runs `gitleaks-action@v2`, pinned by
+  tag. Before it scans, the action calls the GitHub API without a token. On 2026-11-16 and
+  2026-11-30 that call hit the shared runner's rate limit, so the weekly run failed on a commit
+  that hadn't changed since October. The log shows the rate-limit warning and no scan output.
+  That was read from the failed log with every line that could carry a secret filtered out.
+- **Fixed in llm-compiler:**
+  - `gitleaks.yml` removed; `security.yml` (the shared workflow) gains its Monday 06:00 UTC
+    schedule (`8ad4bfb`);
+  - its decision #1 and session log (`f803762`).
+  The repo's uncommitted `ROADMAP.md` edit and its vault files were left alone.
+- **Verified:** on `8ad4bfb` the push run, a manual `workflow_dispatch` run (the same path as the
+  schedule) and Privacy Guard are all green.
+- **Next:** a full `security-audit.sh`, started 17:47 and still running. Then the first real
+  canary run, then installing the launch agent (`TODO.md`).
+
 ## 2026-11-30 — Uncommitted work committed, `feat/deploy-project` merged, mobile test gap closed
 
 **Asked:** commit everything still uncommitted, merge the branch, and make sure `test.sh` is thorough.
