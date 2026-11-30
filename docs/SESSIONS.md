@@ -4,6 +4,186 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-11-27 — Control room: a Models tab for local models (D101)
+
+- Why: Pieter asked for a section to list the installed and running models.
+- Changed:
+  - new `scripts/app/models.py`;
+  - in the control room: the 🧠 Models tab, `/api/models`, a fourth Home tile and the models'
+    *Needs you* items, plus the nav tab in `maintenance-app.py`;
+  - `bin/control-room --help`;
+  - phone card cells are labelled, and small sizes show as kB or MB.
+- Tests: `test-control-room.py` has 32 cases, including 8 against a stub Ollama that records
+  every request. The nav test, `test-bin.sh` and `test.sh` are updated.
+- Records: D101, CHANGELOG Added, three TODO items, `docs/maintenance.md` § Models tab, and
+  `docs/llm.md`.
+- Verified:
+  - suites: `control-room`, `app`, `ruff`, `shellcheck`, and `bin` with 249 passed;
+  - the mobile audit, 0 FAIL and 0 WARN on `/` and `/models`, on real data and on the stub;
+  - live Ollama data on a spare port.
+  - with Pieter's OK, the always-on service was kickstarted: `/models` on 8750 answers 200 with
+    the cookie and 403 without it.
+- Not verified: a model seen live in "In memory" and gone 5 min later (`TODO.md`).
+
+## 2026-11-27 — Control room: agents, launchd and maintenance in one local app (D100)
+
+- Why: Pieter asked for one front end for maintenance, launchd and agents, simple first with
+  stretch goals, merging agents-app and maintenance-app and leaving notes-app separate.
+- Changed:
+  - new `scripts/app/control-room.py` and `bin/control-room`, with Home, Agents, Launchd,
+    Maintenance and Flows tabs and one nav;
+  - `scripts/app/agents-app.py` became the module `scripts/app/agents.py`, and
+    `scripts/maintenance-app.py` became a module with the shared handler and nav;
+  - `bin/agents-app` and `bin/maintenance-app` are one-week shims;
+  - launchd `com.pieterdejong.agentsapp` was replaced by `com.pieterdejong.controlroom` on the
+    same port. Its plist is in `archive/`;
+  - mobile fixes on the Maintenance pages;
+  - two bug fixes found on the way: an empty plist crashed the daily report's launchd inventory,
+    and a trailing shell comment made a false Scripts-graph edge;
+  - tests: `test-control-room.py` (24 cases), `test-maintenance-app.py` now runs against the
+    control room, and `test-bin.sh` covers the shims;
+  - `test.sh`, `docs/maintenance.md`, the READMEs, CHANGELOG, D100, and a pointer in D96.
+- Verified: see D100's `Verified:` block. Mobile audit 0 FAIL and 0 WARN on 6 tabs and 6
+  devices. The live service answers on `127.0.0.1:8750` only.
+- Not verified: Pieter opening the new bookmark (`TODO.md`).
+- Open: the stretch goals, archiving the shims after 2026-12-04, and the commit, which is
+  shared with D89, D95 and D96 and with other sessions' changes (`TODO.md`).
+
+## 2026-11-27 — A partial `dotaudit` run no longer passes for a full one (D98)
+
+- Why: the session-start status showed a workspace audit with 0 FAIL and 0 WARN, two days after
+  a full run with 226 FAIL. That report came from a `dotaudit --only launchd` run, which wrote
+  the full run's file names and scope line. An earlier partial report had the same problem.
+  A same-day partial run would also have replaced the findings that the weekly security audit
+  counts.
+- Changed:
+  - `--only C` now writes `audit-DATE-C.md` and `findings-DATE-C.tsv`;
+  - the rendered report's title and scope line say partial;
+  - `audit-dashboard.py` reads full-run findings only;
+  - `.gitignore` covers the new names;
+  - new test section 16 in `scripts/test-dev-audit.sh`, a partial-run fixture in
+    `scripts/test-security-tools.sh`, and the new names in section 11's ignore check;
+  - `docs/dev-audit.md`, CHANGELOG `[Unreleased]` → Fixed, D98.
+- Also looked at, with no change here: three scheduled jobs showed a failed last run. The
+  latest-deps failure is left over from the crash D92 already fixed, and clears at its next
+  scheduled run. The other two are outside this repo; their follow-ups are in the workspace
+  `TODO.md`.
+- Verified: see D98's `Verified:` block.
+- Not verified: section 16 was not run against the old code.
+- Open: the commit, because these files also hold other sessions' uncommitted work (`TODO.md`).
+  The two existing partial reports in the audit-output folder keep their old names (D98,
+  Rejected).
+
+## 2026-11-27 — `maintenance`: one command for how the Mac is doing (D93 addendum)
+
+- Why: Pieter asked for a single `maintenance` command with a terminal report of current
+  performance, memory included. It had to be built from the existing coloured scripts and kept
+  free of private and security-sensitive details. He also asked for the visualization plans to be
+  added to the README goals.
+- Changed:
+  - new `bin/maintenance`: read-only, about 2 s;
+  - `bin/maint-pretty`: Load, CPU and Thermal lines, `%` bars, and a ⚠ step state;
+  - 9 checks in `scripts/test-bin.sh`, and the new script added to the shellcheck list in `test.sh`;
+  - README goal 3 and § Visualization plans, `bin/README.md`, `docs/maintenance.md` § Quick look,
+    CHANGELOG, a D93 addendum, and TODO.
+- Verified: `./test.sh bin` 240/0 and shellcheck pass; in a pty the view switches on by itself
+  and runs in 4.0 s. Not yet checked in iTerm2 itself.
+- Not committed: it waits for Pieter.
+
+## 2026-11-26 — A terminal view for the maintenance scripts (D93 addendum)
+
+- Why: Pieter asked for ways to make the shell output easier to read with emoji, colour and other
+  visuals. A plan was approved, then built.
+- Changed: new `bin/maint-pretty`, a display filter. `weekly-disk-cleanup.sh` and
+  `mac-maintenance.sh` pipe their terminal copy through it (decided at the top of each, with
+  `MAINT_PRETTY` to override). The weekly script uses one view through a FIFO, so the summary
+  comes after the self-check. The log, report, self-check and notification text is unchanged.
+  `repo-standards.md` § Scripts adds 🐳 🧠 ☁️ 🧹 to the category emoji.
+- Tests: `./test.sh bin` 230/0 (15 new), `./test.sh maint` all pass (3 new), `shellcheck` and
+  `zsh-syntax` pass. A pty dry run of the weekly script drew 15 numbered steps, 9 heartbeats and
+  the summary.
+- Found on the way: the weekly dry run spends 1m30s in *Stale node_modules*, and the Mac
+  maintenance run spends 3m10s of 3m32s on the DISK section's home-folder scan. Two bash 3.2 traps
+  were fixed in the filter (`$var` followed by a non-ASCII character, and `read -t` leaving the
+  old value).
+- Open (TODO.md): one real terminal run of the weekly script (the FIFO path) and a look in
+  iTerm2, and a faster or counted node_modules step.
+- Not committed: the tree also holds other sessions' uncommitted work.
+
+## 2026-11-26 — `agents-app`: every agent running now and what it is for (D96)
+
+- Why: Pieter asked for a front-end web app that shows right away which agents are running and why.
+  He chose everything with equal weight, always on with a bookmark, and an `app` folder inside the
+  maintenance scripts.
+- Changed: new `scripts/app/agents-app.py`, `scripts/app/test-agents-app.py` and `bin/agents-app`.
+  New `macos/com.pieterdejong.agentsapp.plist`, installed. `test.sh`: the `agents` suite and the
+  lint lists. Docs in `docs/maintenance.md` § Agents app and both READMEs, including `scripts/app/`
+  in the layout. The private launchd register gained a row and a change line, and the flows catalog
+  gained an `agents-app` flow.
+- Verified: `./test.sh agents` 20 cases. The full `./test.sh`: 33 suites pass in 1112 s (`restore`
+  skipped, needs `--docker`). The
+  live app answers 403 without the token and 200 with it, on `127.0.0.1:8750` only. The mobile
+  audit gives 0 FAIL and 0 WARN after the fixes. Real data: 21 sessions, 12 of ours, 18 third party.
+- Records: D96, CHANGELOG `[Unreleased]` Added, TODO (bookmark and reboot check, a format check
+  for the session files, closing idle sessions).
+- Not committed (see the D95 commit item in TODO). The pre-edit copy of the launchd register is in
+  the session scratchpad.
+
+## 2026-11-26 — Scripts graph and Run history on the flows page (D95)
+
+- Why: Pieter asked for a local app to visualize the maintenance scripts, with a graph and a
+  timeline, run daily, with a thorough `test.sh` and no original touched.
+- Changed: new `scripts/flows-views.py` (Scripts graph and Run history), wired into
+  `scripts/flows-map.py` (two tabs, `#tab` deep links, `FLOWS_REPO`, `FLOWS_DAYS`).
+  `scripts/maintenance-app.py` serves `/flows`. New `scripts/test-flows-views.py`, and a `/flows`
+  case in `scripts/test-maintenance-app.py`. `test.sh`: the `views` suite and the lint list. Docs in
+  `docs/maintenance.md` § Flows page and both READMEs. The private catalog gained `runs` on 9 flows
+  and `since` on 1.
+- Verified: `./test.sh views` 32 and `flows` 9 pass, and `app` 15. The mobile audit: 0 FAIL,
+  0 WARN on 18 runs, screenshots looked at. Real data: 41 call edges, 17 jobs with history.
+  Full `./test.sh`: all suites pass once D94's `75-unused-deps.sh` joined the shellcheck list
+  (it had failed `coverage` and `entry`). `restore` was skipped (needs `--docker`).
+- Records: D95, CHANGELOG `[Unreleased]` Added, TODO (browser check after the next daily
+  report, the failures it surfaced, catalog upkeep, the D94 coverage gap).
+- Not committed. The flows page itself (D89) is still uncommitted on branch `daily-report`, beside
+  other sessions' uncommitted work in `test.sh` and `daily-report.py`.
+
+## 2026-11-25 — No unneeded dependencies: rule, `deps-vet` skill, test.sh step, dotaudit (D94)
+
+- Why: Pieter asked for a workspace rule to vet for unneeded dependencies, triggered by any
+  manifest change, first touch of a repo, before commit or deploy, and in the audit. He asked for
+  it as a skill, with removal only on his approval.
+- Changed: a hard rule in `claude/dev-CLAUDE.md` (copied live). `supply-chain.md` §1a. In
+  `repo-standards.md`: a § Dependencies line, the `unused-deps` step in § Scripts, and an
+  Enforcement row. New `scripts/audit/75-unused-deps.sh`, wired in `dev-audit.sh`. Cases in
+  `scripts/test-dev-audit.sh`. Rows in `docs/dev-audit.md`. A `templates/vercel-stack/test.sh`
+  `unused-deps` step. The skill itself is in `~/dev/skills`.
+- Verified: `test-dev-audit.sh` 189 passed. `test-docs.py` 12 passed. The real `--only deps` run
+  over 62 repos gave 43 `unused-deps` findings. The template step failed on an added `left-pad`.
+- Records: D94, CHANGELOG `[Unreleased]` Added, TODO (work through the findings, a mutation check
+  of the audit module, Go).
+- Not committed. Other in-progress work (D93) shares several of these files. The pre-edit copy of
+  the template's `test.sh` is in the session scratchpad.
+
+## 2026-11-25 — Progress you can see at a glance: colours, symbols, emoji, heartbeat, status line (D93)
+
+- Why: Pieter asked for CLAUDE.md to require that every progress indicator show state visually
+  and often, in colour, with emoji where they inform. Only `test.sh` had a colour rule (D67), and
+  its captured runner went silent for the length of a step.
+- Changed: `claude/CLAUDE.md` § Progress you can see at a glance (copied live).
+  `repo-standards.md` § Scripts: no script goes quiet for more than 10 s.
+  `templates/vercel-stack/test.sh` `run_step` heartbeat. New `claude/hooks/statusline.sh`, set as
+  `statusLine` in the repo and live `settings.json`. 7 checks in `scripts/test-logs.sh`, and the
+  hook is on `test.sh`'s shellcheck list.
+- Verified: `./test.sh logs` 309 passed. `./test.sh docs` passed. A 23 s step in a template
+  harness printed heartbeats at 10 s and 20 s. `NO_COLOR` gave 0 escape codes, and
+  `HEARTBEAT=0` turned the heartbeat off. The status line takes about 70 ms per call. `cmp` of the
+  global CLAUDE.md copies: identical.
+- Records: D93, CHANGELOG `[Unreleased]` Added, TODO (live status line and cadence check, and a
+  heartbeat lint).
+- Not committed. The templates folder is not a git repo; the pre-edit copy of its `test.sh` is in
+  the session scratchpad.
+
 ## 2026-11-24 — `latest-deps.py` survives a clone that won't delete; vulnerabilities at session start (D92)
 
 - Why: a private project carried 43 open Dependabot alerts for three weeks with a fix available.
@@ -21,6 +201,185 @@ are logged outside it.
 - Records: D92, CHANGELOG `[Unreleased]` (Added and Fixed), `docs/maintenance.md` § Latest-stable
   test run, `bin/README.md`, `scripts/README.md`.
 - Committed alone on `daily-report`. The other uncommitted work in this checkout was not staged.
+
+## 2026-11-24 — Idle Ollama models unloaded by maintenance, `llm-unload-idle.sh` (D91)
+
+- Why: the Mac froze with three Ollama models loaded at once (57 GB on 32 GB of RAM). The one-model
+  limit is a local-llm decision. This adds the maintenance side.
+- Changed: new `scripts/llm-unload-idle.sh`, which unloads loaded models unless a client is connected
+  to the Ollama port. `mac-maintenance.sh` gains a `LLM MODELS` section before the memory report,
+  and the `LLM:` verdict in its notification. New suite `./test.sh llmidle`. `./test.sh maint` stubs
+  the unloader. Docs: CHANGELOG `[Unreleased]`, D91, `docs/maintenance.md`, `scripts/README.md`,
+  `README.md`.
+- Verified: live against the daemon with a 0.3 GB embedder (dry-run, busy with `nc` connected, a
+  real unload, then nothing loaded). `./test.sh llmidle` 19 passed, `./test.sh maint` 73 passed, and
+  the full `./test.sh`: all 31 suites passed in 1123 s (`restore` skipped, needs `--docker`).
+- Open: none from this change. Not committed: the tree also holds other sessions' uncommitted work.
+
+## 2026-11-23 — New open-weight releases on Hugging Face, `hf-models.sh` (D90)
+
+**Asked:** a bash maintenance script that checks whether newer open-weight AI models exist.
+Planned in plan mode. `model-versions.py` (D61) already checked ollama.com against the lineup, so
+Pieter chose *wider sources*: Hugging Face, where labs publish first.
+
+**Changed:**
+- New `scripts/hf-models.sh` and `config/llm/hf-watch` (12 labs). It reports repos from the last
+  14 days that are a text, vision or embedding model, not a quantized re-package, have 20+ likes
+  and at most 40B parameters, and says whether ollama.com has each one yet.
+- `security-audit.sh` section 9 runs it after `model-versions.py`. The section title is unchanged,
+  so the dashboard's history stays continuous.
+- New suite `./test.sh hfmodels` (52 checks), and a section 9 stub case in `tools`.
+- Docs: `docs/maintenance.md` (table row and section), `scripts/README.md` (rows for
+  `hf-models.sh` and the missing `model-versions.py`), and a D61 pointer to D90.
+
+**Found while building:**
+- The probe showed that labs tag their own instruct models `base_model:finetune:`, so only
+  quantized repos are dropped.
+- ollama.com answers `HEAD` with 405, so the check uses `GET`.
+- An unknown org returns `[]` with status 200, so an empty org is reported as "check
+  incomplete".
+- The first 60-day live run let through a 1T Mistral (no safetensors count) and an NVFP4 repack.
+  Size from the name and FP4 in the quant filter fixed both.
+
+**Records:** D90, a CHANGELOG `[Unreleased]` entry, and a TODO item under *Verify after the next
+scheduled runs*.
+
+**Unverified:** section 9 in the scheduled Sunday audit (2026-11-29) is NOT YET checked (`TODO.md`).
+Nothing is committed: the tree also holds other sessions' uncommitted work on `daily-report`.
+
+## 2026-11-22 — Backup and maintenance flows page, daily-report crash fixed (D89)
+
+**Asked:** a visualization, or several, showing which backup and maintenance flows run on this
+Mac. Planned in plan mode. Pieter chose a local HTML file over a hosted artifact, regenerated from
+live state rather than drawn once.
+
+**Changed:**
+- New `scripts/flows-map.py`. It writes one local page with a flow map, a schedule, a coverage
+  matrix, maintenance cards and a *Needs attention* list, from a private catalog plus live job state.
+- New `bin/flows`, and new suite `./test.sh flows` (9 cases).
+- `daily-report.py`: it catches `ExpatError` on plists, which fixes the crash that had stopped
+  every report since 2026-11-20. It now also regenerates the page after each written report.
+  2 new cases in `./test.sh daily`.
+- Docs: `scripts/README.md`, `bin/README.md`, and `docs/maintenance.md` § Flows page.
+
+**Verified:**
+- `./test.sh flows` passes, and so does `./test.sh daily` (21 cases).
+- `scripts/flows-map.py` on the real catalog: 33 flows, 10 need attention.
+- The mobile audit reported 0 FAIL and 0 WARN on six devices, throttled load included. A first
+  pass found 41 tap targets under 44 px; making the map boxes 44 px tall and stopping the SVG from
+  scaling down fixed them. The screenshots of every tab were checked.
+- `FLOWS_MAP= scripts/daily-report.py --stdout` runs with no traceback.
+- The full `./test.sh` passed every suite (restore skipped, it needs `--docker`). The `bin` suite failed once only because that run had `NO_COLOR=1` set, which breaks its colour case; rerun without it, 214 passed.
+
+**Open:**
+- The first scheduled daily report regenerating the page (`TODO.md`, D89).
+- The failing backup flows the page surfaced. These are workspace items, each needing a decision
+  from Pieter, kept in the workspace TODO.
+
+## 2026-11-22 — Security & privacy floor in the global CLAUDE.md, `claude-config-check.py` (D88)
+
+**Asked:** a strict vet of `~/.claude/CLAUDE.md` for privacy and security rules, plus a script or
+markdown that codifies the best practices if one is needed.
+
+**Found:**
+- The global file is the only instruction file that loads in every session, and it had no security
+  rules. A session started outside `~` got none.
+- The deny list covered 3 of the credential stores the home rules name. The originals deny was
+  narrower than the rule, and the repo and live copies had drifted.
+- The live settings held undocumented `http` hooks to a localhost port with nothing listening on
+  it, and nothing compared the live config to the repo.
+
+**Changed:**
+- `claude/CLAUDE.md` § Security & privacy floor, copied to `~/.claude/CLAUDE.md`.
+- `claude/settings.json` deny list, with the same list applied to the live file (only the `deny`
+  key changed).
+- New `scripts/claude-config-check.py` and `scripts/test-claude-config-check.py` (21 cases).
+  `./test.sh claudecfg` is the new suite, and dotaudit `gate` reports FAILs as `claude-config`, with
+  a test section in `test-dev-audit.sh`.
+- `ai-and-external-services.md` §5, `docs/dev-audit.md`, `scripts/README.md`, CHANGELOG, D88.
+
+**Verified:** `./test.sh` suites `claudecfg`, `docs`, `coverage`, `ruff`, `shellcheck`, `tools` and
+`logs` pass. On the real machine, `claude-config-check.py` reports 1 FAIL (`hooks`) and the rest
+PASS.
+
+**Open** (in the workspace TODO): the http hooks decision, the commit, a fresh-session deny check,
+the full `./test.sh` run, a private term file for `public-safe`, and a Bash credential-path guard
+hook.
+
+## 2026-11-22 — dotaudit vets repos for deps, deploy and quality (D87)
+
+**Asked:** ideas for vetting every repo for security, privacy, deployability and production
+quality, checked against `~/dev/CLAUDE.md`. Then: build the first tier into the dotfiles scripts,
+verify everything with `test.sh`, never touch originals, and add the originals rule to the global
+`~/.claude/CLAUDE.md`.
+
+**Found:**
+- `dotaudit` already covered most of security and privacy. Nothing checked vulnerable
+  dependencies, deployability from a fresh clone, or whether `test.sh` tests anything.
+- The backup-decision hard rule had no check.
+- Report bugs: the summary printed `0\n0`, the `gate` and `launchd` findings never reached the
+  markdown, and `--only <typo>` exited 0.
+
+**Changed:**
+- New `scripts/audit/70-deps.sh`: `osv-scanner --offline`, one batch call, per-repo fallback, and
+  `--osv-download`.
+- New `80-deploy.sh` and `90-quality.sh`, scoped by the repo inventory's Shape.
+- New `45-backup-decision.sh`, under `disk`.
+- Shared helpers in `audit/lib.sh`.
+- `dev-audit.sh`: the new categories, `--only` validation, and full `--help`.
+- `render-report.sh`: awk counts and the missing sections.
+- `scripts/test-dev-audit.sh` sections 14–15 use stub tools and include an originals-unchanged
+  assertion.
+- `claude/CLAUDE.md` (and the live copy) gains § Original files.
+- Docs: `docs/dev-audit.md`, `repo-standards.md` § Enforcement, CHANGELOG and D87.
+- Installed `osv-scanner` 2.7.1 with Homebrew.
+
+**First results** (counts only):
+- deps: 22 FAIL, 20 WARN, 12 INFO.
+- deploy: 44 WARN, 13 INFO.
+- quality: 40 WARN, 102 INFO.
+
+**Open:** `~/dev/TODO.md` § Vet every repo has the commit (needs an OK and a branch choice, because
+the D85/D86 work is still uncommitted on `daily-report`), the triage, and Tiers 2–4.
+
+## 2026-11-21 — Disk and RAM reports for the cleanup jobs (D86)
+
+**Asked:** do the maintenance scripts clean disk and RAM, and do they write reports? If not, they
+should, saved where the other reports go.
+
+**Found:** Disk is cleaned: the weekly launchd job, and `mac-maintenance.sh` by hand. RAM was not
+cleaned or reported, apart from one line. The only output was two logs and a notification, with
+nothing in `~/dev/audit-reports/`.
+
+**Changed:**
+- New `bin/mem-report`, a read-only RAM section. Pieter chose report only, no `purge`.
+- New `bin/write-report`, which saves a run to `~/dev/audit-reports/JOB/`, mode 600.
+- `bin/weekly-disk-cleanup.sh` measures RAM before and after and writes a report.
+- `scripts/mac-maintenance.sh` uses `mem-report`, lists the largest home folders, and writes a
+  report.
+- `scripts/daily-report.py` links the newest cleanup report.
+- Tests in `test-bin.sh`, `test-mac-maintenance.sh` and `test-daily-report.py`.
+- Docs: `docs/maintenance.md` § RAM and the markdown reports, both READMEs, CHANGELOG and D86.
+  The `bin/README.md` row also dropped its stale "mailed" wording (retired in D60).
+
+**Unverified:** the first real weekly run under launchd (D86 `Verified: PARTIAL`).
+
+**Open:** one item in `TODO.md`: check Sunday's report.
+
+## 2026-11-21 — `~/.claude.json` approvals backed up (D85)
+
+**Asked:** how to change trusted folders, to trust `~/dev` and `~/dev/projects`, whether
+`~/.claude.json` is backed up, then to back it up through dotfiles.
+
+**Changed:** `scripts/sync-dotfiles.sh` gains `sanitize_claude_json` (backup), `merge_claude_json`
+and `restore_claude_json` (restore) and a `status` line. The export keeps only per-project
+approvals and goes to the private repo. Two new cases in `scripts/test-security-tools.sh`. Also
+updated: README, CHANGELOG, D85, and a row in the local backup doc. Outside the repo,
+`~/dev/projects` was marked trusted in `~/.claude.json` (`~/dev` already was).
+
+**Unverified:** a real restore on a fresh machine (D85 `Verified: PARTIAL`).
+
+**Open:** two items in `TODO.md` § Needs Pieter (commit the private export; test a restore).
 
 ## 2026-11-19 — `pwd-gen` review and randomness tests (D82)
 

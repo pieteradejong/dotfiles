@@ -487,6 +487,10 @@ sleep 0.3
 : > "$OUT"
 HOME="$DRY_HOME" PATH="/usr/bin:/bin" zsh "$CLEANUP" --dry-run > "$OUT" 2>&1; rc=$?
 kill "$npx_busy_pid" "$lc_busy_pid" 2>/dev/null; wait "$npx_busy_pid" "$lc_busy_pid" 2>/dev/null
+cp "$OUT" "$T/weekly-dry.out"   # for the maint-pretty section below
+[ ! -e "$DRY_HOME/dev/audit-reports" ] && pass "--dry-run writes no report (D86)" || fail "--dry-run wrote a report"
+grep -q '^--- Memory (before) ---' "$OUT" && grep -q '^Memory (after): ' "$OUT" \
+  && pass "--dry-run shows the RAM section before and after (bin/mem-report)" || fail "RAM sections before/after"
 # Docker: the script puts /opt/homebrew/bin first on PATH, so this dry run sees
 # the machine's real docker and colima (only `docker info` runs; the rest is
 # echoed). Assert whichever branch this machine is in.
@@ -603,9 +607,13 @@ notify_ln="$(grep -nE '^[^#]*"\$NOTIFY_BIN" "Weekly disk cleanup"' "$CLEANUP" | 
 [ -n "$append_ln" ] && [ -n "$notify_ln" ] && [ "$append_ln" -lt "$notify_ln" ] \
   && pass "the log is appended before the notification" \
   || fail "the log is appended before the notification (lines $append_ln / $notify_ln)"
-grep -qE "Reclaimed: ' \"\\\$RUN_OUT\" \|\| echo finished\) · \\\$\(grep -m1 '\^Self-check: ' \"\\\$CHECK_OUT\"\)" "$CLEANUP" \
-  && pass "the notification carries the Reclaimed and Self-check lines" \
-  || fail "the notification carries the Reclaimed and Self-check lines"
+notify_txt="$(sed -n "${notify_ln},$((notify_ln + 2))p" "$CLEANUP")"
+printf '%s\n' "$notify_txt" | grep -qF "grep -m1 '^Reclaimed: ' \"\$RUN_OUT\"" \
+  && printf '%s\n' "$notify_txt" | grep -qF "grep -m1 '^Memory (after): ' \"\$RUN_OUT\"" \
+  && printf '%s\n' "$notify_txt" | grep -qF "grep -m1 '^Self-check: ' \"\$CHECK_OUT\"" \
+  && printf '%s\n' "$notify_txt" | grep -qF '${REPORT_PATH:-' \
+  && pass "the notification carries the Reclaimed, RAM and Self-check lines and the report path" \
+  || fail "the notification carries the Reclaimed, RAM and Self-check lines and the report path"
 : > "$OUT"; grep -nE '^[^#]*(mail-report|MAIL_REPORT)' "$CLEANUP" > "$OUT"
 [ -s "$OUT" ] && fail "no mail sender is called" || pass "no mail sender is called"
 # notify-local passes title and message as osascript arguments, never as source.
@@ -1002,6 +1010,87 @@ MB_ARGS="" mb env FAKE_RC_CONVOS=1; rc=$?
 : > "$OUT"; grep -nE '\brm\b|--delete|delete-object' "$MB" > "$OUT"
 [ -s "$OUT" ] && fail "media-backup has no delete" || pass "media-backup has no delete"
 
+header "mem-report + write-report (stub tools, temp REPORT_DIR; D86)"
+
+MEMR="$BIN_DIR/mem-report"; WREP="$BIN_DIR/write-report"
+MS="$T/memstub"; mkdir -p "$MS"
+cat > "$MS/sysctl" <<'STUB'
+#!/bin/sh
+case "$2" in
+  kern.memorystatus_vm_pressure_level) echo 2 ;;
+  hw.memsize) echo 17179869184 ;;
+  vm.swapusage) echo "total = 2048.00M  used = 1536.25M  free = 511.75M  (encrypted)" ;;
+esac
+STUB
+cat > "$MS/memory_pressure" <<'STUB'
+#!/bin/sh
+echo "System-wide memory free percentage: 41%"
+STUB
+cat > "$MS/pagesize" <<'STUB'
+#!/bin/sh
+echo 16384
+STUB
+cat > "$MS/vm_stat" <<'STUB'
+#!/bin/sh
+echo "Mach Virtual Memory Statistics: (page size of 16384 bytes)"
+echo "Pages free:                                     6400."
+echo "Pages inactive:                                 57600."
+echo "Pages wired down:                               12800."
+echo "Pages occupied by compressor:                   25600."
+STUB
+cat > "$MS/ps" <<'STUB'
+#!/bin/sh
+printf '%s\n' "204800 /Applications/Big App.app/Contents/MacOS/Big App" "102400 /usr/bin/small" "1024 /bin/tiny"
+STUB
+chmod +x "$MS"/*
+: > "$OUT"
+PATH="$MS:/usr/bin:/bin" "$MEMR" before > "$OUT" 2>&1; rc=$?
+[ "$rc" = 0 ] && pass "mem-report exits 0" || fail "mem-report exit $rc"
+grep -q '^--- Memory (before) ---$' "$OUT" && pass "mem-report heading carries the label" || fail "mem-report heading"
+grep -q '^Pressure:   warn (41% free)$' "$OUT" && pass "pressure level 2 reads as warn, with the free percentage" || fail "pressure line"
+grep -q '^Total:      16384 MB$' "$OUT" && pass "total RAM from hw.memsize" || fail "total line"
+grep -q '^Available:  1000 MB (free + inactive)$' "$OUT" && grep -q '^Wired:      200 MB$' "$OUT" && grep -q '^Compressed: 400 MB$' "$OUT" \
+  && pass "available, wired and compressed from vm_stat x pagesize" || fail "vm_stat lines"
+grep -q '^Swap used:  1536 MB$' "$OUT" && pass "swap used from vm.swapusage" || fail "swap line"
+grep -q '^     200 MB  Big App$' "$OUT" && grep -q '^     100 MB  small$' "$OUT" && ! grep -q '/Applications' "$OUT" \
+  && pass "top processes: largest first, executable name only (no path)" || fail "top processes"
+[ "$(tail -1 "$OUT")" = "Memory (before): warn, swap 1536 MB" ] && pass "ends in the labelled verdict line" || fail "verdict line: $(tail -1 "$OUT")"
+# Without its tools: a PATH holding only the text tools mem-report itself needs.
+EMPTY="$T/emptypath"; mkdir -p "$EMPTY"
+for tool in sed awk sort head; do ln -sf "/usr/bin/$tool" "$EMPTY/$tool"; done
+: > "$OUT"
+PATH="$EMPTY" /bin/bash "$MEMR" > "$OUT" 2>&1; rc=$?
+[ "$rc" = 0 ] && grep -q '^Available:  skipped' "$OUT" && grep -q '^Memory: unknown, swap ? MB$' "$OUT" \
+  && ! grep -qE 'command not found|^(Error|ERROR|fatal):' "$OUT" \
+  && pass "mem-report without its tools: skipped lines, no error lines, exit 0" || fail "mem-report without tools (rc=$rc)"
+
+printf '%s\n' "--- step ---" "Reclaimed: 12 MB" "Free after: 40Gi" "Memory (after): normal, swap 3 MB" "Self-check: OK" > "$T/run.txt"
+RD="$T/reports"
+: > "$OUT"
+REPORT_DIR="$RD" "$WREP" weekly-cleanup "Weekly disk cleanup" "$T/run.txt" > "$OUT" 2>&1; rc=$?
+rp="$(cat "$OUT")"
+[ "$rc" = 0 ] && [ -f "$rp" ] && pass "write-report exits 0 and prints the path it wrote" || fail "write-report (rc=$rc)"
+case "$rp" in
+  "$RD"/weekly-cleanup/weekly-cleanup-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].md)
+    pass "report path is <REPORT_DIR>/JOB/JOB-YYYY-MM-DD-HHMMSS.md" ;;
+  *) fail "report path: $rp" ;;
+esac
+if [ -f "$rp" ]; then
+  [ "$(stat -f %Lp "$rp")" = 600 ] && [ "$(stat -f %Lp "$RD/weekly-cleanup")" = 700 ] && pass "report mode 600, folder mode 700" || fail "report modes"
+  head -1 "$rp" | grep -q '^# Weekly disk cleanup — ' && pass "report starts with the title and date" || fail "report title"
+  grep -qx -- '- Reclaimed: 12 MB' "$rp" && grep -qx -- '- Free after: 40Gi' "$rp" \
+    && grep -qx -- '- Memory (after): normal, swap 3 MB' "$rp" && grep -qx -- '- Self-check: OK' "$rp" \
+    && pass "summary lists the verdict lines" || fail "report summary"
+  sed -n '/^```text$/,/^```$/p' "$rp" | grep -qx -- '--- step ---' && pass "the whole run is in a fenced block" || fail "fenced run"
+  [ -z "$(find "$RD" -name '*.tmp.*')" ] && pass "no temp file left behind" || fail "temp file left behind"
+fi
+: > "$OUT"; REPORT_DIR="$RD" "$WREP" "Bad Job" t "$T/run.txt" > "$OUT" 2>&1; rc=$?
+[ "$rc" = 2 ] && pass "write-report rejects a JOB that is not lowercase-dash (exit 2)" || fail "bad JOB rc=$rc"
+: > "$OUT"; REPORT_DIR="$RD" "$WREP" weekly-cleanup t "$T/nope" > "$OUT" 2>&1; rc=$?
+[ "$rc" = 2 ] && pass "write-report rejects an unreadable run file (exit 2)" || fail "missing run file rc=$rc"
+: > "$OUT"; "$WREP" > "$OUT" 2>&1; rc=$?
+[ "$rc" = 2 ] && grep -q '^usage:' "$OUT" && pass "write-report without arguments: usage, exit 2" || fail "write-report usage rc=$rc"
+
 header "weekly-cleanup-check (fixture runs and logs)"
 
 WCC="$BIN_DIR/weekly-cleanup-check"
@@ -1060,6 +1149,174 @@ grep -qE '^  "\$CHECK_BIN" --run "\$RUN_OUT" > "\$CHECK_OUT" 2>&1; check_rc=\$\?
   && pass "the weekly script self-checks each real run: log, notification, exit code" \
   || fail "the weekly script self-checks each real run: log, notification, exit code"
 
+header "maint-pretty: the terminal view (fixture runs; D93)"
+
+MP="$BIN_DIR/maint-pretty"
+MPD="$T/mp"; mkdir -p "$MPD"
+ESC="$(printf '\033')"
+n_weekly="$(grep -cE '^echo "--- ' "$CLEANUP")"
+mp() { MAINT_PRETTY_DF_KB="1000 250" "$MP" "$@" > "$OUT" 2>&1; }
+
+# The plain text is the contract: the log, report, self-check and notification
+# read it, so a captured (non-terminal) run must show no trace of the view.
+! grep -qE '▶|\[[0-9]+/[0-9]+\]' "$T/weekly-dry.out" && ! grep -q "$ESC" "$T/weekly-dry.out" \
+  && pass "a captured weekly run stays plain text: no view, no escape codes" \
+  || fail "a captured weekly run carries view output"
+# The real dry run, drawn: steps numbered from the script's own headings.
+mp --steps-from "$CLEANUP" --no-color < "$T/weekly-dry.out"
+grep -q "^▶ \[1/$n_weekly\] npm cache" "$OUT" && grep -q "^▶ \[$n_weekly/$n_weekly\] Trash" "$OUT" \
+  && grep -q '^▶ Memory (before)' "$OUT" && grep -q '^▶ Summary$' "$OUT" \
+  && grep -qE "^  ✓ [0-9]+ +▷ [0-9]+ +✗ [0-9]+ · dry run, nothing changed · " "$OUT" \
+  && ! grep -q "$ESC" "$OUT" \
+  && pass "the dry run is drawn: [1/$n_weekly]…[$n_weekly/$n_weekly], unnumbered RAM sections, a summary, no colour with --no-color" \
+  || fail "dry run drawn: $(grep -E '^▶' "$OUT" | head -3 | tr '\n' '|')"
+
+{ echo "  Weekly disk cleanup - Sun Nov 15 09:00:00 EST 2026"
+  echo "Free before: 1Gi"
+  echo "--- npm cache ---"; echo "Before: 1.6G"; echo "After:  310M"
+  echo "--- pnpm store prune ---"; echo "pnpm not found on PATH, skipped"
+  echo "--- Library caches: files untouched 30+ days (folders in use skipped) ---"
+  for c in a b c d e; do echo "in use, kept: $c"; done
+  for c in 1 2 3 4 5; do echo "  would run: find $c"; done
+  echo "--- Docker (unused images, build cache) ---"
+  echo "colima start failed, skipped"
+  echo "--- Self-check ---"; echo "ok: all 15 steps ran"; echo "PROBLEM: Done line missing"
+  echo "Self-check: 1 problem(s)"
+  echo "Reclaimed: 1300 MB"
+} > "$MPD/run"
+mp --steps-from "$CLEANUP" --no-color < "$MPD/run"
+grep -q '^  ✓ 1.6G → 310M · freed 1.3 GB · [0-9]*s$' "$OUT" \
+  && pass "Before/After become one result line with the space freed" || fail "before/after: $(grep -n 'npm' -A3 "$OUT" | tr '\n' '|')"
+grep -q '^  ▷ pnpm not found on PATH, skipped$' "$OUT" && grep -qE '^  ▷ pnpm store prune +pnpm not found' "$OUT" \
+  && pass "a skipped step shows ▷ with its reason, in the step and the summary" || fail "skip: $(grep pnpm "$OUT" | tr '\n' '|')"
+grep -q '^  ✗ colima start failed, skipped$' "$OUT" && grep -qE '^  ✗ Docker ' "$OUT" \
+  && pass "an error line (weekly-cleanup-check's list) shows ✗ and fails the step" || fail "error line: $(grep -i colima "$OUT" | tr '\n' '|')"
+grep -q '^  · kept, in use: 5 — a, b, c, … +2$' "$OUT" && grep -q '^  … +2 more "would run" lines' "$OUT" \
+  && pass "long kept and would-run lists collapse to a count" || fail "collapse: $(grep -E 'kept|more' "$OUT" | tr '\n' '|')"
+MAINT_PRETTY_FULL=1 mp --steps-from "$CLEANUP" --no-color < "$MPD/run"
+[ "$(grep -c '^  · kept, in use: [a-e]$' "$OUT")" = 5 ] && [ "$(grep -c '^  would run: find' "$OUT")" = 5 ] \
+  && pass "MAINT_PRETTY_FULL=1 shows every line" || fail "full mode"
+mp --steps-from "$CLEANUP" --no-color < "$MPD/run"
+grep -q '^  ✓ all 15 steps ran$' "$OUT" && grep -q '^  ✗ Done line missing$' "$OUT" \
+  && grep -q '^  ✗ Self-check: 1 problem(s)$' "$OUT" \
+  && grep -qE '^  ✓ 2 +▷ 1 +✗ 2 · reclaimed 1300 MB · self-check ✗ · ' "$OUT" \
+  && pass "self-check ok:/PROBLEM: lines become ✓/✗, and the summary counts and names it" \
+  || fail "self-check view: $(tail -2 "$OUT" | tr '\n' '|')"
+grep -q '^  Free before  ███████████████░░░░░  250 KB free of 1000 KB · 75% used$' "$OUT" \
+  && pass "Free before is drawn as a bar of the disk in use" || fail "disk bar: $(grep Free "$OUT")"
+
+# Colour is the caller's decision; NO_COLOR wins when no flag is given.
+mp --steps-from "$CLEANUP" --color < "$MPD/run"
+grep -q "$ESC" "$OUT" && grep -q '📦 npm cache' "$OUT" \
+  && pass "--color adds colour and category emoji" || fail "--color: no escape codes or emoji"
+NO_COLOR=1 FORCE_COLOR=1 mp --steps-from "$CLEANUP" < "$MPD/run"
+! grep -q "$ESC" "$OUT" && ! grep -q '📦' "$OUT" \
+  && pass "NO_COLOR turns colour and emoji off" || fail "NO_COLOR still coloured"
+printf '   10.0 GB  big\n    5.0 GB  half\n' | mp --no-color
+grep -q '^      10.0 GB  ████████████████████  big$' "$OUT" && grep -q '^       5.0 GB  ██████████░░░░░░░░░░  half$' "$OUT" \
+  && pass "a sorted size list gets bars scaled to its first row" || fail "size bars: $(cat "$OUT" | tr '\n' '|')"
+
+# Silence prints a heartbeat that names the step and the time.
+{ echo "--- npm cache ---"; sleep 2.5; echo "Before: 1M"; } | MAINT_PRETTY_BEAT=1 mp --steps-from "$CLEANUP" --no-color
+grep -qE '^  … still on npm cache \([0-9]+s\) · --- npm cache ---$' "$OUT" \
+  && pass "10 s of silence (1 s here) prints a heartbeat naming the step" || fail "heartbeat: $(cat "$OUT" | tr '\n' '|')"
+
+# The view sits after the tee that writes the log: if it ever stops early, it
+# must still drain its input, or the tee is killed and the log cut short.
+seq 1 200000 | tee "$MPD/teed" | "$MP" --bogus > /dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] && [ "$(wc -l < "$MPD/teed" | tr -d ' ')" = 200000 ] \
+  && pass "a view that exits early still drains stdin: the tee'd log is complete" \
+  || fail "early exit cut the tee short (rc=$rc, $(wc -l < "$MPD/teed") lines)"
+
+# Wiring: both scripts decide the view once, before the pipe, and the weekly
+# one feeds the run, the self-check and the report line to one view process.
+grep -qE '^pretty\(\) \{ "\$PRETTY_BIN" --steps-from "\$SELF_PATH" "\$PRETTY_COLOR"; \}$' "$CLEANUP" \
+  && grep -qE '^  run_cleanup 2>&1 \| tee "\$RUN_OUT" >&3$' "$CLEANUP" \
+  && grep -qE '^  wait "\$pretty_pid"' "$CLEANUP" \
+  && grep -qE '^run_report 2>&1 \| tee "\$RUN_OUT" \| view$' "$(dirname "$BIN_DIR")/scripts/mac-maintenance.sh" \
+  && pass "both scripts tee the plain run first and draw only the terminal copy" \
+  || fail "view wiring in weekly-disk-cleanup.sh / mac-maintenance.sh"
+
+header "maintenance: the one-screen performance report (stubs on PATH; D93)"
+
+MT="$BIN_DIR/maintenance"
+MTD="$T/mt"; mkdir -p "$MTD/stub" "$MTD/home/big" "$MTD/home/small"
+head -c 300000 /dev/zero > "$MTD/home/big/f"
+# Stubs read their numbers from the environment, so each check sets the state.
+cat > "$MTD/stub/sysctl" <<'S'
+#!/bin/sh
+case "$2" in
+  vm.loadavg) echo "{ ${STUB_LOAD:-2.00 1.50 1.00} }" ;;
+  hw.ncpu) echo 10 ;;
+esac
+S
+cat > "$MTD/stub/top" <<'S'
+#!/bin/sh
+echo "CPU usage: 50.0% user, 50.0% sys, 0.0% idle"
+echo "CPU usage: 10.00% user, 5.00% sys, ${STUB_IDLE:-85.00}% idle"
+S
+cat > "$MTD/stub/ps" <<'S'
+#!/bin/sh
+# comm is the executable path; ps never puts arguments in it.
+printf ' 80.0 /Applications/Fake App.app/Contents/MacOS/Fake App\n 20.0 /usr/bin/worker\n'
+S
+cat > "$MTD/stub/pmset" <<'S'
+#!/bin/sh
+if [ "${STUB_THERM:-}" = none ]; then exit 0; elif [ -n "${STUB_THERM:-}" ]; then echo "$STUB_THERM"; else
+echo "Note: No thermal warning level has been recorded"; echo "Note: No CPU power status has been recorded"; fi
+S
+cat > "$MTD/stub/df" <<'S'
+#!/bin/sh
+echo "Filesystem Size Used Avail Capacity Mounted"; echo "/dev/disk1 100Gi 75Gi 25Gi 75% /"
+S
+printf '#!/bin/sh\necho " 9:00  up 3 days,  2:00, 2 users, load averages: 2.00 1.50 1.00"\n' > "$MTD/stub/uptime"
+printf '#!/bin/sh\necho "--- Memory ---"\necho "Pressure:   normal (60%% free)"\necho "Memory: normal, swap 0 MB"\n' > "$MTD/mem"
+printf '#!/bin/sh\necho "Maintenance: cleanup 1d ago, Self-check OK · ⚠ audit 0d ago: 3 FAIL"\necho "  ✗ secret file: /fake/home/private-key.pem"\n' > "$MTD/status"
+printf '#!/bin/sh\necho "LLM: no model loaded"\n' > "$MTD/llm"
+chmod +x "$MTD/stub/"* "$MTD/mem" "$MTD/status" "$MTD/llm"
+mt() { HOME="$MTD/home" PATH="$MTD/stub:/usr/bin:/bin" MEM_REPORT_BIN="$MTD/mem" STATUS_BIN="$MTD/status" \
+  LLM_UNLOAD_BIN="$MTD/llm" MAINT_PRETTY_DF_KB="1000 250" "$MT" "$@" > "$OUT" 2>&1; }
+
+mt; rc=$?
+[ "$rc" = 0 ] && ! grep -q "$ESC" "$OUT" && ! grep -q '▶' "$OUT" \
+  && grep -qx 'Load: 2.00 1.50 1.00 (10 cores)' "$OUT" && grep -qx 'CPU: 15% used (user 10%, sys 5%)' "$OUT" \
+  && grep -qx 'Thermal: normal' "$OUT" && grep -qx 'Free: 25Gi' "$OUT" && grep -qx 'Pressure:   normal (60% free)' "$OUT" \
+  && pass "piped, it prints the plain sections: load, CPU (second top sample), memory, disk, thermal; exit 0" \
+  || fail "plain report (rc=$rc): $(head -12 "$OUT" | tr '\n' '|')"
+! grep -q '/Applications' "$OUT" && grep -q '^   80.0%  Fake App$' "$OUT" \
+  && ! grep -q 'private-key' "$OUT" && grep -q '1 finding(s) need action — run maintenance-status' "$OUT" \
+  && pass "privacy: processes by executable name only (no path), maintenance-status findings counted, not shown" \
+  || fail "privacy: $(grep -E 'Fake|finding|key' "$OUT" | tr '\n' '|')"
+n_mt="$(grep -cE '^echo "--- ' "$MT")"
+MAINT_PRETTY=1 NO_COLOR=1 mt
+grep -q "^▶ \[1/$n_mt\] UPTIME & LOAD" "$OUT" && grep -q "^▶ \[$n_mt/$n_mt\] SCHEDULED JOBS" "$OUT" \
+  && grep -q '^  Load        ✓ 2.00  ████░░░░░░░░░░░░░░░░  20% of the cores$' "$OUT" \
+  && grep -q '^  CPU         ✓ 15%  ███░░░░░░░░░░░░░░░░░  (user 10%, sys 5%)$' "$OUT" \
+  && grep -q '^  Thermal     ✓ normal$' "$OUT" && grep -q '^     80.0%  ████████████████████  Fake App$' "$OUT" \
+  && grep -qE '^  ⚠ SCHEDULED JOBS ' "$OUT" && grep -qE '^  ✓ 6 +⚠ 1 +▷ 0 +✗ 0 · ' "$OUT" && ! grep -q "$ESC" "$OUT" \
+  && pass "drawn: [1/$n_mt]…[$n_mt/$n_mt], load/CPU/thermal bars with ✓, a ⚠ job line marks its step ⚠ in the summary" \
+  || fail "drawn report: $(grep -E '^▶|Load|CPU|Thermal|✓ [0-9]' "$OUT" | tr '\n' '|')"
+STUB_LOAD="15.00 9.00 8.00" STUB_IDLE="25.00" STUB_THERM="CPU_Speed_Limit = 60" MAINT_PRETTY=1 NO_COLOR=1 mt
+grep -q '^  Load        ⚠ 15.00 ' "$OUT" && grep -q '^  CPU         ⚠ 75% ' "$OUT" && grep -q '^  Thermal     ⚠ CPU_Speed_Limit = 60$' "$OUT" \
+  && pass "warn band: load ≤ 2× the cores, CPU 70–89%, any thermal note → ⚠" \
+  || fail "warn band: $(grep -E 'Load|CPU |Thermal' "$OUT" | tr '\n' '|')"
+STUB_LOAD="25.00 9.00 8.00" STUB_IDLE="5.00" MAINT_PRETTY=1 NO_COLOR=1 mt
+grep -q '^  Load        ✗ 25.00 ' "$OUT" && grep -q '^  CPU         ✗ 95% ' "$OUT" && grep -qE '^  ✓ [0-9]+ +⚠ 1 +▷ 0 +✗ 2 · ' "$OUT" \
+  && pass "fail band: load > 2× the cores, CPU ≥ 90% → ✗, and the steps count as failed" \
+  || fail "fail band: $(grep -E 'Load|CPU |✓ [0-9]' "$OUT" | tr '\n' '|')"
+STUB_THERM=none HOME="$MTD/home" PATH="$MTD/stub:/usr/bin:/bin" MEM_REPORT_BIN="$MTD/none" STATUS_BIN="$MTD/status" LLM_UNLOAD_BIN="$MTD/llm" \
+  MAINT_PRETTY=1 NO_COLOR=1 MAINT_PRETTY_DF_KB="1000 250" "$MT" > "$OUT" 2>&1
+grep -q '^  ▷ mem-report not found, skipped$' "$OUT" && grep -qE '^  ▷ THERMAL +Thermal: skipped' "$OUT" \
+  && pass "a missing tool is ▷ skipped, never an error" || fail "missing tool: $(grep -E 'skipped|▷' "$OUT" | tr '\n' '|')"
+mt --disk
+grep -q '^Largest folders in your home folder (top 10):$' "$OUT" && grep -qE '^ +[0-9]+ MB  ~/big$' "$OUT" \
+  && pass "--disk adds the largest home folders (top-level names only)" || fail "--disk: $(grep -A3 Largest "$OUT" | tr '\n' '|')"
+mt --bogus; rc=$?
+[ "$rc" = 2 ] && pass "an unknown option exits 2" || fail "unknown option rc=$rc"
+! grep -qE '^(rm|mv|kill|purge|sudo|launchctl|curl) |>> *"?\$' "$MT" \
+  && pass "read-only: no rm/mv/kill/purge/sudo/launchctl/curl and no log append in bin/maintenance" \
+  || fail "bin/maintenance has a writing command"
+
 header "maintenance-status (fixture logs, stub launchctl)"
 
 MS="$BIN_DIR/maintenance-status"
@@ -1100,7 +1357,7 @@ grep -q 'daily' "$OUT" && fail "no daily report yet, yet a daily part: $(cat "$O
   || pass "no daily report yet: no daily part, and dailyreport's exit 1 is not 'last run failed'"
 printf '# Daily report\n\n**3 to act on · jobs 5 ok**\n' > "$MSD/daily/daily-2026-11-13.md"
 msd
-grep -qF '⚠ daily report 0d ago: 3 to act on (maintenance-app)' "$OUT" && ! grep -q 'dailyreport: last run failed' "$OUT" \
+grep -qF '⚠ daily report 0d ago: 3 to act on (control-room)' "$OUT" && ! grep -q 'dailyreport: last run failed' "$OUT" \
   && pass "the daily report's to-act count is shown, and its exit 1 is not a failure" || fail "daily to act: $(cat "$OUT")"
 printf '# Daily report\n\n**nothing to act on · jobs 6 ok**\n' > "$MSD/daily/daily-2026-11-14.md"
 msd
@@ -1167,9 +1424,28 @@ ms --bogus; rc=$?
 grep -q '_maint_status_once' "$(dirname "$BIN_DIR")/shell/.zshrc" && grep -q 'maintenance-status" --quiet' "$(dirname "$BIN_DIR")/shell/.zshrc" \
   && pass "shell/.zshrc runs maintenance-status --quiet before the first prompt" || fail "zshrc hook missing"
 
+header "control-room and its shims (D100)"
+
+CR_T="$T/cr"; mkdir -p "$CR_T/cfg"; chmod 700 "$CR_T/cfg"
+printf '#!/bin/sh\nprintf "%%s\\n" "$1" > "%s/opened"\n' "$CR_T" > "$CR_T/open"; chmod +x "$CR_T/open"
+for pair in agents-app:/agents maintenance-app:/maintenance; do
+  name="${pair%%:*}"; tab="${pair#*:}"; rm -f "$CR_T/opened"
+  OPEN="$CR_T/open" CONTROL_ROOM_TOKEN="$CR_T/cfg/token" CONTROL_ROOM_PORT=8750 "$BIN_DIR/$name" > "$OUT" 2>&1; rc=$?
+  tok="$(cat "$CR_T/cfg/token" 2>/dev/null)"
+  [ "$rc" = 0 ] && [ -n "$tok" ] && [ "$(cat "$CR_T/opened" 2>/dev/null)" = "http://127.0.0.1:8750$tab?t=$tok" ] \
+    && ! grep -qF "$tok" "$OUT" \
+    && pass "$name opens the control room's $tab tab and prints no token" || fail "$name shim (rc=$rc): $(cat "$CR_T/opened" 2>/dev/null)"
+  rm -f "$CR_T/opened"
+  OPEN="$CR_T/open" "$BIN_DIR/$name" --help > "$OUT" 2>&1 && grep -q "control room" "$OUT" && [ ! -e "$CR_T/opened" ] \
+    && pass "$name --help names the control room and opens nothing" || fail "$name --help"
+done
+[ "$(stat -f %Lp "$CR_T/cfg/token")" = 600 ] && pass "the shims' token file is made mode 600" || fail "token file mode"
+"$BIN_DIR/control-room" --help > "$OUT" 2>&1 && grep -q "Launchd" "$OUT" && grep -q "Models" "$OUT" \
+  && pass "control-room --help lists the tabs" || fail "control-room --help"
+
 header "publishability"
 
-for f in "$LLM" "$CLEANUP" "$RCDEV" "$RCDEV_PLIST" "$RCDEV_PROJ_PLIST" "$VP" "$MB" "$BIN_DIR/README.md"; do
+for f in "$LLM" "$CLEANUP" "$BIN_DIR/maint-pretty" "$BIN_DIR/maintenance" "$BIN_DIR/mem-report" "$BIN_DIR/write-report" "$BIN_DIR/control-room" "$BIN_DIR/agents-app" "$BIN_DIR/maintenance-app" "$RCDEV" "$RCDEV_PLIST" "$RCDEV_PROJ_PLIST" "$VP" "$MB" "$BIN_DIR/README.md"; do
   : > "$OUT"
   grep -nE '/Users/[a-z]' "$f" > "$OUT" 2>&1
   [ -s "$OUT" ] && fail "$(basename "$f") contains no absolute /Users/<name>/ path" \

@@ -13,6 +13,10 @@
 #   disk     - dependency dirs, >100 MB files, repos with no off-machine copy
 #   gate     - the commit/push security gate is registered, intact, not bypassed
 #   launchd  - ~/Library/LaunchAgents matches the launchd register (D69)
+#   deps     - known-vulnerable dependencies, osv-scanner --offline (D87)
+#   deploy   - what a fresh clone would miss to build and deploy (D87)
+#   quality  - tests, test.sh, lint config, README commands (D87)
+#   (disk also checks that large gitignored data has a backup decision, D87)
 #
 # THIS TOOL NEVER WRITES TO A SCANNED REPO. No commits, no pushes, no gc, no
 # .gitignore patching, no --fix mode. Every git call goes through git_ro() in
@@ -23,8 +27,12 @@
 # dotfiles is public and a finding like "repo X has a tracked .env" must not be
 # published. See docs/dev-audit.md § Why reports live outside the repo.
 #
-# Usage: dev-audit.sh [--only git|policy|privacy|disk|gate|launchd] [--out DIR]
-#                     [--github] [--history] [--quiet] [--no-report] [--help]
+# Usage: dev-audit.sh [--only git|policy|privacy|disk|gate|launchd|deps|deploy|quality]
+#                     [--out DIR] [--github] [--history] [--osv-download]
+#                     [--quiet] [--no-report] [--help]
+#
+# --osv-download fetches osv-scanner's offline vulnerability databases (one zip
+# per ecosystem; nothing about the repos is sent) before the deps check.
 #
 # --history also scans git history, not just HEAD, for paths that were committed
 # and later deleted. Slow; off by default. See docs/dev-audit.md.
@@ -43,8 +51,10 @@ SCAN_HISTORY=0
 QUIET=0
 WRITE_REPORT=1
 STAMP="$(date +%Y-%m-%d)"
+DEV_AUDIT_OSV_DOWNLOAD="${DEV_AUDIT_OSV_DOWNLOAD:-0}"
 
-usage() { sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+# The header comment, up to the first blank non-comment line, is the help.
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}"; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -52,12 +62,19 @@ while [ $# -gt 0 ]; do
     --out)       OUT_DIR="${2:-}"; shift 2 ;;
     --github)    USE_GITHUB=1; shift ;;
     --history)   SCAN_HISTORY=1; shift ;;
+    --osv-download) DEV_AUDIT_OSV_DOWNLOAD=1; shift ;;
     --quiet)     QUIET=1; shift ;;
     --no-report) WRITE_REPORT=0; shift ;;
     -h|--help)   usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
+
+# An unknown category must not run nothing and exit 0: that reads as clean.
+case "$ONLY" in
+  ''|git|policy|privacy|disk|gate|launchd|deps|deploy|quality) ;;
+  *) echo "unknown category for --only: $ONLY" >&2; usage >&2; exit 2 ;;
+esac
 
 [ -d "$DEV_ROOT" ] || { echo "DEV_ROOT does not exist: $DEV_ROOT" >&2; exit 2; }
 
@@ -75,13 +92,18 @@ if [ "$WRITE_REPORT" = 1 ]; then
     echo "audit findings name secrets and private paths; keep them out of version control." >&2
     exit 3
   fi
-  FINDINGS_TSV="$OUT_DIR/findings-$STAMP.tsv"
+  # A partial run gets its own names: under the full run's names it read as a
+  # clean full audit and overwrote the day's full findings, which
+  # security-audit.sh counts (D98).
+  SUFFIX=""
+  [ -n "$ONLY" ] && SUFFIX="-$ONLY"
+  FINDINGS_TSV="$OUT_DIR/findings-$STAMP$SUFFIX.tsv"
   : > "$FINDINGS_TSV"
   chmod 600 "$FINDINGS_TSV" 2>/dev/null || true
 else
   FINDINGS_TSV=""
 fi
-export FINDINGS_TSV QUIET DEV_ROOT SCAN_HISTORY
+export FINDINGS_TSV QUIET DEV_ROOT SCAN_HISTORY DEV_AUDIT_OSV_DOWNLOAD
 
 # --- optional GitHub metadata ------------------------------------------------
 # One bulk call, cached. Used to tell public from private, which is the
@@ -117,8 +139,13 @@ run_if git     && audit_git
 run_if policy  && audit_policy
 run_if privacy && audit_privacy
 run_if disk    && audit_disk
+run_if disk    && audit_backup_decision
 run_if gate    && audit_gate
 run_if launchd && audit_launchd
+run_if deps    && audit_deps
+run_if deps    && audit_unused_deps
+run_if deploy  && audit_deploy
+run_if quality && audit_quality
 
 # --- summary ------------------------------------------------------------------
 if [ "$QUIET" != 1 ]; then
@@ -127,8 +154,8 @@ if [ "$QUIET" != 1 ]; then
 fi
 
 if [ "$WRITE_REPORT" = 1 ]; then
-  REPORT="$OUT_DIR/audit-$STAMP.md"
-  "$AUDIT_DIR/render-report.sh" "$FINDINGS_TSV" "$N_REPOS" "$N_SKIP" "$DEV_ROOT" > "$REPORT"
+  REPORT="$OUT_DIR/audit-$STAMP$SUFFIX.md"
+  "$AUDIT_DIR/render-report.sh" "$FINDINGS_TSV" "$N_REPOS" "$N_SKIP" "$DEV_ROOT" "$ONLY" > "$REPORT"
   chmod 600 "$REPORT" 2>/dev/null || true
   [ "$QUIET" = 1 ] || printf "\nReport: %s\nData:   %s\n" "$REPORT" "$FINDINGS_TSV"
 fi

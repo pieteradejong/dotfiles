@@ -13,14 +13,17 @@ Replaces the old `weekly-cleanup.md` and `mac-maintenance.md`.
 | [Template drift](#template-dependency-drift) | `scripts/template-versions.py` | section 8 of each audit (check only) | `scripts/template-versions.py --quiet` | read-only; `--apply` bumps, needs the Node of the template's `.nvmrc` | `~/dev/audit-reports/template-versions-YYYY-MM-DD.{md,tsv}` | `./test.sh templates`, `ruff` | — | D55 |
 | [Latest-stable test run](#latest-stable-test-run-of-the-projects) | `scripts/latest-deps.py` | Saturdays 22:00 | `scripts/latest-deps.py --project NAME` | `--dry-run` clones nothing; read-only toward the projects, except the Expo phase, which writes a passing Expo bump into a clean checkout, uncommitted (D78); `--apply NAME` writes a passing set, uncommitted | `~/dev/audit-reports/latest-deps/latest-deps-YYYY-MM-DD.{md,tsv}` and `expo-YYYY-MM-DD.{md,tsv}` · `~/Library/Logs/latest-deps/launchd.out` · section 10 of the audit · the daily report | `./test.sh latestdeps`, `ruff` | `macos/com.pieterdejong.latestdeps.plist` | D76, D78 |
 | [Model lineup drift](#local-model-lineup) | `scripts/model-versions.py` | section 9 of each audit (check only), `--quick` included | `scripts/model-versions.py` | read-only always; never pulls | `~/dev/audit-reports/model-versions-YYYY-MM-DD.md` | `./test.sh models`, `ruff` | — | D61 |
+| [New open-weight releases](#new-open-weight-releases-hugging-face) | `scripts/hf-models.sh` | section 9 of each audit (check only), `--quick` included | `scripts/hf-models.sh` | read-only always; never downloads | `~/dev/audit-reports/hf-models-YYYY-MM-DD.md` | `./test.sh hfmodels`, `shellcheck` | — | D90 |
 | [CI status](#ci-status) | `scripts/ci-status.py` | section 11 of each audit, `--quick` included | `scripts/ci-status.py --only REPO` | read-only always (`gh api` GETs) | `~/dev/audit-reports/ci-status/ci-status-YYYY-MM-DD.{md,tsv}` · the daily report's `## CI` | `./test.sh cistatus`, `ruff` | — | D79 |
 | [Template canary](#template-canary) | `scripts/template-canary.sh` | by hand, after a template change | `scripts/template-canary.sh --dry-run` | `--dry-run` pushes nothing; otherwise pushes `canary/*` branches to the private canary repo only | `~/dev/audit-reports/template-canary/template-canary-YYYY-MM-DD.{md,tsv}` | `./test.sh canary` | — | D79 |
 | [Daily report](#daily-report-and-web-app) | `scripts/daily-report.py` | daily 07:00 | `scripts/daily-report.py --stdout` | `--stdout`/`--json` write nothing | `~/dev/audit-reports/daily/daily-YYYY-MM-DD.{md,json}` · [notification and status line](#reports) · Drive via the nightly `dev` backup | `./test.sh daily`, `ruff` | `macos/com.pieterdejong.dailyreport.plist` | D70 |
-| [Web app](#daily-report-and-web-app) | `bin/maintenance-app` → `scripts/maintenance-app.py` | on demand | `maintenance-app` | read-only always; `127.0.0.1`, per-run token | browser (it opens the URL) | `./test.sh app`, `ruff` | — | D71 |
+| [Control room: Maintenance tab](#daily-report-and-web-app) | `scripts/maintenance-app.py` (a module of the control room) | always on, in the control room | `maintenance-app` (opens the tab) | read-only always; `127.0.0.1:8750`, token in `~/.config/control-room/token` (600) | the control room's Maintenance tab; `/flows` serves the flows page | `./test.sh app`, `ruff` | — | D71, D95, D100 |
+| [Flows page](#flows-page) | `bin/flows` → `scripts/flows-map.py` (+ `scripts/flows-views.py`) | after each daily report, and on demand | `flows` | `--stdout`/`--json` write nothing | `~/dev/audit-reports/flows/flows.html` | `./test.sh flows`, `./test.sh views`, `ruff` | — (run by the daily report) | D89, D95 |
+| [Control room](#control-room) | `bin/control-room` → `scripts/app/control-room.py` (with `scripts/app/agents.py`); launchd `com.pieterdejong.controlroom` | always on (`KeepAlive`), or on demand | `control-room` | read-only always; `127.0.0.1:8750`, token in `~/.config/control-room/token` (600) | browser bookmark (`--print-url`) | `./test.sh control-room`, `ruff` | `~/Library/Logs/control-room/launchd.out` | D96, D100 |
 | [Notes search](#notes-search) | `bin/notes-app` → `scripts/notes-app.py`; launchd `com.pieterdejong.notesapp` | always on (`KeepAlive`), or on demand | `notes-app` | read-only always; `127.0.0.1:8749`, token in `~/.config/notes-app/token` (600) | browser bookmark (`--print-url`) | `./test.sh notes`, `ruff` | `~/Library/Logs/notes-app/launchd.out` | D73, D81 |
 | [Dashboard](#dashboard) | `scripts/audit-dashboard.py` | after each audit | `scripts/audit-dashboard.py` | reads reports, writes one HTML file | `~/dev/audit-reports/dashboard.html` | `./test.sh tools`, `ruff` | — | D28 |
-| [Disk cleanup](#weekly-disk-cleanup) | `bin/weekly-disk-cleanup.sh` | Sundays 09:00 | `weekly-disk-cleanup.sh` | `--dry-run` | `~/.weekly-disk-cleanup.log` · [notification and status line](#reports) | `./test.sh bin` (static + `--dry-run`, never a real run) | `macos/com.pieterdejong.weeklycleanup.plist` | D18, D20, D27, D60 |
-| [Mac maintenance](#mac-maintenance-manual) | `scripts/mac-maintenance.sh` | by hand | `scripts/mac-maintenance.sh` | `--dry-run` | `~/maintenance-YYYYMMDD.log` · [notification](#reports) | `./test.sh maint` (real run on a fake HOME, notifier stubbed) | — | D29, D60 |
+| [Disk cleanup](#weekly-disk-cleanup) | `bin/weekly-disk-cleanup.sh` | Sundays 09:00 | `weekly-disk-cleanup.sh` | `--dry-run` | `~/dev/audit-reports/weekly-cleanup/weekly-cleanup-YYYY-MM-DD-HHMMSS.md` · `~/.weekly-disk-cleanup.log` · [notification and status line](#reports) | `./test.sh bin` (static + `--dry-run`, never a real run) | `macos/com.pieterdejong.weeklycleanup.plist` | D18, D20, D27, D60, D86 |
+| [Mac maintenance](#mac-maintenance-manual) | `scripts/mac-maintenance.sh` | by hand | `scripts/mac-maintenance.sh` | `--dry-run` | `~/dev/audit-reports/mac-maintenance/mac-maintenance-YYYY-MM-DD-HHMMSS.md` · `~/maintenance-YYYYMMDD.log` · [notification](#reports) | `./test.sh maint` (real run on a fake HOME, notifier and LLM unloader stubbed) · `./test.sh llmidle` | — | D29, D60, D86, D91 |
 | [X follower review](#weekly-x-follower-review) | `projects/twittertools/scripts/weekly_followers.sh` (outside this repo) | Mondays 09:00 · **not installed yet** | `scripts/weekly_followers.sh --no-mail` | none: every run is a paid API read (~$1.30) | `twittertools/logs/follower_watch.log` (no longer mailed: `mail-report` is retired, D60) | twittertools `./test.sh followers` (fake API, stub mail); plist: `./test.sh bin` | `macos/com.pieterdejong.twitterfollowers.plist` | D53 |
 | [Reports](#reports) | `bin/notify-local`, `bin/maintenance-status`, the dashboard | end of each run above; every session start | `maintenance-status` | read-only | Notification Center · session start · `dashboard.html` | `./test.sh bin`, `./test.sh tools` | — | D60 |
 | [Docs backup](#daily-docs-backup) | `~/docs/.backup/backup_docs.py` (outside this repo; targets `~/docs`, `~/dev`, `~/media/convos`) | daily 03:00 | `python3 ~/docs/.backup/backup_docs.py --execute` | without `--execute` | `~/docs/.backup/logs/` | — | `macos/com.pieterdejong.docsbackup.plist` | [policy/backups.md](policy/backups.md) |
@@ -60,7 +63,7 @@ Read-only toward every repo. Why it is built this way: [design decisions D15](de
 | 1 | Gate | `security/gate.sh status` | commits on this machine may be unprotected — fix first |
 | 2 | Local repos | `dotaudit --github` over every repo under `~/dev`; adds `--history` in the first week of each month | see the dotaudit report it links to; [dev-audit.md](dev-audit.md) explains each check |
 | 3 | GitHub settings | `github-security-sweep.sh --check` | an owned repo lacks secret scanning, push protection or Dependabot alerts — run `github-security-sweep.sh --apply` |
-| 4 | Uncloned repos | mirrors every owned GitHub repo with no local clone into `~/.cache/security-audit/mirrors/`, then runs gitleaks over full history and looks for the private personal values | a secret or personal value is in a repo nobody has looked at locally |
+| 4 | Uncloned repos | mirrors every owned GitHub repo with no local clone into `~/.cache/security-audit/mirrors/`, then runs gitleaks over full history and looks for the private personal values. History hits already triaged are listed by gitleaks fingerprint in `private/audit/gitleaks-ack.tsv` and reported as info ([D99](design-decisions.md)) | a secret or personal value is in a repo nobody has looked at locally. After rotating or showing a key dead and recording it in the findings register, add its fingerprints to the ack file |
 | 5 | Bypasses | `SECURITY_GATE_BYPASS` uses in the last 7 days, with reasons | confirm each reason still holds |
 | 6 | Loose files | credential-shaped files (`*.pem`, `*.key`, `.env*`, recovery codes, …) outside any repo (FAIL), or untracked and not ignored inside one (WARN). A file outside any repo that a `.gitignore` in its directory or an ancestor already ignores — generated env files in `templates/`, say — is listed as info | move it to the password manager, or add it to `.gitignore` |
 | 7 | Account | SSH keys on the GitHub account, `gh` token scopes | remove any key you cannot place |
@@ -116,6 +119,25 @@ models on ollama.com that run locally, have real use, and fit the role's size ra
 Read the model card, measure it here (prefill speed, memory next to the models that stay resident, answer
 quality on the role's own checks), then change the lineup and run `llm update`. Thresholds: `MODEL_MAX_GB`,
 `EMBED_MAX_GB`, `MODEL_MIN_RATIO`, `MODEL_MIN_DOWNLOADS`. Why: [D61](design-decisions.md#d61--the-weekly-audit-names-newer-local-models-for-the-llm-lineup-it-never-swaps-one--2026-11-10).
+
+### New open-weight releases (Hugging Face)
+
+Section 9 also runs [`scripts/hf-models.sh`](../scripts/hf-models.sh), which sees a release when the lab
+publishes it, usually before ollama.com has it. For each org in [`config/llm/hf-watch`](../config/llm/hf-watch)
+(edit it to watch another lab), it lists repos from the last 14 days that are a text, vision-language or
+embedding model, not a quantized re-package (GGUF, AWQ, FP8, MLX, …), have at least 20 likes and at most 40B
+parameters. Its table goes beside the report as `hf-models-YYYY-MM-DD.md`. The *On Ollama* column checks for
+a library page under a name derived from the repo name. It is a lead, not a match.
+
+```zsh
+~/dev/dotfiles/scripts/hf-models.sh                    # the full table
+HF_DAYS=60 ~/dev/dotfiles/scripts/hf-models.sh         # a wider window
+```
+
+A release here is a lead. When it is on Ollama, `model-versions.py` rates it against the lineup the next
+week; to try it sooner, read its model card and measure it as above. "Check incomplete" means a fetch failed,
+an org name returned nothing (a typo in `hf-watch`), or an org published more than 100 repos in the window.
+Thresholds: `HF_DAYS`, `HF_MAX_PARAMS_B`, `HF_MIN_LIKES`. Why: [D90](design-decisions.md#d90--hugging-face-is-watched-for-new-open-weight-releases-ollama-stays-the-install-source--2026-11-23).
 
 ### CI status
 
@@ -211,6 +233,49 @@ there (the do-not-touch register).
 
 ---
 
+## Flows page
+
+[`scripts/flows-map.py`](../scripts/flows-map.py) draws every backup and maintenance flow on one
+local page, `~/dev/audit-reports/flows/flows.html` (mode 600, no external URL; D89). It has these views:
+
+- a flow map: data, then job, then where the copy lands, coloured by status;
+- a **Scripts graph** (D95, `scripts/flows-views.py`): trigger (launchd label, Claude Code hook, by
+  hand) → script → the scripts it calls, imports or runs → what it writes. Tap a box to trace
+  everything upstream and downstream of it, with its path, its `./test.sh` suite and the D-numbers
+  that name it. Edges are read from the scripts' code, not listed by hand;
+- a **Run history** (D95): every run of the last 14 days per job (`FLOWS_DAYS`), green ok, red
+  failed, blue ran with no known result, and a dashed red ring for a scheduled slot with no run.
+  Below it a table per job: runs against slots, failed, missed, typical run time, last run. On a
+  phone it opens at today and the job names stay in place;
+- when jobs run: a 24 h timeline and a week grid;
+- coverage: data sets × copies, with an off-site verdict per row and the list of what is backed up nowhere;
+- maintenance cards, and one card per backup flow.
+
+A *Needs attention* list sits on top. Which flows exist comes from the private catalog
+`private/registers/flows.json`. Update it when a flow is added, moved or retired, in the same session
+as the launchd register. Status comes from live state: backup state files, `launchctl list`,
+`tmutil latestbackup`, report times and log tails. Log lines themselves are never shown. The daily
+report regenerates the page after each run. `flows` regenerates it and opens it now, and
+the control room serves it at `/flows`. `#graph`, `#runs` (and the other tab names) open a tab directly.
+
+Where the run history comes from, per flow in the catalog:
+
+- `runs`: `{"glob": [patterns], "fail": regex, "ok": regex, "daily": bool}`. Each matching file is
+  one run. Its start is a `YYYYMMDD_HHMMSS`, `YYYY-MM-DD-HHMMSS` or UTC `YYYYMMDDTHHMMSSZ` stamp in
+  the file name (else the file's time), its end the file's time. Its result is the last ok/fail line
+  in its last 64 KB; with only `fail`, no fail line means ok. `daily: true` also merges the daily
+  reports' record for the same launchd label;
+- a `newest` check: each matching report file is one run that wrote its output;
+- otherwise the daily reports (`daily-*.json`): one last run and exit per launchd label per day.
+  That record is coarse, so such a job is judged by day, not by slot;
+- `trigger.since` (YYYY-MM-DD): the date the schedule took effect. No slot before it, and none
+  before the first per-run file, is called missed.
+
+The page names only the flow; file names and log lines never appear on it. The scripts graph
+counts a reference only in code: Python docstrings, `print()` and `help=` text and shell comments,
+`echo`/`printf` lines and heredoc bodies don't count. A one-word script (`bin/flows`, `tools/notes`)
+counts only with its folder, and a script never points back at its own wrapper.
+
 ## Daily report and web app
 
 [`scripts/daily-report.py`](../scripts/daily-report.py), scheduled by
@@ -241,10 +306,10 @@ nightly `dev` target of the docs backup, which already syncs `~/dev/audit-report
 ```zsh
 ~/dev/dotfiles/scripts/daily-report.py --stdout   # today so far, writes nothing
 ~/dev/dotfiles/scripts/daily-report.py            # write the report (what the job does)
-maintenance-app                                   # the web app, opened in the browser
+maintenance-app                                   # the control room's Maintenance tab, opened in the browser
 ```
 
-`maintenance-app` serves the reports on `127.0.0.1`, on a free port, behind a per-run token:
+The control room's Maintenance tab ([below](#control-room); `scripts/maintenance-app.py`) serves the reports:
 - today's tiles and Needs action;
 - a jobs × 30 days grid;
 - the backup targets: a table of the latest day and a targets × 30 days grid (D72);
@@ -253,9 +318,77 @@ maintenance-app                                   # the web app, opened in the b
 - *today so far*, collected live and written nowhere;
 - the weekly dashboard.
 
-It is read-only and stops with Ctrl-C. Why it is built this way: [D70](design-decisions.md#d70--a-daily-markdown-report-of-what-the-jobs-did-and-what-work-was-done-local-backed-up-by-the-nightly-dev-sync--2026-11-14),
+It is read-only. Why it is built this way: [D70](design-decisions.md#d70--a-daily-markdown-report-of-what-the-jobs-did-and-what-work-was-done-local-backed-up-by-the-nightly-dev-sync--2026-11-14),
 [D71](design-decisions.md#d71--maintenance-app-a-local-web-app-over-the-daily-reports-stdlib-only--2026-11-14),
 [D72](design-decisions.md#d72--backups-are-listed-per-target-in-a-register-and-shown-in-the-daily-report-and-maintenance-app--2026-11-15).
+
+## Control room
+
+`control-room` ([`scripts/app/control-room.py`](../scripts/app/control-room.py), D100) is one local
+app for agents, launchd, local models and maintenance. It is always on as launchd `com.pieterdejong.controlroom` on
+`127.0.0.1:8750`. Open it, and bookmark the page, with
+`open "$(control-room --port 8750 --token-file ~/.config/control-room/token --print-url)"`;
+`--print-url /launchd` (or another tab) gives that tab's bookmark. Tabs, each with the same nav:
+
+- **Home**: four tiles (agents waiting / busy / idle; our launch agents running / failed / not
+  loaded, and plists flagged; local models in memory, installed and lineup gaps; the latest daily report's to-act-on count and the newest audit), and
+  one *Needs you* list from all three. `/api/summary` gives the same as JSON;
+- **Agents**: below;
+- **Launchd**: our agents, one row each with the live state, purpose, schedule from the register, and
+  the latest daily report's last run and result, flagged when the register and the disk disagree.
+  Then every flagged plist (new, own but not in the register, program missing, disabled; D78), then
+  the rest;
+- **Models**: [below](#models-tab);
+- **Maintenance**: [the daily report pages](#daily-report-and-web-app);
+- **Flows**: [the flows page](#flows-page).
+
+`agents-app` and `maintenance-app` are kept for a week as commands that open the Agents and
+Maintenance tabs.
+
+### Models tab
+
+The Models tab ([`scripts/app/models.py`](../scripts/app/models.py), D101) answers "which local
+models are in memory, which are installed, and does that match the lineup?" It refreshes every 10 s.
+
+- **In memory**: Ollama's loaded models (`/api/ps`), with GB in memory and when each one unloads
+  (`OLLAMA_KEEP_ALIVE`, 5 min here). `llm free` unloads them; the tab never does;
+- **Ollama, installed**: every model from `/api/tags`, with its role from `config/llm/lineup`
+  ([docs/llm.md](llm.md)), its parameters, quantization, runner, size and pull date. Flags: "not in the
+  lineup", and "in the lineup, not installed" (`llm update` installs the lineup);
+- **Hugging Face cache**: one row per repo in `~/.cache/huggingface/hub` (`HF_HUB_CACHE`), with its
+  size on disk, snapshots and last change. Shared blobs are counted when they are inside the cache;
+- free disk against the 15 GB that `llm update` keeps (`LLM_MIN_FREE_GB`).
+
+Home's *Needs you* adds: 🔴 Ollama not answering; 🟡 a lineup model not installed; 🟡 more than one
+model, or more than 24 GB, in memory; and 🟡 free disk under 15 GB. Ollama is asked with GET only, on
+loopback only (`OLLAMA_HOST` any other value is refused), and no HF file is read.
+
+### Agents tab
+
+The Agents tab ([`scripts/app/agents.py`](../scripts/app/agents.py), D96) answers "which
+agents are running right now, and what for?" and refreshes every 5 s.
+
+It lists, with equal weight and sorted by what needs you:
+
+- **Claude Code sessions**: one card per live session, with its name (the session's purpose), project
+  folder, 🟡 waiting for you / 🔵 busy / idle, when it started and was last active, and 📱 when it is
+  reachable through Remote Control. A session counts as live when its pid exists and that process's
+  start time matches the session file, so a recycled pid is not a session. Files of ended sessions are
+  counted in a note;
+- **our launch agents** (`com.pieterdejong.*`): running, waiting for its time, failed (a last exit
+  outside the flow's `ok_exit`), or installed but not loaded. The purpose comes from the flows catalog,
+  else the launchd register's *Runs* column;
+- **third-party agents**: purpose from the register when it has a row, else the app or program;
+- **apps** launchd started and **Apple's** own jobs, counted and shown behind their filter buttons.
+
+Filters: *Needs you*, *Running now*, *Claude*, *Ours*, *Third-party*, *Apps*, *Apple*, and a text
+filter. `#needs` etc. in the URL open a filter directly. `/api/agents` gives the same data as JSON;
+`control-room --json` prints it without a server.
+
+From `~/.claude/sessions` it reads only files named `<digits>.json`, at most 64 KB each. It never
+opens the `.key` files, the sockets or a transcript, and it writes nothing. The guards cover every tab:
+`127.0.0.1` only, the token (then an HttpOnly cookie `cr`), a Host allowlist, CSP `default-src 'none'`
+with `connect-src 'self'` for the refresh, no POST.
 
 ## Notes search
 
@@ -294,7 +427,9 @@ flowchart LR
 
 ## Weekly disk cleanup
 
-Reclaims space from caches that regenerate and Trash that was already discarded.
+Reclaims space from caches that regenerate and Trash that was already discarded. Every real
+run is also saved as a markdown report, with RAM measured before and after (see
+[RAM and the markdown reports](#ram-and-the-markdown-reports)).
 
 | Live location | Backed up here |
 |---|---|
@@ -484,14 +619,21 @@ scheduled job needs non-interactive AWS credentials, which is an open item
 
 ```zsh
 ~/dev/dotfiles/scripts/mac-maintenance.sh --dry-run    # report + what would be moved; no log, no notification
-~/dev/dotfiles/scripts/mac-maintenance.sh              # report, then quarantine; logs to ~/maintenance-YYYYMMDD.log and notifies
+~/dev/dotfiles/scripts/mac-maintenance.sh              # report, then quarantine; logs, writes a markdown report, notifies
 ~/dev/dotfiles/scripts/mac-maintenance.sh --no-notify  # same, log only
 ```
 
-A real run ends with a notification: the `Moved: N item(s)` count and the weekly cleanup's
-Self-check verdict ([Reports](#reports)).
+A real run ends with a notification: the `Moved: N item(s)` count, the RAM verdict and the
+weekly cleanup's Self-check verdict, and the `LLM:` verdict ([Reports](#reports)).
 
-Reports uptime, memory, disk, the last weekly cleanup (`weekly-cleanup-check`: did the
+First it unloads idle Ollama models (`scripts/llm-unload-idle.sh`, D91). Every model Ollama holds in
+memory is unloaded through its API, unless a client has a connection open to the Ollama port; then
+a request may be in flight, so all stay loaded and the section names the client. It runs before the
+memory report, so that report shows the freed RAM. Run it alone with
+`~/dev/dotfiles/scripts/llm-unload-idle.sh [--dry-run] [--force]`.
+
+Then it reports uptime, memory (`bin/mem-report`), disk with the ten largest top-level folders of the home
+folder (names only), the last weekly cleanup (`weekly-cleanup-check`: did the
 launchd job run in the last 8 days, and did every step work) and the S3 media archive (media repo `s3-report.sh`), then moves every entry of `~/Library/Caches` into one dated
 folder in `~/.Trash` (`mac-maintenance-caches-YYYYMMDD-HHMMSS`) — a restore window, instead of
 `rm -rf`; the weekly cleanup's 7-day Trash rule reclaims the space later. Entries the weekly
@@ -510,15 +652,135 @@ items are in [`mac-overheating.md`](mac-overheating.md) and [`TODO.md`](../TODO.
 
 ---
 
+## Quick look: `maintenance`
+
+`maintenance` (in `bin/`, so on PATH) shows how the Mac is doing right now, in about 2 s.
+It changes nothing and writes no log or file:
+
+```
+▶ Mac performance · Fri 27 Nov 05:58
+▶ [1/7] UPTIME & LOAD
+  Load        ✓ 4.57  █████████░░░░░░░░░░░  45% of the cores
+▶ [2/7] CPU
+  CPU         ✓ 36%  ███████░░░░░░░░░░░░░  (user 27%, sys 9%)
+     99.7%  ████████████████████  Google Chrome Helper
+▶ [3/7] 🧠 Memory
+  Pressure    ✓ normal  ███████░░░░░░░░░░░░░  35% used
+  …
+▶ [7/7] 🧪 SCHEDULED JOBS
+  ⚠ audit 2d ago: 10 FAIL (5 new)
+  5 finding(s) need action — run maintenance-status for details
+▶ Summary
+  ✓ 6   ⚠ 1   ▷ 0   ✗ 0 · 5s
+```
+
+- **Thresholds**, set at the top of `bin/maint-pretty`:
+  - load: ✓ up to the core count, ⚠ up to twice that, ✗ above;
+  - CPU: ✓ below 70%, ⚠ below 90%, ✗ from 90%;
+  - memory pressure: the kernel's own level;
+  - thermal: ✓ when `pmset` has recorded no warning, ⚠ otherwise.
+- **A ⚠ line marks its step ⚠** in the summary.
+- **Privacy:**
+  - processes are shown by executable name, never with their path or arguments;
+  - of `maintenance-status`, only its summary line and a count of findings are shown, because
+    the finding lines name files and repos.
+- **Options:** `--disk` adds the ten largest home folders (a `du`, which takes minutes, with a
+  heartbeat). `--plain`, `NO_COLOR=1` or a pipe give plain text.
+- **For deeper work:** `mac-maintenance.sh --dry-run` for the full report, and
+  `weekly-disk-cleanup.sh --dry-run` for what a cleanup would free.
+
+## Reading the output in a terminal
+
+When you run `weekly-disk-cleanup.sh` or `mac-maintenance.sh` in a terminal, `bin/maint-pretty`
+draws the output as it arrives
+([D93](design-decisions.md#d93--every-progress-indicator-says-where-it-is-at-least-every-10-s-in-one-colour-scheme-with-symbols-and-emoji--2026-11-25),
+addendum 2026-11-26):
+
+```
+▶ 🧹 Weekly disk cleanup · Sun Nov 29 09:00:00 EST 2026
+  Free before  █████████████████░░░  136.4 GB free of 926.0 GB · 85% used
+
+▶ [1/15] 📦 npm cache
+  size now: 1.6G
+  ✓ 1.6G → 310M · freed 1.3 GB · 4s
+
+▶ [8/15] 📦 pnpm store prune
+  ▷ pnpm not found on PATH, skipped
+  …
+▶ Summary
+  ✓ npm cache                          1.6G → 310M · freed 1.3 GB             4s
+  ▷ pnpm store prune                   pnpm not found on PATH, skipped        0s
+  ─────
+  ✓ 14   ▷ 1   ✗ 0 · reclaimed 1300 MB · self-check ✓ · 2m07s
+```
+
+- **`[n/N]`** counts the script's own `echo "--- … ---"` headings, the same list
+  `weekly-cleanup-check` expects. The RAM sections from `mem-report` have no number.
+- **State**: `✓` green done, `▷` yellow skipped (with the reason), `✗` bold red for an error line
+  from the self-check's list, or for a `PROBLEM:`. The `ok:` lines of the self-check show as `✓`.
+- **A heartbeat**, `… still on Docker (40s) · <last line>`, appears whenever nothing arrives for
+  10 s. The long steps are `Library caches`, the S3 report and the home-folder sizes.
+- **Bars** show the disk in use, memory pressure (`✓ normal`, `⚠ warn`, `✗ critical`) and each
+  row of a sorted size list (top processes, largest folders), scaled to the first row.
+- **Long lists collapse**: "in use, kept" becomes one line with the count and three names; past
+  three, `would run:` lines become `… +N more`. `MAINT_PRETTY_FULL=1` shows every line.
+- **Category emoji** only with colour: 📦 package caches, 💾 disk and files, 🐳 Docker, 🧠 RAM and
+  LLM models, ☁️ S3, 🧪 the self-check, 🧹 the run's title.
+
+Only the terminal copy is drawn. The log, the markdown report, the self-check and the
+notification read the plain text, and it is unchanged: the run is `tee`d to its file first, and
+only the copy on screen goes through the view. launchd runs and captured runs (`> file`,
+`| cat`) get no view at all. `NO_COLOR=1` keeps the view without colour or emoji, and
+`MAINT_PRETTY=0` turns it off (`=1` forces it, for tests). If the view fails, it still reads
+all of its input, so the log is never cut short. Tests: `./test.sh bin` (fixtures, the real dry
+run drawn, the heartbeat, the drain) and `./test.sh maint` (the view on a fake HOME with a plain
+log).
+
+---
+
+## RAM and the markdown reports
+
+**RAM is reported, never freed** ([D86](design-decisions.md#d86--cleanup-runs-write-markdown-reports-ram-is-reported-not-purged--2026-11-21)).
+macOS manages memory itself. The only way to force it, `sudo purge`, needs a password, which a
+launchd job does not have, and the freed memory is refilled within minutes. So
+[`bin/mem-report`](../bin/mem-report) only measures, and prints:
+
+- the kernel's pressure level (`normal`, `warn` or `critical`) and the free percentage
+- total RAM, free + inactive, wired and compressed memory
+- swap used
+- the five processes using the most memory (executable name only)
+
+It ends in `Memory[ (before|after)]: <level>, swap <N> MB`. The weekly cleanup runs it before and
+after its steps, and `mac-maintenance.sh` runs it once. If memory is short, `warn` or high swap
+is the signal. Quit the apps at the top of the list, or restart.
+
+**Every real run is saved as a markdown report** by [`bin/write-report`](../bin/write-report), next to
+the audit's reports. The file has a summary of the verdict lines (`Reclaimed`, `Free after`,
+`Moved`, `Memory`, `Self-check`) and the whole run in a fenced block:
+
+| Job | Report |
+|---|---|
+| Weekly disk cleanup | `~/dev/audit-reports/weekly-cleanup/weekly-cleanup-YYYY-MM-DD-HHMMSS.md` |
+| Mac maintenance | `~/dev/audit-reports/mac-maintenance/mac-maintenance-YYYY-MM-DD-HHMMSS.md` |
+
+The folders are mode 700 and the files mode 600. The nightly `~/dev` backup carries them to
+Drive, the same as the other reports. `--dry-run` writes none. The logs stay as they were:
+`weekly-cleanup-check`, `maintenance-status` and the daily report read
+`~/.weekly-disk-cleanup.log`. The daily report's cleanup row adds the newest report's RAM
+verdict and its path. `REPORT_DIR` overrides the base folder; the tests point it at a temp folder.
+
+---
+
 ## Reports
 
 Nothing leaves the Mac. The maintenance jobs report in three local places
 ([D60](design-decisions.md#d60--maintenance-reports-stay-on-the-mac-notification-session-start-line-dashboard-email-retired--2026-11-09)):
 
 1. **A macOS notification** at the end of every real run, through
-   [`bin/notify-local`](../bin/notify-local). The weekly cleanup shows `Reclaimed: N MB ·
-   Self-check: OK` (or `N problem(s)`), and `mac-maintenance.sh` shows `Moved: N item(s) · weekly
-   cleanup OK`. It stays in Notification Center until dismissed; the full text is in each job's log.
+   [`bin/notify-local`](../bin/notify-local). The weekly cleanup shows `Reclaimed: N MB · RAM
+   normal, swap N MB · Self-check: OK` (or `N problem(s)`), and `mac-maintenance.sh` shows `Moved:
+   N item(s) · RAM … · weekly cleanup OK`, each followed by the path of its markdown report. It stays
+   in Notification Center until dismissed; the full text is in that report and in each job's log.
    `--no-notify` skips it. If no notification appears from a launchd run, check System Settings →
    Notifications → Script Editor (osascript posts as Script Editor).
 2. **One line at the start of every Claude Code session** in `~/dev`, from
@@ -557,7 +819,8 @@ cd ~/dev/dotfiles
 ./test.sh coverage   # every tracked script is linted, every scripts/test-* runs (D63)
 ./test.sh entry      # init.sh and run.sh
 ./test.sh daily      # daily-report.py over a fake HOME and ~/dev (jobs, skip/fork repos, TODO diff, privacy)
-./test.sh app        # maintenance-app on a loopback port (token, Host check, paths, escaping, CSP)
+./test.sh control-room # the control room on a loopback port (Home, Launchd flags, Agents, nav, token, Host, CSP)
+./test.sh app        # its Maintenance tab (token, Host check, paths, escaping, CSP, the nav in static pages)
 ./test.sh notes      # notes-app on a loopback port (search, escaping, ids, token, Host, CSP)
 ./test.sh --docker   # adds the restore test in a debian container (colima start first)
 ./init.sh --check    # what this repo needs, installing nothing
@@ -671,6 +934,8 @@ the rejected alternatives and the `Verified:` line.
 - [D71](design-decisions.md#d71--maintenance-app-a-local-web-app-over-the-daily-reports-stdlib-only--2026-11-14) — `maintenance-app`: a local, read-only, token-guarded web app over the daily reports; stdlib only.
 - [D72](design-decisions.md#d72--backups-are-listed-per-target-in-a-register-and-shown-in-the-daily-report-and-maintenance-app--2026-11-15) — backups listed per target in a register, shown in the daily report and `maintenance-app`.
 - [D73](design-decisions.md#d73--notes-app-local-read-only-full-text-search-over-the-notes-folder-on-maintenance-apps-handler--2026-11-15) — `notes-app`: local, read-only full-text search over the notes folder.
+- [D96](design-decisions.md#d96--agents-app-an-always-on-page-of-every-agent-running-now-and-what-it-is-for--2026-11-26) — `agents-app`: every agent running now and what for (now the control room's Agents tab).
+- [D100](design-decisions.md#d100--control-room-agents-app-and-maintenance-app-merged-into-one-local-app-notes-app-stays-separate--2026-11-27) — `control-room`: agents, launchd and maintenance in one local app.
 - [D76](design-decisions.md#d76--every-own-project-is-tested-weekly-against-latest-stable-in-a-throwaway-clone-the-pins-stay-put--2026-11-16) — every own project tested weekly against latest stable in a throwaway clone; the pins stay put.
 - [D78](design-decisions.md#d78--expo-follows-latest-stable-and-is-applied-unattended-the-daily-report-lists-every-launchd-job--2026-11-16) — Expo follows npm latest, SDK majors included, and a passing bump is written into a clean checkout, uncommitted; the daily report lists every launchd job on the Mac.
 

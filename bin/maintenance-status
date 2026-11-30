@@ -124,7 +124,7 @@ if [ -n "$daily_last" ]; then
   if [ "$d" -gt "$DAILY_MAX_AGE_DAYS" ]; then
     add "$W daily report overdue: last ${d}d ago"
   elif [ -n "$n_act" ] && [ "$n_act" -gt 0 ]; then
-    add "$W daily report ${d}d ago: $n_act to act on (maintenance-app)"
+    add "$W daily report ${d}d ago: $n_act to act on (control-room)"
   else
     add "daily report ${d}d ago: nothing to act on"
   fi

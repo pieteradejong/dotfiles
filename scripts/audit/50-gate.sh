@@ -6,7 +6,8 @@
 # with the two hooks registered in ~/.gitconfig. Each of those can quietly stop
 # being true: a restored .gitconfig without the hook block, a repo whose local
 # config sets hook.<name>.enabled=false, gitleaks uninstalled by a brew cleanup.
-# This module reports each one, plus recent uses of the logged bypass.
+# This module reports each one, plus recent uses of the logged bypass, and runs
+# claude-config-check.py for the assistant's own guardrails (D88).
 #
 # Read-only, like every module: config reads only, through git_ro.
 
@@ -50,6 +51,20 @@ audit_gate() {
       '$1 >= since' "$log" | wc -l | tr -dc '0-9')"
     [ "${n:-0}" -gt 0 ] && finding WARN "$CAT" "-" gate-bypassed \
       "$n gate bypass(es) in the last 7 days — review the reasons in $log"
+  fi
+  # The Claude Code guardrails: the security floor in the global CLAUDE.md, the
+  # credential deny list, and no unlisted hook receiving prompts (D88). One FAIL
+  # line from the check becomes one finding; the check prints no secret or term.
+  local ccc line
+  ccc="${CLAUDE_CONFIG_CHECK:-$AUDIT_DIR/../claude-config-check.py}"
+  if [ -f "$ccc" ]; then
+    while IFS= read -r line; do
+      case "$line" in
+        "  - FAIL: "*) finding FAIL "$CAT" "-" claude-config "${line#  - FAIL: }" ;;
+      esac
+    done < <(python3 "$ccc" --quiet 2>&1)
+  else
+    finding WARN "$CAT" "-" claude-config "claude-config-check.py not found at $ccc"
   fi
   return 0
 }

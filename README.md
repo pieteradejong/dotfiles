@@ -12,6 +12,27 @@ My macOS dev and home setup, kept in git for two reasons.
 2. **Let other people copy what they like.** Take a file, not the repo: each one below stands on
    its own, and the repo is MIT-licensed. Home paths are stored as `$HOME` and personal values
    are scrubbed, so what you copy is generic.
+3. **See how the machine is doing at a glance.** One command, `maintenance`, shows performance
+   right now. The maintenance jobs draw their progress in the terminal the same way:
+   - `▶ [n/N]` positions;
+   - one colour scheme where every state also has a symbol (✓ ⚠ ▷ ✗), so it still reads under
+     `NO_COLOR`, in a pipe, or for a colour-blind reader;
+   - bars, a heartbeat at least every 10 s, and a closing table.
+
+   The plain text that logs and parsers read never changes; only the copy on screen is drawn
+   (D93).
+
+### 📊 Visualization plans
+
+| State | What | Where |
+|---|---|---|
+| ✓ done | One drawn view for the maintenance scripts: steps, ✓/▷/✗ results, bars, heartbeat, summary table | `bin/maint-pretty` |
+| ✓ done | `maintenance`: load, CPU, memory, loaded models, disk, thermal and the scheduled jobs on one screen, in about 2 s, read-only | `bin/maintenance` |
+| planned | Counters inside the two slow steps (`12/48 projects`, `4/30 folders`) instead of only a heartbeat | `weekly-disk-cleanup.sh`, `--disk` |
+| planned | Trends: a sparkline of RAM pressure, swap and free disk over the last 30 runs, read from the saved markdown reports (`maintenance --trend`) | `bin/maintenance` |
+| planned | The same plain-symbol summary table at the end of each markdown report, so the file reads like the screen | `bin/write-report` |
+| planned | One shared colour switch (`NO_COLOR`/`FORCE_COLOR`/tty) instead of the copies in each script, if a third script needs it | `bin/` |
+| planned | `weekly-cleanup-check` and `maintenance-status` drawn through the same view when run in a terminal | `bin/maint-pretty` |
 
 | Take | What it is | Needs |
 |---|---|---|
@@ -22,8 +43,10 @@ My macOS dev and home setup, kept in git for two reasons.
 | `macos/*.plist` | iTerm2 and Rectangle preferences | the app |
 | `bin/llm` | prompt a local model, never the cloud ([docs/llm.md](docs/llm.md)) | Ollama, `jq` |
 | `bin/whatsup` | what is up in the project you are in: git state, decision log, changelog, TODO, this session's uncovered changes ([bin/README.md](bin/README.md)) | git |
+| `bin/maintenance` + `bin/maint-pretty` + `bin/mem-report` | how the Mac is doing right now, drawn with steps, bars and ✓/⚠/✗; read-only, about 2 s ([docs/maintenance.md](docs/maintenance.md#quick-look-maintenance)) | macOS, bash |
 | `bin/doc-dupes` | duplicate and near-duplicate entries in a repo's `TODO.md`, decision log and `CHANGELOG.md`; what the Stop hook and the weekly audit run ([bin/README.md](bin/README.md)) | — |
 | `scripts/sync-dotfiles.sh` | copy-based backup/restore that sanitizes on the way in | bash, `jq` |
+| `private/claude/claude-json.json` | per-project trust and approvals from `~/.claude.json`, nothing else (D85); merged back on restore | Claude Code, `jq` |
 
 **Scope test for anything new:** *does it help restore this machine, or would someone copy it?*
 If neither, it belongs somewhere else, or nowhere. The workspace security tooling
@@ -129,6 +152,7 @@ dotfiles/
 │   ├── sync-dotfiles.sh            # Main sync script
 │   ├── test-dotfiles-setup.sh
 │   ├── mac-maintenance.sh          # system report + cache quarantine, --dry-run (tested: ./test.sh maint)
+│   ├── llm-unload-idle.sh          # unload idle Ollama models, --dry-run (tested: ./test.sh llmidle)
 │   ├── test-bin.sh                 # bin/ routing, zero-cloud guards, cleanup safety
 │   ├── security-audit.sh           # weekly full security & privacy audit
 │   ├── github-security-sweep.sh    # GitHub-side settings for every owned repo

@@ -1,0 +1,423 @@
+#!/usr/bin/env bash
+#
+# maint-pretty — the terminal view of a maintenance run: step positions, colour,
+# state symbols, a heartbeat, bars and a closing table (D93).
+#
+# Usage: <run output> | maint-pretty [--steps-from SCRIPT] [--color | --no-color]
+#
+#   Reads the plain text that weekly-disk-cleanup.sh and mac-maintenance.sh
+#   write and prints a display copy of it. The plain text itself is what their
+#   log, markdown report, self-check and notification read; this never changes
+#   it, it only draws it:
+#     --- npm cache ---               ▶ [3/15] 📦 npm cache
+#     Before: … / After: …            ✓ 1.6G → 310M · freed 1.3G · 4s
+#     … not found, skipped            ▷ … (the step counts as skipped)
+#     an error line, PROBLEM: …       ✗ … (the step counts as failed)
+#     ok: …                           ✓ …
+#     "in use, kept: …" lists         one line: the count and the first names
+#     more than 3 "would run:" lines  the first 3, then "… +N more"
+#     Free before/after, Free:        a bar of the disk in use
+#     sorted "  123 MB  name" lists   a bar per row, scaled to the first
+#     Pressure: normal|warn|critical  ✓ / ⚠ / ✗ and a bar
+#     Load: a b c (N cores)           ✓ / ⚠ / ✗ against the cores, and a bar
+#     CPU: P% used (…)                ✓ / ⚠ / ✗ and a bar
+#     Thermal: normal | <text>        ✓ / ⚠
+#     "  ⚠ …" / "  ✗ …" / "  ✓ …"     coloured; ⚠ marks the step ⚠, ✗ failed
+#     "  12.3%  name"                 a bar per row, scaled to the first
+#   It ends with a table of every step (state, sizes, time) and the ✓/▷/✗
+#   counts. When nothing arrives for 10 s it prints
+#   "… still on <step> (40s) · <last line>".
+#
+#   --steps-from SCRIPT  number the steps. The headings are read from the
+#                        script's own `echo "--- … ---"` lines, the way
+#                        weekly-cleanup-check finds them, so the count cannot
+#                        drift. Other headings (mem-report's) are shown unnumbered.
+#   --color, --no-color  the caller decides, because it can still see whether
+#                        its stdout is a terminal and this filter, inside a
+#                        pipe, cannot. Default: off when NO_COLOR is set, on
+#                        when FORCE_COLOR or GITHUB_ACTIONS is set, else on
+#                        only for a terminal. Emoji are shown only with colour.
+#
+# Env:  MAINT_PRETTY_FULL=1   show every line of long lists, collapse nothing
+#       MAINT_PRETTY_BEAT     heartbeat interval in seconds (default 10)
+#       MAINT_PRETTY_DF_KB    "TOTAL AVAIL" in KB instead of asking df (tests)
+#
+# Bash 3.2 cannot tell a read timeout from end of input, so a heartbeat is told
+# apart by the time the read took. A half-written line that is still incomplete
+# after 10 s is lost from this view only; the log has it.
+#
+# Exit: 0, or 2 for bad usage. It never fails or cuts short the run it shows.
+
+# No `set -u`, and stdin is drained on any exit: this sits after a `tee` that
+# writes the run's log, and a view that died mid-run would SIGPIPE that tee and
+# cut the log short. A display bug must cost only the display.
+trap 'cat >/dev/null 2>&1' EXIT
+
+usage() { echo "usage: maint-pretty [--steps-from SCRIPT] [--color | --no-color]" >&2; exit 2; }
+
+STEPS_FROM=""
+COLOR=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --steps-from) [ $# -ge 2 ] || usage; STEPS_FROM="$2"; shift 2 ;;
+    --color) COLOR=1; shift ;;
+    --no-color) COLOR=0; shift ;;
+    -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    *) usage ;;
+  esac
+done
+
+if [ -z "$COLOR" ]; then
+  if [ -n "${NO_COLOR:-}" ]; then COLOR=0
+  elif [ -n "${FORCE_COLOR:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ] || [ -t 1 ]; then COLOR=1
+  else COLOR=0
+  fi
+fi
+if [ "$COLOR" = 1 ]; then
+  HDR=$'\033[1;36m'; DIM=$'\033[2m'; GREEN=$'\033[32m'; RED=$'\033[1;31m'
+  YELLOW=$'\033[33m'; BOLD=$'\033[1m'; RST=$'\033[0m'
+else
+  HDR=""; DIM=""; GREEN=""; RED=""; YELLOW=""; BOLD=""; RST=""
+fi
+
+FULL="${MAINT_PRETTY_FULL:-0}"
+BEAT="${MAINT_PRETTY_BEAT:-10}"
+case "$BEAT" in ''|*[!0-9]*|0) BEAT=10 ;; esac
+BAR_W=20
+# Thresholds (D93): the 1-minute load as % of the cores, and CPU % used.
+LOAD_OK=100; LOAD_WARN=200
+CPU_OK=70; CPU_WARN=90
+
+# The same error lines weekly-cleanup-check counts as a problem.
+ERR_RE='command not found|Operation not permitted|Permission denied|no matches found|^lsof: |Error response from daemon|Cannot connect to the Docker daemon|colima start failed|colima stop failed|^(Error|ERROR|fatal):'
+
+# --- helpers ------------------------------------------------------------------
+
+# A heading's short name, as weekly-cleanup-check normalises it:
+# "--- npx cache (untouched 7+ days) ---" → "npx cache".
+short_name() {
+  local n="${1#--- }"
+  n="${n%% ---*}"; n="${n%% (*}"; n="${n%%:*}"
+  printf '%s' "$n"
+}
+
+STEP_NAMES=()
+if [ -n "$STEPS_FROM" ] && [ -r "$STEPS_FROM" ]; then
+  while IFS= read -r l; do
+    STEP_NAMES[${#STEP_NAMES[@]}]="$(short_name "$l")"
+  done < <(grep -E '^echo "--- ' "$STEPS_FROM" | sed -E 's/^echo "//; s/"$//')
+fi
+N_STEPS=${#STEP_NAMES[@]}
+
+step_index() {
+  local i=0
+  while [ $i -lt "$N_STEPS" ]; do
+    [ "${STEP_NAMES[$i]}" = "$1" ] && { echo $((i + 1)); return; }
+    i=$((i + 1))
+  done
+  echo 0
+}
+
+# Category emoji for a heading (D93: category only, never state; colour only).
+emoji_for() {
+  [ "$COLOR" = 1 ] || return 0
+  case "$1" in
+    *npm*|*npx*|*pip*|"uv cache"*|*Homebrew*|*node_modules*) printf '📦 ' ;;
+    *Docker*) printf '🐳 ' ;;
+    Memory*|*LLM*) printf '🧠 ' ;;
+    *S3*) printf '☁️  ' ;;
+    *"WEEKLY CLEANUP"*|Self-check*|*"SCHEDULED JOBS"*) printf '🧪 ' ;;
+    *DerivedData*|*updater*|*Chrome*|*[Cc]aches*|*CACHES*|*log\ files*|Trash*|DISK*) printf '💾 ' ;;
+  esac
+}
+
+# "1.6G", "137Gi", " 12M", "0B", "9.9G in 48 folders" → KB; empty if not a size.
+to_kb() {
+  printf '%s\n' "$1" | awk '{
+    s = $1; if (match(s, /^[0-9.]+/) == 0) exit
+    n = substr(s, 1, RLENGTH) + 0; u = substr(s, RLENGTH + 1, 1)
+    m = 1 / 1024
+    if (u == "K") m = 1; else if (u == "M") m = 1024
+    else if (u == "G") m = 1048576; else if (u == "T") m = 1073741824
+    printf "%d\n", n * m }'
+}
+
+human_kb() {
+  awk -v k="$1" 'BEGIN {
+    a = (k < 0) ? -k : k
+    if (a >= 1048576) printf "%.1f GB", k / 1048576
+    else if (a >= 1024) printf "%d MB", k / 1024
+    else printf "%d KB", k }'
+}
+
+# bar FILLED_OF_WIDTH: "████░░░░" with FILLED cells out of BAR_W.
+bar() {
+  local f="$1" i=0 s=""
+  [ "$f" -gt "$BAR_W" ] && f=$BAR_W
+  [ "$f" -lt 0 ] && f=0
+  while [ $i -lt "$BAR_W" ]; do
+    if [ $i -lt "$f" ]; then s="${s}█"; else s="${s}░"; fi
+    i=$((i + 1))
+  done
+  printf '%s' "$s"
+}
+
+cells() { awk -v a="$1" -v b="$2" -v w="$BAR_W" 'BEGIN { if (b <= 0) print 0; else printf "%d\n", a * w / b + 0.5 }'; }
+
+fmt_secs() {
+  if [ "$1" -lt 60 ]; then printf '%ss' "$1"; else printf '%dm%02ds' $(($1 / 60)) $(($1 % 60)); fi
+}
+
+df_kb() {
+  if [ -n "${MAINT_PRETTY_DF_KB:-}" ]; then echo "$MAINT_PRETTY_DF_KB"
+  else df -k "$HOME" 2>/dev/null | awk 'NR == 2 { print $2, $4 }'
+  fi
+}
+
+# --- state ----------------------------------------------------------------------
+
+T0=$SECONDS
+DRY=0
+LAST=""
+CUR=""; CUR_IDX=0; CUR_START=$SECONDS; CUR_STATE=ok; CUR_NOTE=""; CUR_BEFORE=""; CUR_AFTER=""
+KEPT_N=0; KEPT_NAMES=""; WOULD_N=0
+LIST_MAX=0
+FREE_BEFORE_KB=""
+RECLAIMED=""; SELF=""
+R_STATE=(); R_NAME=(); R_SIZES=(); R_TIME=()
+N_OK=0; N_SKIP=0; N_FAIL=0; N_WARN=0; TITLE_EMOJI=""
+# A ⚠ line marks the step ⚠, unless it already failed.
+warn_step() { [ "$CUR_STATE" = fail ] || CUR_STATE=warn; }
+
+flush_would() {
+  if [ "$WOULD_N" -gt 3 ]; then
+    printf '%s  … +%d more "would run" lines (MAINT_PRETTY_FULL=1 shows them)%s\n' "$DIM" $((WOULD_N - 3)) "$RST"
+  fi
+  WOULD_N=0
+}
+
+flush_kept() {
+  [ "$KEPT_N" -gt 0 ] || return 0
+  if [ "$KEPT_N" -le 3 ]; then
+    printf '%s  · kept, in use: %s%s\n' "$DIM" "$KEPT_NAMES" "$RST"
+  else
+    printf '%s  · kept, in use: %d — %s, … +%d%s\n' "$DIM" "$KEPT_N" "$KEPT_NAMES" $((KEPT_N - 3)) "$RST"
+  fi
+  KEPT_N=0; KEPT_NAMES=""
+}
+
+add_row() {  # state name sizes secs
+  local i=${#R_STATE[@]}
+  R_STATE[i]="$1"; R_NAME[i]="$2"; R_SIZES[i]="$3"; R_TIME[i]="$4"
+  case "$1" in ok) N_OK=$((N_OK + 1)) ;; skip) N_SKIP=$((N_SKIP + 1)) ;; warn) N_WARN=$((N_WARN + 1)) ;; fail) N_FAIL=$((N_FAIL + 1)) ;; esac
+}
+
+close_step() {
+  [ -n "$CUR" ] || return 0
+  flush_would; flush_kept
+  local secs=$((SECONDS - CUR_START)) sizes="" b a
+  if [ -n "$CUR_BEFORE" ]; then
+    b="$(to_kb "$CUR_BEFORE")"; a=""
+    [ -n "$CUR_AFTER" ] && a="$(to_kb "$CUR_AFTER")"
+    if [ -n "$b" ] && [ -n "$a" ]; then
+      sizes="${CUR_BEFORE%% *} → ${CUR_AFTER%% *} · freed $(human_kb $((b - a)))"
+    elif [ -n "$b" ]; then
+      sizes="${CUR_BEFORE%% *}"
+    fi
+  fi
+  if [ "$CUR_IDX" -gt 0 ] || [ "$CUR_STATE" = fail ]; then
+    case "$CUR_STATE" in
+      ok)   printf '%s  ✓ %s%s%s\n' "$GREEN" "${sizes:-done}" " · $(fmt_secs "$secs")" "$RST" ;;
+      fail) printf '%s  ✗ failed · %s%s\n' "$RED" "$(fmt_secs "$secs")" "$RST" ;;
+      warn) printf '%s  ⚠ needs a look · %s%s\n' "$YELLOW" "$(fmt_secs "$secs")" "$RST" ;;
+      skip) : ;;  # its ▷ line was already shown
+    esac
+    [ "$CUR_STATE" = skip ] && sizes="$CUR_NOTE"
+    add_row "$CUR_STATE" "$CUR" "$sizes" "$secs"
+  fi
+  CUR=""; CUR_IDX=0
+}
+
+open_step() {  # the heading line
+  local name detail idx pos=""
+  name="$(short_name "$1")"
+  detail="${1#--- }"; detail="${detail%% ---*}"; detail="${detail#"$name"}"
+  idx="$(step_index "$name")"
+  [ "$idx" -gt 0 ] && pos="[$idx/$N_STEPS] "
+  printf '\n%s▶ %s%s%s%s%s%s\n' "$HDR" "$pos" "$(emoji_for "$name")" "$name" "$RST" "$DIM$detail" "$RST"
+  CUR="$name"; CUR_IDX=$idx; CUR_START=$SECONDS; CUR_STATE=ok; CUR_NOTE=""
+  CUR_BEFORE=""; CUR_AFTER=""; LIST_MAX=0
+}
+
+disk_bar() {  # label: "Free before" | "Free after" | "Free"
+  local t a used c delta=""
+  read -r t a <<EOF
+$(df_kb)
+EOF
+  [ -n "$t" ] && [ -n "$a" ] || { printf '  %s\n' "$LAST"; return; }
+  used=$((t - a)); c="$(cells "$used" "$t")"
+  if [ "$1" = "Free before" ]; then FREE_BEFORE_KB="$a"
+  elif [ "$1" = "Free after" ] && [ -n "$FREE_BEFORE_KB" ] && [ "$a" != "$FREE_BEFORE_KB" ]; then
+    delta="  ($( [ "$a" -gt "$FREE_BEFORE_KB" ] && printf '+')$(human_kb $((a - FREE_BEFORE_KB))))"
+  fi
+  printf '  %s%s%s  %s  %s free of %s · %d%% used%s\n' "$BOLD" "$1" "$RST" "$(bar "$c")" \
+    "$(human_kb "$a")" "$(human_kb "$t")" $((used * 100 / t)) "$delta"
+}
+
+# --- one line -----------------------------------------------------------------
+
+handle() {
+  local line="$1" v p w c
+  [ -n "$line" ] && LAST="$line"
+  # Leave a run of "would run" lines when another kind of line arrives
+  # ("in use, kept" lines are gathered to the step's end, so they do not).
+  case "$line" in
+    "  would run: "*|"in use, kept: "*|"  in use, left in place: "*) ;;
+    *) flush_would ;;
+  esac
+  case "$line" in
+    [0-9]*|" "*) ;;
+    *) LIST_MAX=0 ;;
+  esac
+
+  if [[ "$line" =~ $ERR_RE ]]; then
+    printf '%s  ✗ %s%s\n' "$RED" "$line" "$RST"; CUR_STATE=fail; return
+  fi
+
+  case "$line" in
+    "") return ;;
+    =====*) return ;;
+    "  Weekly disk cleanup - "*|"=== "*)
+      v="${line#  Weekly disk cleanup - }"; v="${v#=== }"; v="${v% ===}"
+      case "$v" in *"[DRY RUN]"*) DRY=1; v="${v%  \[DRY RUN\]}" ;; esac
+      case "$line" in "=== "*) w="${v%% - *}"; v="${v#* - }" ;; *) w="Weekly disk cleanup" ;; esac
+      TITLE_EMOJI=""   # 🧹 marks a cleanup run; a performance report is none
+      if [ "$COLOR" = 1 ]; then case "$w" in *performance*) ;; *) TITLE_EMOJI='🧹 ' ;; esac; fi
+      printf '%s▶ %s%s · %s%s%s\n' "$HDR" "$TITLE_EMOJI" "$w" "$v" \
+        "$([ "$DRY" = 1 ] && printf ' · DRY RUN, nothing changes')" "$RST" ;;
+    "--- "*) close_step; open_step "$line" ;;
+    "Free before: "*) disk_bar "Free before" ;;
+    "Free after: "*) close_step; disk_bar "Free after" ;;
+    "Free: "*) disk_bar "Free" ;;
+    "Before: "*)
+      CUR_BEFORE="$(printf '%s' "${line#Before:}" | sed 's/^ *//')"
+      printf '%s  size now: %s%s\n' "$DIM" "$CUR_BEFORE" "$RST" ;;
+    "After: "*)
+      CUR_AFTER="$(printf '%s' "${line#After:}" | sed 's/^ *//')"
+      [ -n "$(to_kb "$CUR_AFTER")" ] || printf '%s  after: %s%s\n' "$DIM" "$CUR_AFTER" "$RST" ;;
+    "in use, kept: "*|"  in use, left in place: "*)
+      v="${line#*: }"
+      if [ "$FULL" = 1 ]; then printf '%s  · kept, in use: %s%s\n' "$DIM" "$v" "$RST"; return; fi
+      KEPT_N=$((KEPT_N + 1))
+      [ "$KEPT_N" -le 3 ] && KEPT_NAMES="$KEPT_NAMES${KEPT_NAMES:+, }$v" ;;
+    "  would run: "*)
+      WOULD_N=$((WOULD_N + 1))
+      if [ "$FULL" = 1 ] || [ "$WOULD_N" -le 3 ]; then printf '%s%s%s\n' "$DIM" "$line" "$RST"; fi ;;
+    "ok: "*) printf '%s  ✓ %s%s\n' "$GREEN" "${line#ok: }" "$RST" ;;
+    "PROBLEM: "*) printf '%s  ✗ %s%s\n' "$RED" "${line#PROBLEM: }" "$RST"; CUR_STATE=fail ;;
+    "Self-check: OK")
+      SELF=ok; printf '  %s%s✓ Self-check: OK%s\n' "$GREEN" "$BOLD" "$RST" ;;
+    "Self-check: "*)
+      SELF=fail; CUR_STATE=fail; printf '  %s✗ %s%s\n' "$RED" "$line" "$RST" ;;
+    "Reclaimed: "*) RECLAIMED="${line#Reclaimed: }"; printf '%s  ✓ %s%s\n' "$GREEN" "$line" "$RST" ;;
+    "Done: "*) close_step; printf '%s  %s%s\n' "$DIM" "$line" "$RST" ;;
+    "Report: "*) printf '%s  %s%s\n' "$DIM" "$line" "$RST" ;;
+    "Pressure: "*)
+      v="$(printf '%s' "${line#Pressure:}" | sed 's/^ *//')"; w="${v%% *}"
+      p="$(printf '%s' "$v" | sed -nE 's/.*\(([0-9]+)% free\).*/\1/p')"
+      case "$w" in
+        normal) c="${GREEN}✓" ;; warn*) c="${YELLOW}⚠" ;; critical*) c="${RED}✗" ;; *) c="${DIM}·" ;;
+      esac
+      if [ -n "$p" ]; then
+        printf '  %sPressure%s    %s %s%s  %s  %d%% used\n' "$BOLD" "$RST" "$c" "$w" "$RST" "$(bar "$(cells $((100 - p)) 100)")" $((100 - p))
+      else
+        printf '  %sPressure%s    %s %s%s\n' "$BOLD" "$RST" "$c" "$v" "$RST"
+      fi ;;
+    *skipped*)
+      printf '%s  ▷ %s%s\n' "$YELLOW" "$line" "$RST"
+      CUR_STATE=skip; CUR_NOTE="$line" ;;
+    "Load: "*)
+      # "Load: 4.13 4.53 4.70 (10 cores)": the 1-minute load against the cores.
+      v="${line#Load: }"
+      p="$(printf '%s' "$v" | awk '{ n = $4; gsub(/[()]/, "", n); if (n > 0) printf "%d", $1 * 100 / n }')"
+      [ -n "$p" ] || { printf '  %s\n' "$line"; return; }
+      if [ "$p" -le "$LOAD_OK" ]; then c="${GREEN}✓"; elif [ "$p" -le "$LOAD_WARN" ]; then c="${YELLOW}⚠"; warn_step; else c="${RED}✗"; CUR_STATE=fail; fi
+      w=$p; [ "$w" -le 100 ] || w=100
+      printf '  %sLoad%s        %s %s%s  %s  %d%% of the cores\n' "$BOLD" "$RST" "$c" "${v%% *}" "$RST" "$(bar "$(cells "$w" 100)")" "$p"
+      printf '%s              1 / 5 / 15 min: %s%s\n' "$DIM" "$v" "$RST" ;;
+    "CPU: "*)
+      v="${line#CPU: }"; p="${v%%%*}"
+      case "$p" in ''|*[!0-9]*) printf '  %s\n' "$line"; return ;; esac
+      if [ "$p" -lt "$CPU_OK" ]; then c="${GREEN}✓"; elif [ "$p" -lt "$CPU_WARN" ]; then c="${YELLOW}⚠"; warn_step; else c="${RED}✗"; CUR_STATE=fail; fi
+      printf '  %sCPU%s         %s %s%%%s  %s  %s\n' "$BOLD" "$RST" "$c" "$p" "$RST" "$(bar "$(cells "$p" 100)")" "$DIM${v#* used }$RST" ;;
+    "Thermal: normal") printf '  %sThermal%s     %s✓ normal%s\n' "$BOLD" "$RST" "$GREEN" "$RST" ;;
+    "Thermal: "*) printf '  %sThermal%s     %s⚠ %s%s\n' "$BOLD" "$RST" "$YELLOW" "${line#Thermal: }" "$RST"; warn_step ;;
+    "  ✓ "*) printf '%s%s%s\n' "$GREEN" "$line" "$RST" ;;
+    "  ⚠ "*) printf '%s%s%s\n' "$YELLOW" "$line" "$RST"; warn_step ;;
+    "  ✗ "*) printf '%s%s%s\n' "$RED" "$line" "$RST"; CUR_STATE=fail ;;
+    *"not loaded"*) printf '%s  ⚠ %s%s\n' "$YELLOW" "${line#"${line%%[! ]*}"}" "$RST" ;;
+    *)
+      # A sorted size list ("   184.8 GB  ~/media", "     970 MB  Google Chrome"):
+      # a bar per row, scaled to the first (largest) row.
+      if [[ "$line" =~ ^\ +([0-9.]+)%\ \ (.*)$ ]]; then
+        # A sorted per-process CPU list ("  100.3%  WindowServer"), bars scaled to the first row.
+        p="${BASH_REMATCH[1]%%.*}"; [ "$p" -gt 0 ] 2>/dev/null || p=1
+        [ "$LIST_MAX" -gt 0 ] || LIST_MAX="$p"
+        printf '  %7s%%  %s  %s\n' "${BASH_REMATCH[1]}" "$DIM$(bar "$(cells "$p" "$LIST_MAX")")$RST" "${BASH_REMATCH[2]}"
+      elif [[ "$line" =~ ^\ +([0-9.]+)\ (GB|MB)\ \ (.*)$ ]]; then
+        v="${BASH_REMATCH[1]}"; w="${BASH_REMATCH[2]}"
+        p="$(awk -v n="$v" -v u="$w" 'BEGIN { printf "%d\n", (u == "GB") ? n * 1024 : n }')"
+        [ "$LIST_MAX" -gt 0 ] || LIST_MAX="$p"
+        printf '  %8s %s  %s  %s\n' "$v" "$w" "$DIM$(bar "$(cells "$p" "$LIST_MAX")")$RST" "${BASH_REMATCH[3]}"
+      else
+        case "$line" in " "*) printf "%s\n" "$line" ;; *) printf "  %s\n" "$line" ;; esac
+      fi ;;
+  esac
+}
+
+summary() {
+  close_step
+  local n=${#R_STATE[@]} i=0 sym col total
+  [ "$n" -gt 0 ] || return 0
+  printf '\n%s▶ Summary%s\n' "$HDR" "$RST"
+  while [ $i -lt "$n" ]; do
+    case "${R_STATE[$i]}" in
+      ok) sym="✓"; col="$GREEN" ;; skip) sym="▷"; col="$YELLOW" ;; warn) sym="⚠"; col="$YELLOW" ;; *) sym="✗"; col="$RED" ;;
+    esac
+    printf '  %s%s%s %-34s %-36s %s%6s%s\n' "$col" "$sym" "$RST" "${R_NAME[$i]:0:34}" \
+      "${R_SIZES[$i]:0:36}" "$DIM" "$(fmt_secs "${R_TIME[$i]}")" "$RST"
+    i=$((i + 1))
+  done
+  if [ "$N_FAIL" -gt 0 ] || [ "$SELF" = fail ]; then col="$RED"
+  elif [ "$N_SKIP" -gt 0 ] || [ "$N_WARN" -gt 0 ]; then col="$YELLOW"
+  else col="$GREEN"; fi
+  total="$(fmt_secs $((SECONDS - T0)))"
+  printf '  %s─────%s\n' "$DIM" "$RST"
+  if [ "$N_WARN" -gt 0 ]; then
+    printf '  %s✓ %d   ⚠ %d   ▷ %d   ✗ %d%s' "$col" "$N_OK" "$N_WARN" "$N_SKIP" "$N_FAIL" "$RST"
+  else
+    printf '  %s✓ %d   ▷ %d   ✗ %d%s' "$col" "$N_OK" "$N_SKIP" "$N_FAIL" "$RST"
+  fi
+  [ -n "$RECLAIMED" ] && printf ' · reclaimed %s' "$RECLAIMED"
+  case "$SELF" in ok) printf ' · self-check %s✓%s' "$GREEN" "$RST" ;; fail) printf ' · self-check %s✗%s' "$RED" "$RST" ;; esac
+  [ "$DRY" = 1 ] && printf ' · dry run, nothing changed'
+  printf ' · %s\n' "$total"
+}
+
+# --- main loop ----------------------------------------------------------------
+
+while :; do
+  t=$SECONDS; line=""
+  if IFS= read -r -t "$BEAT" line; then handle "$line"; continue; fi
+  if [ -n "${line:-}" ]; then handle "$line"; break; fi   # a last line with no newline
+  # bash 3.2 returns 1 for a timeout and for end of input alike; a timeout took
+  # the whole interval (SECONDS is whole seconds, so it moved by BEAT or more).
+  if [ $((SECONDS - t)) -ge "$BEAT" ]; then
+    if [ -n "$CUR" ]; then where="$CUR"; since=$((SECONDS - CUR_START)); else where="starting"; since=$((SECONDS - T0)); fi
+    printf '%s  … still on %s (%s) · %s%s\n' "$DIM" "$where" "$(fmt_secs "$since")" "${LAST:0:70}" "$RST"
+    continue
+  fi
+  break
+done
+summary
+exit 0

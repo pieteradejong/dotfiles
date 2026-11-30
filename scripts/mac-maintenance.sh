@@ -4,14 +4,18 @@
 #
 # Usage: mac-maintenance.sh [--dry-run] [--no-notify]
 #
-#   (no args)   report uptime, memory, disk, the last weekly cleanup and what
+#   (no args)   unload idle Ollama models (llm-unload-idle.sh), then
+#               report uptime, memory (bin/mem-report), disk with the largest
+#               home folders, the last weekly cleanup and what
 #               is in the S3 media archive (media repo s3-report.sh), then
 #               move every entry of ~/Library/Caches no app holds open into one
 #               dated folder in ~/.Trash. Prints, logs to
-#               ~/maintenance-YYYYMMDD.log and shows a macOS notification with
-#               the verdict (bin/notify-local). Nothing leaves the Mac.
+#               ~/maintenance-YYYYMMDD.log, saves the run as a markdown report in
+#               ~/dev/audit-reports/mac-maintenance/ (bin/write-report, D86) and
+#               shows a macOS notification with the verdict (bin/notify-local).
+#               Nothing leaves the Mac.
 #   --dry-run   print the report and what would be moved; change nothing,
-#               write no log, no notification.
+#               write no log and no report, no notification.
 #   --no-notify report, move and log, but show no notification.
 #
 # Moving instead of deleting gives a restore window: weekly-disk-cleanup.sh
@@ -23,8 +27,14 @@
 # the disk is full (docs/maintenance.md).
 #
 # Env:  NOTIFY_BIN       the notifier (default: ../bin/notify-local)
+#       MAINT_PRETTY     1 or 0: force the terminal view (bin/maint-pretty) on or
+#                        off; default on when stdout is a terminal (D93)
 #       WEEKLY_CHECK_BIN the weekly-cleanup check (default: ../bin/weekly-cleanup-check)
+#       MEM_REPORT_BIN   the RAM section (default: ../bin/mem-report)
+#       WRITE_REPORT_BIN the report writer (default: ../bin/write-report)
+#       REPORT_DIR       where write-report saves (default: ~/dev/audit-reports)
 #       MEDIA_REPORT_BIN the S3 media report (default: ~/dev/projects/media/s3-report.sh)
+#       LLM_UNLOAD_BIN   the idle-model unloader (default: ./llm-unload-idle.sh)
 #
 # Exit: 0 done, 2 bad usage. A notification that cannot be shown never fails the run.
 
@@ -46,6 +56,25 @@ CACHES="$HOME/Library/Caches"
 TRASH="$HOME/.Trash"
 LOG_FILE="$HOME/maintenance-$(date +%Y%m%d).log"
 NOTIFY_BIN="${NOTIFY_BIN:-$SCRIPT_DIR/../bin/notify-local}"
+MEM_REPORT_BIN="${MEM_REPORT_BIN:-$SCRIPT_DIR/../bin/mem-report}"
+WRITE_REPORT_BIN="${WRITE_REPORT_BIN:-$SCRIPT_DIR/../bin/write-report}"
+LLM_UNLOAD_BIN="${LLM_UNLOAD_BIN:-$SCRIPT_DIR/llm-unload-idle.sh}"
+# Terminal view (D93): the plain run text, which the log, the report and the
+# notification read, is drawn by bin/maint-pretty when stdout is a terminal.
+# Decided here, before the pipe hides the terminal. MAINT_PRETTY=1|0 overrides.
+PRETTY_BIN="${MAINT_PRETTY_BIN:-$SCRIPT_DIR/../bin/maint-pretty}"
+case "${MAINT_PRETTY:-}" in
+  1) PRETTY=true ;; 0) PRETTY=false ;;
+  *) if [ -t 1 ]; then PRETTY=true; else PRETTY=false; fi ;;
+esac
+[ -x "$PRETTY_BIN" ] || PRETTY=false
+if [ -n "${NO_COLOR:-}" ]; then PRETTY_COLOR=--no-color
+elif [ -n "${FORCE_COLOR:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ] || [ -t 1 ]; then PRETTY_COLOR=--color
+else PRETTY_COLOR=--no-color
+fi
+view() {
+  if $PRETTY; then "$PRETTY_BIN" --steps-from "$SCRIPT_DIR/mac-maintenance.sh" "$PRETTY_COLOR"; else cat; fi
+}
 # Owned by weekly-disk-cleanup.sh, which empties them without a move.
 SKIP_NAMES=" pip pip-tools Homebrew "
 
@@ -81,20 +110,37 @@ echo "--- UPTIME ---"
 uptime
 echo ""
 
-echo "--- MEMORY ---"
-if command -v vm_stat >/dev/null 2>&1 && command -v pagesize >/dev/null 2>&1; then
-  vm_stat | awk -v ps="$(pagesize)" '
-    /Pages free/     { f = $3 }
-    /Pages inactive/ { i = $3 }
-    END { gsub(/\./, "", f); gsub(/\./, "", i)
-          printf "Approximate available memory: %.2f GB (free + inactive)\n", (f + i) * ps / 1073741824 }'
+# --- Idle LLM models ----------------------------------------------------------
+# Before the memory report, so it shows what was freed. Unloads Ollama models no
+# client is connected to (llm-unload-idle.sh; it leaves them loaded while a
+# request may be in flight). --dry-run is passed through.
+echo "--- LLM MODELS ---"
+if [ -x "$LLM_UNLOAD_BIN" ]; then
+  if $DRY_RUN; then "$LLM_UNLOAD_BIN" --dry-run 2>&1 || true; else "$LLM_UNLOAD_BIN" 2>&1 || true; fi
 else
-  echo "vm_stat not available, skipped"
+  echo "$LLM_UNLOAD_BIN not found, skipped"
+fi
+echo ""
+
+# --- Memory (report only, frees nothing — D86) ------------------------------
+if [ -x "$MEM_REPORT_BIN" ]; then
+  "$MEM_REPORT_BIN"
+else
+  echo "--- Memory ---"
+  echo "$MEM_REPORT_BIN not found, skipped"
 fi
 echo ""
 
 echo "--- DISK ---"
 df -h "$HOME" | awk 'NR==1 || NR==2'
+echo "Free: $(df -h "$HOME" | awk 'NR==2 {print $4}')"
+echo "Largest folders in your home folder (top 10):"
+# Top-level names only, so the report names no personal files. Folders that
+# cannot be read (privacy-protected without Full Disk Access) are left out.
+du -sk "$HOME"/* "$HOME"/.[!.]* 2>/dev/null | sort -rn | head -10 \
+  | awk -v home="$HOME/" '{ kb = $1; $1 = ""; sub(/^ /, ""); sub("^" home, "~/")
+      if (kb >= 1048576) printf "  %6.1f GB  %s\n", kb / 1048576, $0
+      else               printf "  %6.0f MB  %s\n", kb / 1024, $0 }'
 echo ""
 
 # --- Last weekly cleanup ----------------------------------------------------
@@ -167,17 +213,25 @@ echo "Done: $(date)"
 # notification reliably), printed as it goes, then appended to the log and
 # summed up in a macOS notification (bin/notify-local; nothing leaves the Mac).
 if $DRY_RUN; then
-  run_report
+  if $PRETTY; then run_report 2>&1 | view; else run_report; fi
   exit 0
 fi
 
 RUN_OUT="$(mktemp "${TMPDIR:-/tmp}/mac-maintenance.XXXXXX")"
 trap 'rm -f "$RUN_OUT"' EXIT
-run_report 2>&1 | tee "$RUN_OUT"
+run_report 2>&1 | tee "$RUN_OUT" | view
 cat "$RUN_OUT" >> "$LOG_FILE"
+
+# The same run as a dated markdown report beside the other reports
+# (~/dev/audit-reports/mac-maintenance/, mode 600; bin/write-report, D86).
+REPORT_PATH=""
+if [ -x "$WRITE_REPORT_BIN" ]; then
+  REPORT_PATH="$("$WRITE_REPORT_BIN" mac-maintenance "Mac maintenance" "$RUN_OUT")" || REPORT_PATH=""
+fi
+[ -n "$REPORT_PATH" ] && echo "Report: $REPORT_PATH"
 
 if $NOTIFY; then
   "$NOTIFY_BIN" "Mac maintenance" \
-    "$(grep -m1 '^Moved: [0-9]* item' "$RUN_OUT" | sed 's/ to .*//' || true) · weekly cleanup $(grep -m1 '^Self-check: ' "$RUN_OUT" | sed 's/^Self-check: //' || echo 'not checked') — $LOG_FILE" || true
+    "$(grep -m1 '^Moved: [0-9]* item' "$RUN_OUT" | sed 's/ to .*//' || true) · $(grep -m1 '^Memory: ' "$RUN_OUT" | sed 's/^Memory: /RAM /' || true) · weekly cleanup $(grep -m1 '^Self-check: ' "$RUN_OUT" | sed 's/^Self-check: //' || echo 'not checked') · $(grep -m1 '^LLM: ' "$RUN_OUT" | cut -c1-60 || true) — ${REPORT_PATH:-$LOG_FILE}" || true
 fi
 exit 0

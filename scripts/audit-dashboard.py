@@ -32,6 +32,7 @@ from datetime import datetime
 from pathlib import Path
 
 DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
+FULL_FINDINGS_RE = re.compile(r"findings-\d{4}-\d{2}-\d{2}\.tsv")
 TOTALS_RE = re.compile(r"\*\*(\d+) FAIL · (\d+) WARN · (\d+) info\*\*")
 SECTION_RE = re.compile(r"^## (\d+)\. (.+)$")
 BULLET_RE = re.compile(r"^- \*\*(FAIL|WARN)\*\* (.+)$")
@@ -593,7 +594,10 @@ def main(argv):
         return 3
 
     reports = [parse_report(f) for f in sorted(args.reports.glob("security-audit-*.md"), key=file_date)]
-    findings = [(file_date(f), parse_findings(f)) for f in sorted(args.reports.glob("findings-*.tsv"), key=file_date)]
+    # Full runs only: a partial run (`--only C`) writes findings-DATE-C.tsv, and counting it
+    # would show one category as that day's whole audit (D98).
+    full = [f for f in args.reports.glob("findings-*.tsv") if FULL_FINDINGS_RE.fullmatch(f.name)]
+    findings = [(file_date(f), parse_findings(f)) for f in sorted(full, key=file_date)]
     cleanup = parse_cleanup_log(args.cleanup_log)
     page = render(reports, findings, cleanup, datetime.now().astimezone().strftime("%Y-%m-%d %H:%M"))
 

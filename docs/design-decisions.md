@@ -1831,7 +1831,8 @@ chosen.
 - *A separate launchd job:* the Sunday audit already reports weekly, with a delta and a
   dashboard (as in D55).
 - *Hugging Face as the source:* the lineup installs through Ollama, so the Ollama library is
-  what `llm update` can actually pull.
+  what `llm update` can actually pull. (Hugging Face was added beside it as an early warning in
+  D90; Ollama is still the source.)
 - *Release date as the test:* ollama.com shows only "Updated", which a new tag also bumps. The
   report treats a candidate as a lead to check, not a verdict.
 
@@ -2977,6 +2978,397 @@ blocks a turn to ask for log entries, the Mac can show two banners for one task.
   The live `~/.claude/CLAUDE.md` is byte-identical to `claude/CLAUDE.md`.
 - **NOT YET:** a banner seen on screen and a push received on the phone in a new session.
 
+
+## D85 — `~/.claude.json`: only the per-project approvals are backed up, to the private repo · 2026-11-21
+
+**Problem.** Pieter asked for `~/.claude.json` to be backed up through dotfiles. Nothing covered
+it: not git, and not the Drive backup (`~/docs/BACKUP.md` covers `~/.claude/` only). It holds the
+trust prompt answers and approvals for every project, which are tedious to rebuild by hand.
+
+**Decision.** `sync-dotfiles.sh backup` writes `sanitize_claude_json` output to
+`private/claude/claude-json.json` in the **private** repo. It keeps five per-project fields:
+`hasTrustDialogAccepted`, `allowedTools`, `hasClaudeMdExternalIncludesApproved`,
+`enabledMcpjsonServers` and `disabledMcpjsonServers`, and only true or non-empty values. Every other
+key at every level is dropped, keys are sorted, and home paths are stored as `$HOME`. `restore`
+merges the export into the live file with `merge_claude_json` and never copies over it. It sets the
+flags, unions the lists, keeps every other key, backs up the old file to the pre-restore folder, and
+skips the merge when no `~/.claude.json` exists yet. `status` compares the sanitized live file with
+the copy.
+
+**Rejected.**
+- *Copying the whole file.* 315 KB of state that changes every run: account details, user and
+  machine IDs, caches, costs, session IDs, and `mcpServers` blocks whose `env` can hold tokens.
+  It would be a diff on every sync, a secret risk, and would clash with a new machine's login.
+- *Storing it in this public repo.* The project paths name private repos, so it goes to the private one.
+- *Replacing the live file on restore.* It would wipe the new machine's login and caches.
+
+**Cost.** The private repo is committed separately; `sync push` pushes only this repo. A running
+Claude Code session rewrites `~/.claude.json`, so a restore should run with it closed. Settings
+that live outside `projects` (theme, onboarding) are not kept; `~/.claude/settings.json` holds the
+real settings and is already tracked.
+
+**Verified: PARTIAL.** 2026-11-21:
+- `./test.sh` → 25 of 27 suites passed in 845 s (`restore` skipped: needs `--docker`). `shellcheck`
+  failed on three SC2088 `~` messages, which were fixed, and then passed. `scan` failed once and
+  passed on a rerun with no change.
+- `./test.sh tools` → 178 passed, 0 failed. New cases: tokens, account, IDs, costs, `mcpServers`
+  and false/empty fields are dropped and paths become `$HOME`; the merge adds approvals, unions
+  `allowedTools` and keeps the live keys.
+- First export from the real file: 55 projects, 42 trusted, 0 `/Users/` strings. Merging it back
+  into the live file is a no-op (`cmp` of sorted JSON), so the round trip is lossless.
+- **NOT YET:** a real `sync-dotfiles.sh restore` on a fresh machine.
+
+
+## D86 — Cleanup runs write markdown reports; RAM is reported, not purged · 2026-11-21
+
+**Problem.** Pieter asked whether the maintenance scripts clean disk and RAM, and whether they
+write reports, which he wants saved where the other reports are kept. Disk: yes. The weekly cleanup
+and `mac-maintenance.sh` both clean it. RAM: nothing, apart from one "available memory" line.
+Reports: only `~/.weekly-disk-cleanup.log`, which is appended to and trimmed to 1000 lines, and
+`~/maintenance-YYYYMMDD.log` in `$HOME`. Neither wrote to `~/dev/audit-reports/`, where the audit,
+the daily report, CI status and latest-deps write theirs.
+
+**Decision.**
+- `bin/write-report JOB TITLE RUN_FILE` saves each real run as
+  `~/dev/audit-reports/JOB/JOB-YYYY-MM-DD-HHMMSS.md`, with the folder at mode 700 and the file at
+  600. The report has a summary of the verdict lines, then the run in a fenced block.
+- Both scripts call it after their log append and put the path in the notification. The daily
+  report's cleanup row links the newest one.
+- `bin/mem-report` is the one place that measures RAM. It reports the pressure level, total RAM,
+  free + inactive, wired and compressed memory, swap used and the top five processes by RSS
+  (executable name only). It ends in a `Memory[ (LABEL)]:` verdict line. The weekly cleanup runs
+  it before and after its steps, and mac-maintenance runs it once.
+- mac-maintenance also lists the ten largest top-level folders in the home folder, names only.
+- The logs are unchanged.
+
+**Rejected.**
+- *`sudo purge`, scheduled or behind a flag.* It needs a password, so launchd cannot run it.
+  macOS refills the freed memory within minutes. The rule is no sudo without asking. Pieter chose
+  report only.
+- *Replacing the logs with the reports.* `weekly-cleanup-check`, `maintenance-status`, the
+  dashboard and the daily report all parse `~/.weekly-disk-cleanup.log`.
+- *Requiring the new Memory line in `weekly-cleanup-check`.* The last real run, from before this
+  change, would read as a problem on every status line until the next Sunday run.
+- *One report per day, overwritten.* mac-maintenance can run more than once a day, so the file
+  name includes the time.
+
+**Cost.** One more small file per run. They are not pruned, the same as the other reports. The home
+folder `du` makes a mac-maintenance run a few seconds slower.
+
+**Verified: PARTIAL.** 2026-11-21:
+- `./test.sh`: 26 of 27 suites passed in 848 s (`restore` skipped: needs `--docker`).
+  `latestdeps` failed once on an Expo tree-hash check in code this change does not touch, then
+  passed on a rerun (14 of 14). After the docs edits, `docs`, `bin`, `maint`, `daily`,
+  `shellcheck`, `coverage` and `logs` were rerun, and all passed.
+- New cases:
+  - `bin`: `mem-report` on stub tools, and with its tools missing. `write-report` path, modes,
+    summary, fenced run, and bad usage. The weekly dry run writes no report and shows RAM before
+    and after.
+  - `maint`: a real run on a fake HOME writes one report, mode 600 in a 700 folder; the
+    notification carries RAM and the report path.
+  - `daily`: the cleanup row links the newest report with its RAM verdict.
+- A real `scripts/mac-maintenance.sh --no-notify` run: exit 0. It wrote
+  `~/dev/audit-reports/mac-maintenance/mac-maintenance-2026-11-21-203323.md`, mode 600, with
+  `Memory: normal, swap 8701 MB`, `Free: 42Gi` and `Moved: 112 item(s)`.
+- `weekly-disk-cleanup.sh --dry-run` shows the Memory sections before and after.
+- **NOT YET:** a real weekly run under launchd (next: Sunday 2026-11-22 09:00).
+
+## D87 — dotaudit vets own repos for deps, deploy and quality; originals rule in the global CLAUDE.md · 2026-11-22
+
+**Problem.** Pieter asked how to vet every repo in `~/dev/projects` for security, privacy,
+deployability and production quality. `dotaudit` already covered security and privacy (secrets,
+tracked data, pins, licences, security CI), but nothing checked for known-vulnerable
+dependencies, whether a repo would build from a fresh clone, or whether `test.sh` tests anything.
+The hard rule *"A new large data folder needs an explicit backup decision"* had no check. Two report
+bugs also turned up. The summary line printed `0\n0 FAIL` (the `grep -c || echo 0` pitfall from
+`repo-standards.md`'s own appendix). The `gate` and `launchd` findings had no report section, so
+they reached the TSV but never the markdown. In addition, `--only <typo>` ran nothing and exited 0.
+
+**Decision.**
+- Three new categories, all static, offline and read-only, for our own code only (`vet_exempt`:
+  no scratch, `_to_delete`, forks, other owners' clones or `skip:` rows):
+  - `deps` (`70-deps.sh`): `osv-scanner --offline` on every tracked lockfile, counts per CVSS
+    band. FAIL for a critical or high in a public repo, WARN for one elsewhere, INFO below that.
+  - `deploy` (`80-deploy.sh`): lockfile per manifest, a declared runtime version, `.env.example`
+    against the env names the code reads, Docker files where the register expects them, and a
+    `tests` job for Vercel's Deployment Checks.
+  - `quality` (`90-quality.sh`): test files exist, `test.sh` runs a test command and passes the
+    `test-sh` linter, lint config, README commands exist, stale repos.
+- Which repos deploy comes from the Shape and Deploy columns of `private/registers/repos.md`.
+  Deploy checks run only on deployable shapes. Quality is WARN on those and INFO on exercises,
+  notes, CLIs and Mac apps. Without the register, deploy reports "not measured" once.
+- `disk` gains `data-no-backup-decision` (`45-backup-decision.sh`): gitignored data of 50 MB or
+  more with no `dev-includes.txt` pattern and no `# rebuildable: <path>` comment.
+- Every osv-scanner scan is `--offline`. `--osv-download` fetches the databases (one zip per
+  ecosystem) in one call. The scan is one batch call mapped back to repos by
+  `.results[].source.path`, and it falls back to per-repo calls if the batch fails or any path
+  fails to map back.
+- From `.env.example`/`.env.sample`, only the names left of `=` are read. Pieter approved this in
+  the session. No other `.env*` file is opened.
+- Report fixes: awk counts, sections for `gate`, `launchd`, `deps`, `deploy` and `quality`, and
+  `--only` validated (exit 2).
+- `claude/CLAUDE.md` (copied to `~/.claude/CLAUDE.md`) gains § Original files: never edit,
+  overwrite, rename, delete, `chmod` or `chflags` an original or anything in a folder whose name
+  contains `original`. It points to `~/CLAUDE.md` § Original data for the full rule. Pieter asked
+  for it in the global file, so it reaches sessions started outside `~` too. D41 kept behaviour
+  rules out of the global layer ("machine facts only"). This is a deliberate exception, like
+  § Notifications and the do-not-touch import. It is a pointer, not a copy, so the two cannot
+  drift.
+
+**Rejected.**
+- *Online osv-scanner, or Dependabot alone.* Online mode sends private repos' package lists to
+  osv.dev. Dependabot sees only pushed repos with alerts on.
+- *Per-repo scans only.* Each call reloads the ~210 MB npm database: 6 min 43 s for 130 repos,
+  against 77 s for one batch call, with identical results (22 FAIL, 20 WARN, 12 INFO).
+- *Live `vercel-project check` in the audit.* It talks to Vercel, so it belongs to the live tier.
+- *A data-tier mismatch check against `per-repo-privacy.md`* (in the plan). Its State and Guards
+  cells are prose, so a mechanical comparison would be guesswork. Dropped, not built.
+- *Putting the backup check under `privacy`.* `30-privacy.sh` reads tracked files only, by rule.
+  This check is about ignored ones, and backup exposure is what `disk` covers.
+- *Running `init.sh`/`test.sh` from fresh clones, Semgrep, live URL checks and an agent review now.*
+  These are later tiers. They execute third-party install scripts, send traffic or cost tokens, so
+  each needs its own guardrails (`~/dev/TODO.md`).
+
+**Cost.** About 2 minutes more per full run (deps 77 s, quality 22 s, deploy 10 s, plus `du` of
+ignored data). A ~210 MB+ vulnerability database in `~/Library/Caches/osv-scalibr`. `osv-scanner`
+is a new Homebrew dependency.
+
+**Verified: PARTIAL.** 2026-11-22:
+- `./test.sh`: 26 of 27 suites passed in 1021 s (`restore` skipped: it needs `--docker`).
+  `dotaudit` passed 178 of 178 (107 before this change). The first run failed on 1 item, and
+  `coverage` and `entry` failed until the four new modules joined the `sh` lint list. That one
+  item was the osv stub's call log, written inside the fixture root. It was a harness artefact,
+  not an audit write, and the log moved to the test's git home. After the fixes, `coverage`,
+  `shellcheck`, `entry` and `docs` were rerun, and all passed.
+- New cases, sections 14–15:
+  - Every new check id fires on its fixture and stays quiet on the clean one.
+  - Severity follows the register Shape.
+  - No `.env` value, `.env.example` value or package name reaches the findings.
+  - Every osv call is `--offline`, and `--osv-download` downloads once.
+  - The batch scan maps back to the right repo, and a failed batch falls back to per-repo scans.
+  - A public critical/high is a FAIL.
+  - A missing register, includes file or scanner reports "not measured".
+  - `--only nonsense` exits 2.
+  - The report's summary line is plain counts.
+  - The `originals_read_only/` fixture is unchanged (checksum, mtime, mode) after every run.
+- Real runs on `~/dev`, read-only, `--no-report`:
+  - deps: 22 FAIL, 20 WARN, 12 INFO, 77 s batched; per repo, 6 min 43 s with the same counts.
+  - deploy: 44 WARN, 13 INFO, 10 s.
+  - quality: 40 WARN, 102 INFO, 22 s.
+- `cmp claude/CLAUDE.md ~/.claude/CLAUDE.md` gives no output, and `docs` shows `synced`.
+- **NOT YET:** a full `dotaudit --github` and weekly `security-audit.sh` run with the new
+  categories. The 22 `vulnerable-deps` FAILs will appear in section 2 of the weekly audit
+  (`~/dev/TODO.md`).
+
+## D88 — A security & privacy floor in the global CLAUDE.md, and a check for the Claude Code config · 2026-11-22
+
+**Problem.** Pieter asked for a strict vet of `~/.claude/CLAUDE.md` for privacy and security. That
+file is the only instruction file that loads in every session. The credential, secret, outward-action
+and prompt-injection rules lived only in `~/CLAUDE.md` and `~/dev/CLAUDE.md`, so a session started in
+`/tmp`, on a mounted volume or anywhere outside `~` had none of them. The `settings.json` deny list
+covered three of the credential stores `~/CLAUDE.md` names. The live originals deny covered only
+`originals_read_only/`, though the rule covers any folder whose name contains `original`, and the
+repo copy lacked even that. The live settings also held nine `http` hooks to a localhost port that no
+doc mentions, with nothing listening on that port. Whatever binds it next would receive every
+prompt and tool input. No check compared the live config against any of this.
+
+**Decision.**
+- `claude/CLAUDE.md` gains § Security & privacy floor, a short restatement of the home and workspace
+  security rules. This is a second exception to D41's "machine facts only" global layer, after D87's
+  originals pointer. It restates rather than points, because a pointer to a file that does not load
+  protects nothing. `~/CLAUDE.md` § Security says the two are kept together.
+- The deny list covers every credential store the floor names, for `Read`. `Edit` and `Write` are
+  denied for the stores an assistant could plant a key or token in. `Edit`/`Write` on `.env*` stay
+  allowed, because writing a project's `.env.example` is normal work. `*original*` folders get
+  `Edit`/`Write`/`NotebookEdit` denies.
+- New `scripts/claude-config-check.py`, read-only. `REQUIRED_DENY`, `ALLOWED_HOOK_COMMANDS` and
+  `ALLOWED_HOOK_URLS` there are the single source. `ALLOWED_HOOK_URLS` starts empty: an http hook
+  needs a decision entry naming its server. The check runs in `./test.sh` (fixture HOME) and in
+  dotaudit's `gate` module against the real machine. CLAUDE.md live sync stays `test-docs.py`'s.
+- The `public-safe` check reads private names from a term file outside every repo
+  (`~/.config/claude-config-check/private-terms.txt`), never from a register in git, and prints only
+  file and line.
+- The http hooks are left as they are until Pieter decides (`~/dev/TODO.md`).
+
+**Rejected.**
+- *A pointer-only line* ("security rules: see `~/CLAUDE.md`"), as D87 did for originals. That file
+  does not load outside `~`, so the pointer reaches no one there.
+- *A private global `CLAUDE.md` symlinked from the private repo.* It would keep the floor out of the
+  public repo, but the floor holds no private detail, and the public copy is the part others copy.
+- *A PreToolUse hook that greps Bash commands for credential paths.* Deny rules do not cover
+  `cat ~/.netrc` through Bash, so this would be stronger. It needs its own design (quoting, globs,
+  false positives on `ls`). It is a follow-up, not part of this change.
+- *Machine facts out of the public file (F7 in the vet).* The OS, hardware and tool versions are a
+  fingerprint, but they hold no secret, and backing up and sharing them is the file's purpose.
+
+**Verified:** `scripts/claude-config-check.py` against the live machine: 1 FAIL left (`hooks`: the
+unlisted http hook on 9 events), floor/public-safe/deny/allowlist PASS. `./test.sh claudecfg` 21
+passed. `diff ~/.claude/CLAUDE.md claude/CLAUDE.md` prints nothing. NOT YET: the deny entries were
+not exercised in a fresh session (a `Read` of a denied path refused), and the full `./test.sh` run is
+pending (`~/dev/TODO.md`).
+
+## D89 — One local HTML page for every backup and maintenance flow, generated from a private catalog · 2026-11-22
+
+**Problem.** Pieter asked for a visualization that shows which backup and maintenance flows run on
+this Mac. The facts were spread across the backup doc, two private registers, the launchd plists and
+each job's own state and log files. Nothing showed them in one place or showed which ones were
+failing. A read-only sweep found more than 30 flows and 10 that need attention, none of them visible
+without opening each log. It also found that `daily-report.py` had crashed every day since
+2026-11-20 on a plist with `--` inside an XML comment, which `plutil` accepts and Python's strict
+XML parser does not. So failing backups were not reaching the daily report either.
+
+**Decision.**
+- New `scripts/flows-map.py` writes `~/dev/audit-reports/flows/flows.html`: one self-contained page,
+  mode 600, no external URL, with a Content-Security-Policy that allows nothing from outside. It has
+  five views: a flow map (data → job → destination, coloured by status), a 24 h timeline and week
+  grid, a coverage matrix (data sets × copies, with an off-site verdict), maintenance cards and a
+  card per backup flow. A *Needs attention* list sits on top.
+- What flows exist lives in a catalog in the private repo, `private/registers/flows.json`, because it
+  names backup targets, buckets and paths. The script holds no private data and reads status live:
+  backup state files, `launchctl list`, `tmutil latestbackup`, report modification times, and
+  pass/fail patterns in the last 64 KB of a log. Log lines are matched, never printed (the D70 rule).
+  The worst check wins, and a scheduled flow whose last run is older than twice its interval is
+  `stale`. A launchd exit code that means findings, not a broken run, is declared per check
+  (`ok_exit`).
+- `daily-report.py` regenerates the page after each written report (`FLOWS_MAP`; empty skips it).
+  The page is therefore at most a day old without a new launch agent, and a flows-map failure never
+  changes the report's exit code. `bin/flows` regenerates and opens it on demand.
+- `daily-report.py` now catches `ExpatError` where it reads plists, so one bad plist is listed with
+  its label and no longer stops the whole report.
+
+**Rejected.**
+- *A private claude.ai artifact.* It can be viewed on the phone, but it would send backup paths,
+  bucket names and the list of unprotected data to an outside service. The local file keeps all of
+  it on the Mac.
+- *A page in `maintenance-app`.* The data would sit beside the daily reports, but it would need the
+  server running. A static file opens directly and can be regenerated by any job.
+- *A hand-drawn snapshot (mermaid in the backup doc).* Faster to make, but wrong the first time a
+  job fails or is fixed. Status has to come from live state.
+- *Discovering flows from the plists alone.* That misses manual and one-time flows, and plists
+  don't say what is copied where. The catalog is curated, and the backup doc stays the source of
+  truth for how each flow works.
+
+**Verified:** `./test.sh flows` (9 cases: every status, coverage verdicts, mode 600, no external
+URL, escaping, log lines never shown, dry runs, git-repo refusal, bad catalog) and `./test.sh daily`
+(21 cases, including a plist with `--` in a comment and a failing flows-map hook) pass.
+`scripts/flows-map.py` on the real catalog: 33 flows, 10 need attention. The mobile audit on the
+page reported 0 FAIL, 0 WARN on six devices, throttled load included, and the screenshots of every
+tab were checked. `FLOWS_MAP= scripts/daily-report.py --stdout` runs with no traceback. The full `./test.sh` passed every suite (restore skipped, it needs `--docker`). The `bin` suite failed once only because that run had `NO_COLOR=1` set, which breaks its colour case; rerun without it, 214 passed. NOT YET: the
+first scheduled 07:00 daily report regenerating the page (`TODO.md`).
+
+## D90 — Hugging Face is watched for new open-weight releases; Ollama stays the install source · 2026-11-23
+
+**Problem.** Pieter asked for a maintenance script that checks for newer open-weight models,
+from more sources than ollama.com. D61's `model-versions.py` sees a model only once Ollama has
+packaged it. That can be days or weeks after the lab publishes it on Hugging Face. It also sees
+only the 20 newest models in a category, and it only rates them against the four lineup roles,
+so a new release from a major lab could go unnoticed until someone went looking.
+
+**Decision.**
+- New `scripts/hf-models.sh` (bash 3.2, `curl` + `jq`), as Pieter asked for a bash script. For
+  each org in the new `config/llm/hf-watch` (12 labs: Qwen, deepseek-ai, zai-org, moonshotai,
+  google, meta-llama, mistralai, openai, nvidia, microsoft, ibm-granite, allenai) it reads one
+  public `huggingface.co/api/models` page, the org's 100 newest repos, without a token. It
+  reports a repo when all of these hold:
+  - it was created in the last 14 days, so a weekly audit shows each release twice;
+  - it is a text, vision-language or embedding model;
+  - it is not a quantized re-package (a `base_model:quantized:` tag, or GGUF/AWQ/GPTQ/FP8/FP4/
+    MLX/bnb/int4/int8/exl2 in the name);
+  - it has at least 20 likes;
+  - it has at most 40B parameters (about a 24 GB Q4 download, D61's chat budget). The count
+    comes from safetensors, else from the largest size in the name, else the repo is kept as
+    `?`.
+- For each hit it asks ollama.com, with a GET for the status code, whether a library page exists
+  under a name derived from the repo name. The column is labelled a lead, not a match.
+- It has the same interface as `model-versions.py`: `--summary` lines, `--out DIR` writing a
+  mode-600 report, and exits 0 / 1 / 2. `security-audit.sh` section 9 runs both, `--quick`
+  included, without changing the section title, so the dashboard's per-section history stays
+  continuous.
+- It never says "nothing new" when it could not look. A fetch failure, unreadable JSON, an org
+  that returns no repos (the API answers a misspelt org with `[]` and status 200), or a full page
+  of 100 repos inside the window each give exit 2 and a "check incomplete" WARN naming the org.
+- Check only: it never downloads a model and never writes the lineup or the watch file.
+
+**Rejected.**
+- *Folding Hugging Face into `model-versions.py`:* that script answers "what can `llm update`
+  pull that beats a lineup role". This one answers "what has just been released". Mixing them
+  would blur D61's candidate rules, which depend on Ollama's tags and sizes.
+- *Dropping first-party finetunes (`base_model:finetune:`):* the probe on 2026-11-23 showed that
+  labs tag their own instruct and derived models that way (Qwen-Drive is a finetune of
+  Qwen3.5-4B). Only quantized re-packages are dropped.
+- *Hugging Face's trending feed:* it is noisy, dominated by community re-packages, and not tied to
+  the labs whose releases matter here.
+- *LM Studio or mlx-community repos as a source:* they re-package Hugging Face releases, so they
+  lag it.
+- *A separate launchd job:* the same reason as D61. The Sunday audit already reports weekly, with
+  a delta.
+
+**Cost.** The org list has to be maintained by hand. The quant and size filters work on names,
+so a strangely named repo can slip through or be missed. The Ollama name guess misses families
+named differently there (DeepSeek-V4 is not `deepseek-v4` on ollama.com). A run makes about 15
+requests and takes about 10 s.
+
+**Verified:** `./test.sh hfmodels` passes 52 checks (fixture JSON through `file://` bases, a curl
+stub that fails if called, and a run under `/bin/bash` 3.2): every filter rule, size from
+safetensors and from the name, the Ollama column both ways, the summary and INFO lines, the
+thresholds, `--out` at mode 600, fetch, JSON, empty-org and full-page failures, usage errors, and
+static checks that curl only GETs and that nothing downloads a model or writes the lineup.
+`./test.sh tools` (181 passed) covers section 9 with a stub: the WARN line, the table pointer, and
+that exit 1 is not reported as incomplete. `./test.sh coverage` and `shellcheck` pass. Live
+2026-11-23: `hf-models.sh --summary` took 9 s and found 2 releases (nvidia, microsoft) in 14 days.
+`HF_DAYS=60` matched huggingface.co for Qwen (only a text-to-image repo in the window, left out),
+and the same run showed the size-from-name and NVFP4 gaps, which are now fixed. A real
+`security-audit.sh --quick --no-notify` wrote section 9 with both checks' lines and
+`hf-models-2026-11-23.md` at mode 600. NOT YET: section 9 in the scheduled Sunday audit
+(2026-11-29 10:00, `TODO.md`).
+
+## D91 — Idle Ollama models are unloaded by a maintenance script; a connected client keeps them · 2026-11-24
+
+**Problem.** On 2026-11-24 the Mac's UI froze. Ollama held three models at once (23 + 17 + 17 GB) on
+32 GB of RAM. GPU-wired memory reached 20 GB, swap 53 of 55 GB, and the load average 12.6.
+`OLLAMA_KEEP_ALIVE=30m` keeps a model in memory for half an hour after its last request, and
+nothing frees that memory sooner except `llm free`, which unloads without checking whether a
+request is running. local-llm docs/DECISIONS.md 2026-11-24 caps Ollama at one loaded model.
+Pieter asked for a maintenance script that unloads the models not currently in use.
+
+**Decision.**
+- New `scripts/llm-unload-idle.sh` (bash 3.2, `curl` + `jq`). It reads `/api/ps` and unloads each
+  loaded model with `keep_alive: 0` on `/api/generate`, the call `llm free` makes. On 2026-11-24
+  that call also unloaded an embedding model (`done_reason: unload`).
+- "Not currently running" means no client has an established TCP connection to the Ollama port.
+  `lsof` shows the client ends as `…->HOST:PORT`, and the server's own ends do not match. Ollama's
+  API cannot say which model a request is for, so a connection keeps every model loaded, and the
+  script names the connected programs. If `lsof` is missing, nothing is unloaded.
+- `--dry-run`, and `--force` to unload anyway. Loopback `OLLAMA_HOST` only, as in `bin/llm`. The
+  last line is a `LLM: ` verdict.
+- `mac-maintenance.sh` runs it as a new `LLM MODELS` section before the memory report, so the
+  report shows the RAM it freed. `--dry-run` is passed through, and the verdict goes into the
+  notification. `LLM_UNLOAD_BIN` overrides the path.
+
+**Rejected.**
+- *Killing runner processes* (`llama-server`, `ollama runner`): the `ollama serve` daemon would see
+  its runners die, and a request in flight would fail with no clean error. The API unload is the
+  supported path.
+- *Idle time from `expires_at`*: it is only the last request time plus keep-alive, so a model
+  busy with a long generation looks idle. A connection is a direct signal.
+- *Per-model runner CPU as the busy signal*: mapping runner PIDs to model names means parsing blob
+  paths, and the MLX and llama.cpp runners name models differently. A short pause in generation
+  would read as idle.
+- *A launchd job*: the one-model limit already prevents the pile-up, and mac-maintenance is what
+  runs when the Mac feels slow. Scheduling it can be added later without changing the script.
+- *Folding it into `llm free`*: `bin/llm` is zsh and frees on request. This one runs unattended,
+  so it adds the busy check and is bash, like the other maintenance scripts.
+
+**Cost.** A client that keeps an idle connection open (a chat UI or the `notes` TUI) blocks
+every unload until it closes. That is the safe failure. There is a small race: a request that
+starts between the `lsof` check and the unload call is cut off.
+
+**Verified.** 2026-11-24, against the live daemon with `nomic-embed-text` (0.3 GB): `--dry-run`
+listed it and changed nothing. With `nc` holding a connection open, it reported `connected: nc`
+and unloaded nothing. A real run unloaded it, and the next run said `no model loaded`. A
+non-loopback `OLLAMA_HOST` gave exit 2. `./test.sh llmidle`: 19 passed. `./test.sh maint`: 73
+passed, with the unloader stubbed so the suite never touches the real daemon.
+
 ## D92 — Known-vulnerable dependencies are shown at session start, with a tested fix; nothing is applied unattended · 2026-11-24
 
 **Problem.** local-llm sat at 41, then 43, open Dependabot alerts from 2026-11-03 to 2026-11-24.
@@ -3026,3 +3418,622 @@ local-llm printed `⚠ deps: 6 critical, 26 high, 10 medium, 1 low/unscored acro
 (dotaudit 2026-11-24)`. A real `latest-deps.py --project local-llm --no-expo` run wrote
 `latest-deps-2026-11-24.{md,tsv}` (verdict `ok`, Vulns `0→0`). Full `./test.sh`: all suites passed.
 Still open: the first scheduled run with the fix (TODO.md).
+
+## D93 — Every progress indicator says where it is, at least every 10 s, in one colour scheme with symbols and emoji · 2026-11-25
+
+**Problem.** D67 set a colour scheme for `test.sh` only. Every other script (`init.sh`, `run.sh`,
+audits, syncs, backups, `bin/*`) had no rule, and even `test.sh`'s captured runner printed
+`▶ build` and then nothing until the step ended, minutes later for `next build` or `npm ci`.
+Claude's own updates during long work had no rule on how often they come or how they look. The
+Claude Code status line was plain text (`model · dir`) with no state. Pieter asked for every
+progress indicator to show state visually and often, in colour, with emoji where they inform.
+
+**Decision.**
+1. **One meaning per colour, always with a symbol.** Header bold cyan `▶`, running blue/dim `…`
+   `[n/N]`, pass green `✓`, warning/skip yellow `⚠` `▷`, fail bold red `✗`. In chat, where
+   markdown can't carry ANSI colour, the colours are 🔵 🟢 🟡 🔴. Emoji appear only where they
+   carry state or a scanning category (🧪 📦 🔒 🚀 📝 💾), next to words. The table is in
+   `claude/CLAUDE.md` § Progress you can see at a glance.
+2. **Claude's cadence**: a numbered phase list first, then a one-line update at least every ~5
+   tool calls or ~2 minutes and at each phase change, never silent while background work runs,
+   and a final message that opens with its state emoji and closes with a ✓/⚠/✗ list after more
+   than 3 items. The phone push (D84) leads with the same emoji.
+3. **Scripts never go quiet for more than 10 s** (`repo-standards.md` § Scripts): a heartbeat
+   line on captured steps, `[n/N]` and loop counters where the total is known, the elapsed time on
+   every result line, and a closing table. `templates/vercel-stack/test.sh`'s `run_step` now runs
+   the step in the background and prints `… still running <step> (Ns) · <log's last line>` every
+   `HEARTBEAT` seconds (default 10, `0` turns it off). It uses `$SECONDS`, so there is no fork per
+   poll. Streaming runners (`py-fastapi`) need nothing: their own output is the progress.
+4. **A coloured status line**, `claude/hooks/statusline.sh`: model · repo · branch, then `✓` green
+   when clean and pushed, `● N` yellow for changed files, `↑N` red for unpushed commits, and
+   `ctx N%` yellow from 60 % and red from 85 % (hidden below). git runs with
+   `--no-optional-locks`, so it never takes the index lock. `NO_COLOR` gives plain text.
+
+**Rejected.**
+- *Colour without symbols*: lost under `NO_COLOR`, in pipes, in screenshots and for
+  colour-blind readers.
+- *Emoji as the script state symbols*: tests and logs grep for `✓ ✗ ⚠`, and emoji widths break
+  column alignment in some terminals. Emoji are allowed in script headers only as a category, and
+  only when colour is on.
+- *A shared sourced progress library*: the self-contained rule from D67 stands, so the block is
+  copied.
+- *Converting every script now*: same reasons as D67. A script is converted when next touched,
+  and forks and do-not-touch repos are left alone.
+- *An in-place `\r` spinner as the default*: it garbles captured CI logs. A new line every 10 s
+  reads the same everywhere.
+
+**Cost.** Claude's cadence is a prompt rule, and nothing enforces it. The status line costs about
+70 ms per refresh in a repo with 29 changed files (jq plus `git status`), above the 50 ms aimed for.
+The heartbeat adds up to 0.2 s per captured step and about 20 lines to the runner block, so the
+copies in existing repos drift until they are next touched.
+
+**Verified: PARTIAL.** 2026-11-25:
+- **Heartbeat.** `bash -n` (macOS 3.2) and `shellcheck -S warning` are clean on
+  `templates/vercel-stack/test.sh`. In a scratch harness with the template's runner, a 23 s step
+  printed heartbeats at 10 s and 20 s, each with the log's newest line. A failing step still
+  reported `exit 3`, and a quick step took 0 s.
+  `NO_COLOR=1 FORCE_COLOR=1 … | grep -c $'\033'` → `0`, and `HEARTBEAT=0` → 0 heartbeat lines.
+  The first run found a bash 3.2 bug, `$DIM·` read as a variable name, fixed to `${DIM}`.
+- **Status line.** `./test.sh logs`: 309 passed, 0 failed, including 7 new checks: clean `✓`,
+  unpushed + changed + context, red from 85 %, no escape code under `NO_COLOR`, outside a repo,
+  bad JSON exits 0, and registration.
+- **Copies.** `cmp claude/CLAUDE.md ~/.claude/CLAUDE.md` → identical. `claude-config-check.py`
+  `floor`, `public-safe` and `deny` pass. Its `hooks` FAIL (the 127.0.0.1:7777 http hook) and
+  `claude-md-check.py`'s 5 version FAILs were there before this change.
+- NOT YET: Claude following the cadence in a real long session, and the status line rendered in a
+  new Claude Code session (TODO.md).
+
+### D93 addendum — the maintenance scripts get a terminal view; the log text stays as it is · 2026-11-26
+
+**Problem.** `weekly-disk-cleanup.sh` and `mac-maintenance.sh` printed `--- step ---` blocks of
+plain `Before:`/`After:` lines, with no position, state symbol, heartbeat or closing table. A
+terminal dry run sat silent for 1m30s in *Stale node_modules*, and a `would run: mv` line was
+printed for each of 47 caches. Pieter asked for clearer shell output using emoji, colour and other
+visuals. Other tools read that text, though: `weekly-cleanup-check` finds the steps with `^--- `
+and the run with `^  Weekly disk cleanup - `, and the notification, `maintenance-status` and the
+daily report grep `^Reclaimed:`, `^Self-check:`, `^Moved:` and `^Memory:`.
+
+**Decision.**
+1. **One display filter, `bin/maint-pretty`.** The scripts still write the same plain text. In a
+   terminal, the run is `tee`d to its file first and only the screen copy goes through the
+   filter. Captured runs and launchd runs stay plain. The view is decided once, at the top of each
+   script, because inside the pipe stdout is no longer the terminal. `MAINT_PRETTY=0|1` overrides
+   it, and `NO_COLOR`/`FORCE_COLOR` are passed on as `--no-color`/`--color`, never exported, so npm
+   or brew never write colour codes into the log.
+2. **What it draws.** `▶ [n/N]` from the script's own headings (the self-check's list, so the
+   two cannot drift). One `✓ before → after · freed · time` line per step. `▷` for a skip, and `✗`
+   for an error line from the self-check's regex. `ok:`/`PROBLEM:` become `✓`/`✗`. A heartbeat
+   after 10 s of silence. Bars for disk in use, memory pressure and sorted size lists. Collapsed
+   "in use, kept" and long `would run:` lists. A closing table with the ✓/▷/✗ counts, reclaimed
+   space and the self-check.
+3. **The weekly script uses one view process for the run, the self-check and the report line**,
+   through a FIFO on fd 3, so the table comes last and counts the self-check.
+4. **The view can never damage the log.** It has no `set -u`, and an EXIT trap drains stdin. If
+   it died early, the `tee` in front of it would otherwise get SIGPIPE and the log would be cut short.
+5. **Four category emoji are added** to the 🧪 📦 🔒 🚀 💾 list in `repo-standards.md` § Scripts:
+   🐳 Docker, 🧠 RAM and LLM models, ☁️ S3 and backup, 🧹 a cleanup run's title. They are still
+   categories only, shown only with colour, and state stays ✓ ✗ ⚠ ▷.
+
+**Rejected.**
+- *Changing the scripts' own output, and the parsers with it*: five readers would have to change
+  in step, and the logs and reports would fill with symbols that grep patterns then have to allow.
+- *Teaching `weekly-cleanup-check` to print ✓/✗*: its `ok:`/`PROBLEM:` lines are appended to the
+  log and read by `maintenance-status`. The filter draws them instead.
+- *A sourced progress library in both scripts*: one is zsh and one is bash, and D67/D93 keep
+  scripts self-contained. A filter is one executable that both can pipe into.
+- *An in-place `\r` progress bar*: garbles a captured terminal session. A line every 10 s
+  reads the same everywhere (D93).
+
+**Cost.** Bash 3.2 cannot tell a `read -t` timeout from end of input, and on a timeout it drops
+a partly written line. The filter tells them apart by elapsed time, and a fragment that is still
+incomplete after 10 s is missing from the screen only, not from the log. Emoji widths can shift a
+header by a column in some terminals, so the summary table carries no emoji.
+
+**Verified: PARTIAL.** 2026-11-26:
+- `./test.sh bin`: 230 passed, 0 failed. That includes 15 new `maint-pretty` checks: a captured
+  run stays plain, the real dry run drawn with `[1/15]…[15/15]`, before/after/freed,
+  skip, error, collapse and full mode, self-check ✓/✗ and its counts, the disk bar, `--color` and
+  `NO_COLOR`, size bars, a heartbeat with a 1 s interval, the drain (200,000 lines through `tee`
+  with the view exiting at once, all 200,000 in the file), and the wiring in both scripts.
+- `./test.sh maint`: all passed, with 3 new view checks. Under `MAINT_PRETTY=1` the screen
+  shows `[1/6]` and the table, and the log is still the plain run.
+- `./test.sh shellcheck` and `zsh-syntax` pass, with `bin/maint-pretty` at default severity.
+- `script -q` (a real pty), `weekly-disk-cleanup.sh --dry-run`: the view switched on by itself,
+  with 103 coloured lines, 15 numbered steps with emoji, 9 heartbeats over the 1m30s
+  node_modules scan, and `✓ 14 ▷ 1 ✗ 0 · dry run, nothing changed · 2m04s`.
+- `script -q`, `mac-maintenance.sh --dry-run`: `[1/6]…[6/6]` with emoji, 19 heartbeats over the
+  DISK section's 3m10s home-folder scan, and `✓ 6 ▷ 0 ✗ 0 · self-check ✓ · dry run, nothing
+  changed · 3m32s`.
+- The first test run found two bugs, now fixed. A non-ASCII character directly after `$var` was
+  read as part of the name (`${s}█`, as in D93). And after a timeout, bash 3.2 left `line` holding
+  the previous line, which the view handled twice before stopping.
+- NOT YET: a real (non-dry) weekly run from a terminal, which is the FIFO path (it is covered
+  only statically). Also a look at the view in iTerm2 itself. Both are in TODO.md.
+
+### D93 addendum — `maintenance`: a read-only one-screen performance report · 2026-11-27
+
+**Problem.** Pieter wanted one shell command for a terminal report of current system
+performance, memory included. The parts existed but were spread out:
+- `mem-report` printed the RAM section, and `maint-pretty` drew the output;
+- `maintenance-status` summed up the scheduled jobs;
+- the nearest full report, `mac-maintenance.sh`, is not on PATH. It moves caches unless given
+  `--dry-run`, and its home-folder `du` takes about 3 minutes.
+
+**Decision.**
+1. **A new `bin/maintenance`, read-only and about 2 s.** It prints plain sections: uptime and load,
+   CPU, memory, LLM models, disk, thermal, and scheduled jobs. On a terminal they are piped
+   through `maint-pretty`, with the same switch block as the other two scripts. It writes no log
+   or file, so there is no plain-text contract to keep. The slow `du` is behind `--disk`.
+2. **`maint-pretty` gains the new lines:**
+   - `Load:` (against the cores: ✓ up to 1×, ⚠ up to 2×, ✗ above);
+   - `CPU:` (✓ below 70%, ⚠ below 90%, ✗ from 90%);
+   - `Thermal:` (✓ normal, ⚠ anything else);
+   - per-process `%` bars;
+   - coloured `  ⚠ `/`  ✗ `/`  ✓ ` lines;
+   - a **⚠ step state**, so a warning is neither ✓ nor ✗ in the summary. The totals show `⚠ N`
+     only when there is one, so the weekly cleanup's summary line is unchanged.
+3. **Privacy, because the script is in a public repo.** Processes are shown by executable name
+   only. Of `maintenance-status`, the report shows only its summary line and a count of
+   findings, because its finding lines name secret-file paths and repos. No network, user or
+   serial details are read, and the S3 section is left out.
+
+**Rejected.**
+- *A `--report-only` flag on `mac-maintenance.sh`*: the script isn't on PATH, and its name and
+  log say "maintenance run". A report that can never move a file is easier to trust as its own
+  command.
+- *An alias for `mac-maintenance.sh --dry-run`*: 3.5 minutes, and it lists caches it would move.
+
+**Cost.** CPU needs two `top` samples one second apart, because the first is the average since
+boot. That second and `maintenance-status` (about 1–2 s) are most of the run time.
+
+**Verified: PARTIAL.** 2026-11-27:
+- `./test.sh bin`: 240 passed, 0 failed, with 9 new `maintenance` checks on stubs. They cover:
+  - plain output when piped;
+  - process names only, and findings counted but not shown;
+  - the drawn `[1/7]…[7/7]` view;
+  - the ✓/⚠/✗ bands for load, CPU and thermal;
+  - ▷ for a missing tool;
+  - `--disk`, exit 2 on a bad option, and no writing commands.
+- `./test.sh shellcheck` passes.
+- `script -q` (a real pty): the view switched on by itself with 46 coloured lines, `[1/7]…[7/7]`
+  and `✓ 6 ⚠ 1 ▷ 0 ✗ 0` (⚠ for the scheduled jobs) in 4.0 s. Piped, there were 0 escape codes.
+- Not yet checked: how it looks in iTerm2, and its load and CPU % against Activity Monitor
+  (TODO.md).
+
+## D94 — Dependencies are vetted for need on every manifest change, by a skill with pinned tools; removal waits for approval · 2026-11-25
+
+**Problem.** `supply-chain.md` §1 asks "Need it?" once, when a package is added. Nothing asked
+again. Code stopped importing packages, the pinned runtimes (Node 26, Python 3.15) grew native
+replacements (`fetch`, `crypto.randomUUID`, `--env-file`, `tomllib`), and dev tools sat in runtime
+dependencies. No knip, deptry or depcheck ran anywhere. Pieter asked for a rule, delivered as a skill.
+
+**Decision.**
+1. **A hard rule** in `claude/dev-CLAUDE.md`: run the `deps-vet` skill on a manifest change, on
+   first work in a repo, and before a commit or deploy that touched one. Remove only what Pieter
+   approves. The policy text is `supply-chain.md` §1a. *Unneeded* means unused, misplaced,
+   natively replaceable or trivial (fewer than about 20 lines of your own code).
+2. **The skill** (`~/dev/skills/deps-vet`, skills decision #3). Its helper runs `knip@6.48.0` and
+   `deptry==0.25.1` at exact pins through `npx --yes` and `uvx`. It is read-only and exits 3 when a
+   tool could not run ("not checked", never "clean"). It exits 4 for a skip-listed repo before
+   reading anything. `--counts` gives a line with no package names. For deptry without a
+   virtualenv, it passes a map of distribution name to import name (`PyYAML=yaml`, `Pillow=PIL`, …)
+   and every local module as first party, and counts a package once however many files import it.
+   A judgment pass over `references/native-replacements.md` covers the two categories no tool decides.
+3. **Every repo with a manifest gets an `unused-deps` `test.sh` step** (`repo-standards.md`
+   § Scripts). The block is `check_unused_deps` in `templates/vercel-stack/test.sh`, skipped under
+   `--offline`. Existing repos get it when next touched, not in a sweep.
+4. **dotaudit `unused-deps`** (`scripts/audit/75-unused-deps.sh`, under `--only deps`): counts per
+   own repo, never names, the same rule as `vulnerable-deps`.
+
+**Rejected.**
+- *depcheck*: unmaintained, and it can't see config-file plugins. knip covers it.
+- *`brew install` of the tools*: the versions would be unpinned. With `npx`/`uvx` the tools are
+  pinned to an exact version and need no install step in CI.
+- *Removing on sight*: tools miss dynamic imports, CLI-only packages and config plugins, and a
+  wrong removal can break a build that the tests don't cover.
+- *A rule with no tool*: judgment alone misses the unused package nobody looks at, which is the
+  common case.
+
+**Cost.** knip has a single maintainer (webpro). It has no install scripts and is widely used, and
+the exact pin limits how much an upstream compromise can reach. `npx` resolves knip's own
+dependencies by range at run time, with no lockfile. knip loads a repo's config files
+(`next.config.ts`, `vite.config.ts`), which runs that repo's code, so the audit runs it only on our
+own repos. The first run needs the npm and PyPI registries; only the tools' names are sent. deptry
+guesses import names without a virtualenv, so the map has to grow as false positives turn up.
+
+**Verified: PARTIAL.** 2026-11-25:
+- `~/dev/skills/./test.sh`: 9 steps pass. The `deps-vet` step has 36 assertions against stubbed
+  `npx`/`uvx` and invented repos. In a mutation check (skip list disabled), 5 assertions failed.
+- `scripts/test-dev-audit.sh`: 189 passed, 0 failed, including 8 new `unused-deps` checks.
+  `scripts/test-docs.py`: 12 passed, including the enforcement table and the CLAUDE.md sync.
+- Real pinned tools: `templates/vercel-stack` comes out clean, and `./test.sh unused-deps` passes
+  there. On a scratch copy with `left-pad` added, it failed and named the package. One own JS repo
+  came out clean. One own Python repo went from 10 findings to 1 after the module map and
+  first-party fix.
+- `dev-audit.sh --only deps` over the real `~/dev` (62 own repos with a manifest): before the
+  deptry fixes, 49 findings, 154 unused and 285 undeclared. After, 43 findings, 133 unused,
+  33 undeclared, and 5 not checked.
+- `claude-md-check.py`: `dev-CLAUDE.md` is 216 lines, over its 200-line WARN limit; it was 213
+  before. Its 5 version FAILs, and `claude-config-check.py`'s http hook FAIL, were there before
+  this change.
+- NOT YET: a mutation check of `75-unused-deps.sh`, a fresh session loading the skill unasked,
+  and any real removal (TODO.md).
+
+## D95 — The flows page gains a Scripts graph and a Run history, built daily from code and run files · 2026-11-26
+
+**Problem.** Pieter asked for a local app that visualizes the maintenance scripts, "both a
+graph-type visualization, and a timeline", and said "it should run daily". Three surfaces already
+existed: the weekly `dashboard.html` (D28), `maintenance-app` (D71) and the flows page (D89).
+None of them showed which script calls which, or a run-by-run history that shows missed and
+failed runs.
+
+**Decision.**
+- Two new tabs on the flows page, from a new module `scripts/flows-views.py` that `flows-map.py`
+  loads:
+  - **Scripts graph**: trigger → script → called scripts → outputs. The triggers come from the
+    flows catalog and from the Claude Code hooks in `claude/settings.json`. The calls are read
+    from the scripts' own code, breadth first from the triggered ones, and only executable files
+    count. A box shows its path, its `test.sh` suite and the D-numbers that name it.
+  - **Run history**: 14 days (`FLOWS_DAYS`) per flow. Runs come from three sources: per-run files
+    named by a new optional catalog field `runs`, `newest` report globs, and the daily reports'
+    job table. They are plotted against the schedule, so a slot with no run shows as missed.
+- **Daily** means the 07:00 daily report rebuilds the page, as it already did for D89. No new
+  launch agent and no always-on server. `maintenance-app` gains `/flows`, which serves that file,
+  so the app links to every page.
+- **False edges are guarded by rule, and each rule has a test.** These don't count:
+  - Python docstrings and `print()`/`help=`/`description=` strings;
+  - shell comments, `echo`/`printf`/message-function lines and heredoc bodies;
+  - a one-word script name without its folder (`~/notes` is not `tools/notes`);
+  - a name that is a folder (`config/llm/`);
+  - a bare string across repos;
+  - a script naming its own wrapper.
+- **Judging a missed run needs evidence.**
+  - Slots before a flow's first per-run file, or before its new `trigger.since`, are not judged.
+  - A slot less than 1 h old is not judged.
+  - A job known only from the daily reports' one-run-a-day record is judged per day.
+- Read-only toward every input. No file name or log line reaches the page, the D70 rule.
+
+**Rejected.**
+- *A new app or a React project:* D71's reasons still hold, and a fourth surface would add another
+  place to check.
+- *An always-on `maintenance-app` (like `notes-app`, D81):* Pieter chose "run daily". A static
+  page built every morning needs no process, and `/flows` still serves it when the app is running.
+- *A hand-written call map in the catalog:* it would be wrong after the next edit. Reading the
+  code keeps the graph current, and the false-positive rules are tested against this repo's own
+  scripts.
+- *Run history from the daily reports alone:* they record one last run per job per day, so
+  several runs a day, durations and per-target results would be lost. Per-run log files give all
+  three.
+- *Judging every slot in the window:* it called runs missed for jobs that weren't installed yet.
+  The first real run called 22 messages-backup slots missed; there was 1.
+
+**Cost.**
+- The graph's edge detection is heuristic. An unusual call style (a name built at run time) is
+  missed, and a new kind of false positive needs a new rule.
+- The catalog has to keep `runs` and `since` current when a job changes.
+- Phone users scroll the strip sideways. The job names stay fixed.
+
+**Verified: PARTIAL.** 2026-11-26:
+- `./test.sh views`: 32 cases pass (`scripts/test-flows-views.py`), and `./test.sh flows`: 9
+  pass. They cover every edge rule and guard, the run sources, missed slots, `since`, UTC stamps,
+  privacy and escaping, a byte-identical fixture tree after `--json`, `--stdout` and a write, and
+  pinned edges in this repo's real scripts. `./test.sh app` has 15 cases, including `/flows`
+  (served, linked, token-guarded, no other path under `flows/`).
+- `scripts/flows-map.py` on the real catalog takes 0.8 s: 99 nodes and 41 call edges, 17 jobs
+  with run history.
+- The mobile audit on the graph, runs and map tabs: 0 FAIL, 0 WARN on 6 devices (18 runs), and the
+  iPhone SE and iPad screenshots were looked at. A first pass had 96 tap targets under 44 px and
+  labels that scrolled away, both fixed.
+- The full `./test.sh` took 1143 s. Every suite passed except `coverage` and `entry`. Both failed
+  because D94's `scripts/audit/75-unused-deps.sh` was in no lint list. With it added to the
+  shellcheck list, `coverage`, `shellcheck` and `entry` pass. `restore` was skipped (needs `--docker`).
+- NOT YET: the 07:00 daily report rebuilding the page with the new tabs, and a check in a real
+  browser through `maintenance-app` `/flows` (TODO.md).
+
+## D96 — `agents-app`: an always-on page of every agent running now and what it is for · 2026-11-26
+
+*Superseded in part by D100 (2026-11-27):* agents-app is now the Agents tab of `control-room`, and its launchd job is `com.pieterdejong.controlroom`.
+
+**Problem.** Pieter asked for "a front end web app that tells me immediately which agents are
+running and for what purpose". Nothing answered that in one place:
+- Claude Code sessions are only visible one terminal at a time. A sweep found 21 live, 4 of them
+  waiting for him and some idle for days;
+- launch agents need `launchctl list` and the register side by side;
+- the flows page (D89, D95) is rebuilt once a day, so it can't say "now".
+
+**Decision.** He chose *everything, equal weight* and *always on, bookmark*, and asked for the
+app to sit in an `app` folder inside the maintenance scripts.
+- `scripts/app/agents-app.py`, with `bin/agents-app`, collects on every request:
+  - **Claude Code sessions** from `~/.claude/sessions/<pid>.json`. A session is live only when
+    its pid exists in one `ps` call and that process's start time matches the file's
+    `procStart`. Claude Code writes `procStart` in UTC, so the app runs `ps` in UTC and accepts
+    either form. Each card shows the session's name (its purpose), project folder, status
+    (busy / waiting for you / idle), start, last activity and a Remote Control badge;
+  - **launch agents** from `launchctl list` and `~/Library/LaunchAgents`. Each is ours, a third
+    party's, an app or Apple's. Its purpose comes from the flows catalog, then the register's
+    *Runs* column, then the running program, then the label. Ours are `failed` when the last exit
+    is outside the flow's `ok_exit`.
+- One page, sorted by what needs Pieter (waiting, failed, busy, running, idle…), refreshes every
+  5 s from `/api/agents`. It has filter buttons and a text filter. Apps and Apple's 500+ jobs are
+  counted, and shown behind their buttons.
+- It runs on `maintenance-app`'s handler, with `notes-app`'s token file (D81):
+  - loopback only;
+  - the token in `~/.config/agents-app/token`, mode 600 and never logged;
+  - a Host allowlist;
+  - CSP `default-src 'none'` plus `connect-src 'self'`;
+  - no POST, and no handler writes.
+- From `~/.claude/sessions` it opens only `<digits>.json` files, at most 64 KB, and skips
+  symlinks. It never opens the `.key` files, the sockets or a transcript.
+- Always on: launchd `com.pieterdejong.agentsapp` (`RunAtLoad`, `KeepAlive`, port 8750),
+  installed 2026-11-26, with a register row and change line. It is also in the flows catalog.
+
+**Rejected.**
+- *A page in `maintenance-app`:* that app is started by hand with a new token each run, so a
+  bookmark stops working. "Immediately" needs a fixed address.
+- *Making `maintenance-app` always on instead:* it would expose every daily report all the time
+  to answer one question. A small app that exposes only the agent list keeps that surface small.
+- *Reading the session transcripts for a richer purpose (last prompt):* they hold everything said
+  in a session. The session's name already says what it is for, and the status file is enough.
+- *Trusting the pid alone:* pids are recycled, so an ended session would look alive.
+- *A React or Vite front end:* the same reasons as D71. Stdlib only, one file, no dependencies.
+
+**Cost.**
+- `~/.claude/sessions` is Claude Code's internal format, so a release can change it. The real `ps`
+  format is pinned by a test, but the session files are not.
+- Every request runs `ps` and `launchctl list` (about 0.25 s); with the 5 s refresh that is
+  negligible.
+- A third-party agent with no register row and no running program shows only its label.
+
+**Verified: PARTIAL.** 2026-11-26:
+- `./test.sh agents`: 20 cases pass (`scripts/app/test-agents-app.py`). They cover:
+  - live, ended and recycled pids, and UTC, local and single-digit-day start times;
+  - a `.key` FIFO that any read would hang on, ignored file names, the size cap and symlinks;
+  - every status and the sort order;
+  - purposes from the catalog, the register, the program and the label;
+  - the App and Apple split, and missing `ps` and `launchctl`;
+  - the token file mode, the token never printed, `--print-url`, a group-readable file refused;
+  - 403 without the token, a foreign Host, POST 501, the CSP;
+  - escaping and wrapping, a byte-identical input tree, the loopback-only bind, and the real
+    `ps` format.
+- The full `./test.sh`: all 33 suites pass in 1112 s, `agents` and `views` included. `restore`
+  was skipped (needs `--docker`).
+- Real data: 21 live Claude sessions (4 waiting, 1 busy, 16 idle), 12 of our agents, 18 third
+  party, 13 apps.
+- Installed: `launchctl list` shows it running and `lsof` shows `127.0.0.1:8750` only. It answers
+  403 without the token and 200 with it. The token file is mode 600 and the log holds no token.
+  `dotaudit --only launchd` reports nothing for it.
+- The mobile audit: 0 FAIL, 0 WARN on 6 devices. The first pass failed `word-split` on long launchd
+  labels, fixed by wrapping at dots and slashes. The iPhone SE screenshots were looked at, and the
+  cards made compact.
+- NOT YET: Pieter opening the bookmark on the Mac and the phone (TODO.md).
+
+
+## D98 — A partial `dotaudit` run keeps its own file names and says it is partial · 2026-11-27
+
+**Problem.** On 2026-11-26 `audit-2026-11-26.md` reported 0 FAIL and 0 WARN over 133 repos, two
+days after a full run with 226 FAIL and 442 WARN. It was a `dotaudit --only launchd` run (1.2 KB
+against 115 KB; 2026-11-20 was the same). `--only` wrote the full run's names,
+`audit-DATE.md` and `findings-DATE.tsv`, and printed the full scope line. So:
+- a partial report looked like a clean full audit;
+- `whatsup` showed it as the newest audit;
+- a partial run on the same day as the full one would have **replaced** the findings that
+  `security-audit.sh` counts for its dotaudit line, a false all-clear in the weekly audit.
+
+**Decision.**
+- `--only C` writes `findings-DATE-C.tsv` and `audit-DATE-C.md`. The full-run names are unchanged,
+  so every reader that names `findings-$STAMP.tsv` (`security-audit.sh`) or matches
+  `audit-YYYY-MM-DD.md` exactly (`whatsup`) sees full runs only, without changes.
+- `render-report.sh` takes the category as a fifth argument. It titles the report
+  `(partial: --only C)` and replaces the scope line with one saying the counts cover that
+  category only.
+- `audit-dashboard.py` globbed `findings-*.tsv`, which would now pick up partial files, so it
+  keeps only `findings-YYYY-MM-DD.tsv`.
+- `.gitignore` gains `audit-????-??-??-*.md`, so the new names stay covered by the second layer.
+
+**Rejected.**
+- *Make `--only` imply `--no-report`:* a written partial report is useful (`--only launchd` after
+  a register change). The trouble was the name, not that the report exists.
+- *Keep the names and only mark the report partial:* it still overwrites the full TSV, which
+  readers pick by name, not by content.
+- *Rename the two existing partial reports in `~/dev/audit-reports/`:* that changes audit output
+  after the fact. This entry and the session log record what they are.
+
+**Verified: YES.** 2026-11-27:
+- `bash scripts/test-dev-audit.sh`: 195 passed, 0 failed. New section 16: a same-day
+  `--only launchd` after a full run leaves the full report and TSV byte-identical (shasum),
+  writes the `-launchd` files, and they say partial; the full report doesn't. Section 11 also
+  checks the new names are gitignored.
+- `bash scripts/test-security-tools.sh`: 181 passed, 0 failed. A newer partial-run fixture with
+  0 FAIL is ignored, and the dotaudit tile still reads 3.
+- On the real workspace, `scripts/dev-audit.sh --only launchd --out <scratch>` wrote
+  `audit-2026-11-27-launchd.md` titled `(partial: --only launchd)`, and
+  `findings-2026-11-24.tsv` was unchanged.
+- Not run: a negative run of section 16 against the old code. By reading the code, the old
+  names make its first assertion fail.
+
+## D99 — Triaged gitleaks history hits are acknowledged by fingerprint, not hidden · 2026-11-27
+
+**Context.** Step 4 of the weekly audit FAILs on every gitleaks hit in an uncloned repo's history.
+History is never rewritten (D11), so a hit whose key has been rotated, or shown dead because the
+service no longer exists, FAILs every week. Several such hits have done so since the first full
+audit, and that buries any new one.
+
+**Decision.** A private, tab-separated file `private/audit/gitleaks-ack.tsv` lists the
+acknowledged hits as `<owner/repo> <gitleaks Fingerprint> <finding ID> <verified date>`.
+`security/lib/gitleaks-ack.sh` (`gitleaks_ack_split`) splits each report into new and
+acknowledged hits. The audit FAILs on the new ones and adds one info line naming the finding
+IDs for the rest. A fingerprint is `commit:file:rule:line`, so the file never holds a value.
+Matching is per repo, and a report that can't be parsed counts every hit as new. A row is added
+only after the findings register records the rotation or dead-key evidence.
+
+**Rejected.**
+- *A `.gitleaksignore` in each affected repo:* it means pushing to repos that are otherwise
+  untouched or archived, and it publishes where each leak sits.
+- *An allowlist in the shared `security/gitleaks.toml`:* that config also drives the gate and
+  CI, so a path or regex allowlist would hide a real recurrence everywhere.
+- *Downgrading every step-4 history hit to WARN:* a new leak in an old repo would no longer FAIL.
+
+**Verified: YES.** 2026-11-27:
+- `scripts/test-security-tools.sh`: 186 passed, 0 failed. The new section has 5 cases, among
+  them 2 acknowledged plus 1 new giving `1 2`, and other-repo rows acknowledging nothing.
+- Mutation: with the per-repo match removed, 2 cases fail. Restored.
+- `shellcheck -x` is clean on the audit, the library and the test file.
+- `./test.sh`: the `tools`, `shellcheck`, `coverage` and `entry` steps pass once the library is in the sh lint list. The full run's `docs` (CLAUDE.md sync) and `views` (`render-report.sh` edge) failures come from other uncommitted work in the tree, not this change.
+- On the real 2026-11-24 mirrors, the split gives 0 new for the five repos with acknowledged rows
+  and leaves the two repos with unrevoked keys at 4 and 3 new.
+- Not run: a full non-`--quick` audit. Its next weekly run is the end-to-end check, tracked in
+  `TODO.md`.
+
+
+## D100 — Control room: agents-app and maintenance-app merged into one local app; notes-app stays separate · 2026-11-27
+
+**Problem.** Pieter asked for "one front end app to see both maintenance, launchd, and agents".
+There were two apps for it:
+- `agents-app` (D96): always on, at a fixed bookmark;
+- `maintenance-app` (D71): started by hand, with a new token and port on every run.
+
+Launchd state was split between them: live state in one, the daily report's job grid in the
+other. Neither showed the register flags the daily report already computes.
+
+**Decision.** Merge the two into one app, `control-room`, at Pieter's request. `notes-app` stays
+its own app. He asked for simple first, with stretch goals kept apart.
+- `scripts/app/control-room.py` (with `bin/control-room`) is the server. It is agents-app's
+  server renamed, and maintenance-app's handler serves the maintenance routes.
+- Tabs, each with the same nav:
+  - **Home:** three tiles (agents, launchd, maintenance) and one "Needs you" list, drawn from all
+    three;
+  - **Agents:** the D96 page, unchanged;
+  - **Launchd:** our agents, each row joining the live state, the register trigger, and the
+    daily report's last run and result. Then the plists that `launchd_inventory` flags (D78),
+    then the rest;
+  - **Maintenance:** the D71 pages at `/maintenance`, `/day/…`, `/live` and `/dashboard`;
+  - **Flows:** the D89 and D95 page.
+- The two static pages get the nav put in after `<body>` when they are served. The files on disk
+  are not changed.
+- The code moved; it was not rewritten:
+  - `scripts/app/agents.py` holds the agent collectors and the Agents page;
+  - `scripts/maintenance-app.py` is now a module: the shared handler (notes-app uses it too), the
+    nav and the maintenance pages. Its own server is gone.
+- Everything else from D96 holds: the guards, the same port 8750, cookie `cr`, and the token in
+  `~/.config/control-room/token`.
+- launchd: `com.pieterdejong.agentsapp` was removed and `com.pieterdejong.controlroom` installed
+  in its place, both at Pieter's OK. The register has both rows and change lines. The old plist
+  is in `archive/`.
+- `bin/agents-app` and `bin/maintenance-app` are now shims that open the right tab without
+  printing the token. They get archived after a week (TODO.md).
+
+**Rejected.**
+- *A third server importing both apps, keeping agents-app:* another launchd job and another
+  bookmark, which is the opposite of one app.
+- *Making maintenance-app always on and linking the two:* that's still two bookmarks and two
+  tokens. D96 rejected an always-on maintenance-app only because it would sit beside a second
+  app; with one app, that cost is gone.
+- *A static page rebuilt every minute:* it can't show sessions "now", and it would lose `/live`.
+- *Moving notes-app in too:* Pieter said to keep it separate. Notes are personal data, and
+  they keep their own token.
+
+**Cost.**
+- The old agents-app bookmark stopped working on 2026-11-27, and a new one is needed.
+- Every Maintenance page is now reachable whenever the app runs, not only while someone has
+  started it. The guards are unchanged: loopback only, a token, the Host check, no writes.
+- The plist inventory is cached for 30 s, because `launchctl print` runs once per LaunchDaemon.
+
+**Verified: PARTIAL.** 2026-11-27:
+- `./test.sh control-room`: 24 cases pass. They are D96's 20, plus:
+  - Home's tiles match `/api/summary`, with every "needs you" source present;
+  - the Launchd tab shows the daily report's result, "own, not in the register", and "in the
+    register, but no plist installed";
+  - every tab is 403 without the token or with a foreign Host, and carries the nav exactly once;
+  - `--print-url` takes a tab and refuses any other URL.
+- `./test.sh app`: 16 cases pass, now against the control-room server. A new case covers the nav
+  put into the static pages, and pages without `<body>` pass through unchanged.
+- `./test.sh bin`: 249 pass, including the shims (right tab, token never printed, `--help` opens
+  nothing, token file mode 600).
+- `./test.sh views`: 33 pass. A trailing shell comment no longer counts as a call edge: D98's
+  comment in `render-report.sh` had created a false `dev-audit.sh` edge.
+- Two bugs found on the way and fixed:
+  - `daily-report.py`'s `launchd_inventory` crashed on an empty `<plist/>`;
+  - Maintenance code spans kept their padding spaces. CommonMark strips one space on each side.
+- Live: controlroom is running, `lsof` shows `127.0.0.1:8750` only, and all 9 routes answer 200
+  with the cookie. No token or a foreign Host gets 403. The log holds no token.
+  `dotaudit --only launchd` reports 0 FAIL and 0 WARN.
+- Mobile audit on 6 tabs and 6 devices: 0 FAIL, 0 WARN. The first pass had 11 FAIL and 4 WARN:
+  - mid-word splits on Launchd;
+  - 10 px date headers and small checkbox labels on Maintenance (both already in D71's page);
+  - long launchd labels overflowing.
+  Fixed with soft breaks after `.` `/` `@`, stacked cards under 640 px, 12 px text and 44 px
+  labels. The iPhone SE and iPad screenshots were looked at.
+- The full `./test.sh` (1148 s): 32 of 33 suites pass, `control-room`, `app`, `bin`, `views`,
+  `daily`, `notes`, `mobile`, `coverage` and `shellcheck` included; `restore` skipped (needs
+  `--docker`). `docs` fails only on two sync checks: `~/.claude/CLAUDE.md` and
+  `templates/CLAUDE.md` differ from their copies in `claude/`. That is other sessions'
+  uncommitted work, also named in D99, and neither file is touched here.
+- NOT YET: Pieter opening the new bookmark on the Mac (TODO.md).
+
+## D101 — Control room: a Models tab reads Ollama's API and the Hugging Face cache, and never loads or unloads · 2026-11-27
+
+**Problem.** Pieter asked for a section in the control room (D100) to list the installed and running
+local models. The only views were terminal ones: `llm models`, `llm status` and `ollama ps`. A 17–24 GB
+model in memory is most of this 32 GB Mac (the 2026-11-24 freeze), so "what is loaded right now" is
+worth seeing at a glance.
+
+**Decision.** A 🧠 Models tab, `/models` (and `/api/models`), built by a new module,
+`scripts/app/models.py`. Home gets a fourth tile and its *Needs you* items. The tab shows:
+- **In memory**: Ollama's `/api/ps`, with GB in memory and when each model unloads;
+- **Ollama, installed**: `/api/tags`, each with its role from `config/llm/lineup`. A model that is
+  not in the lineup, and a lineup model that is not installed, are flagged;
+- **Hugging Face cache**: one row per `models--org--name` repo, with its size on disk, snapshots and
+  last change;
+- the Ollama version, and free disk against the 15 GB floor that `llm update` keeps.
+
+*Needs you* lists:
+- 🔴 Ollama not answering;
+- 🟡 a lineup model not installed;
+- 🟡 more than one model, or more than 24 GB, in memory;
+- 🟡 free disk under the floor.
+
+The page refreshes every 10 s with a meta refresh, so no new script is needed under the CSP.
+
+The rules that keep it read-only and local:
+- only GET `/api/version`, `/api/tags` and `/api/ps`, with a 2 s timeout. These never load, unload
+  or download a model;
+- `OLLAMA_HOST` is honoured only when it is loopback, the same rule as `bin/llm` and
+  `llm-unload-idle.sh`. Any other value means no request is made, and the page says so;
+- the HF cache is walked with `lstat`, and no file is read. Newer hub versions store a repo's blob as
+  a symlink into the cache's shared `blobs/`. Such a link is resolved only when its target stays
+  inside the cache, otherwise it counts 0. Without this, `whisper-large-v3-turbo` showed 0 GB
+  instead of 1.6 GB;
+- only model names, sizes and dates are shown. `/api/ps` has no prompts.
+
+**Rejected.**
+- *Shelling out to `llm models` / `llm status`*: slower, since it starts zsh and curl on every
+  refresh, and it would mean parsing their text output. The API is the source they read anyway.
+- *An unload button*: it would break D100's read-only rule (POST, a CSRF token). It is stretch goal
+  M3 in `TODO.md`, and `llm free` does it today.
+- *Running `hf cache scan`*: a subprocess per refresh, and it reads more than sizes.
+
+**Cost.** One more module, and the HF walk is cached for 5 min. Ollama is asked three times per
+Home or Models load. A down Ollama costs nothing, because the connection is refused at once.
+
+**Verified: PARTIAL.** 2026-11-27:
+- `./test.sh control-room`: 32 cases pass. Besides D100's, there are 8 Models cases against an
+  in-test stub Ollama that records every request:
+  - the stub saw only GETs, only to the three read-only paths;
+  - memory GB and "unloads in";
+  - both lineup flags;
+  - Home's tile and needs;
+  - Ollama down gives 200 with 🔴;
+  - a non-loopback `OLLAMA_HOST` makes no request at all;
+  - HF sizes count the in-cache shared blob, not a link out of the cache, and the fixture tree
+    stays byte-identical;
+  - token, Host and nav on `/models` and `/api/models`.
+- Other suites: `app` and `ruff` pass, `bin` passes 249, `shellcheck` passes.
+- Live data, on a spare port: 5 installed (60 GB), 0 in memory, 1 lineup gap
+  (`inkling-2-mini:26b-a5b`), 9 HF repos (5.4 GB).
+- Mobile audit: 0 FAIL and 0 WARN on `/` and `/models`, on 6 devices. It ran on real data, and on
+  the stub with 2 models in memory. I looked at the iPhone SE and iPad mini screenshots.
+- Live, after `launchctl kickstart -k gui/$UID/com.pieterdejong.controlroom` (with Pieter's OK; a
+  restart, not a config change, so no register line): on 8750, pid 2535, `/models`, `/api/models`,
+  `/`, `/launchd` and `/maintenance` answer 200 with the cookie and 403 without it. It listens on
+  127.0.0.1 only. `/api/summary` reports 5 installed, 0 in memory, 1 lineup gap and 9 HF repos.
+- NOT YET: a model seen live in "In memory" and gone after 5 min (`TODO.md`).

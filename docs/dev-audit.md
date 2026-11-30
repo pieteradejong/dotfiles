@@ -35,7 +35,9 @@ so drift is caught in days rather than months.
 
 ```bash
 dotaudit                        # everything, writes a dated report
-dotaudit --only privacy         # one category: git | policy | privacy | disk
+dotaudit --only privacy         # one category: git | policy | privacy | disk | gate |
+                                #   launchd | deps | deploy | quality (anything else exits 2)
+dotaudit --only deps --osv-download  # fetch osv-scanner's offline databases first (see deps)
 dotaudit --github               # also fetch public/private from GitHub (see below)
 dotaudit --history              # also scan git history, not just HEAD (slow; see below)
 dotaudit --no-report            # terminal only, write nothing
@@ -192,6 +194,8 @@ the patterns are shared with the gate through `security/patterns.sh`.
 | `no-offmachine-copy` | FAIL | No remote, or a remote the current branch was never pushed to. Closes the loop with `BACKUP_AUDIT_2026-09-06.md` §5, *"`~/dev` is not backed up at all."* |
 | `large-files` | WARN | Files over 100 MB — GitHub's hard limit, and history never shrinks once pushed. |
 | `large-repo`, `dep-dirs` | INFO | Working trees over 500 MB; rebuildable dependency dirs. Each project's `init.sh` recreates these, so the space is reclaimable rather than lost. |
+| `data-no-backup-decision` | WARN | D87, `~/dev/CLAUDE.md` hard rule *"A new large data folder in a project needs an explicit backup decision."* Gitignored, untracked data of `DATA_MIN_MB` (default 50) or more, grouped by its first two path components, with no pattern in `~/docs/.backup/dev-includes.txt` at or inside its path and no `# rebuildable: <path>` comment naming it. `~/dev` reaches Drive through what `.gitignore` keeps, so such a folder is **not backed up**. Dependency dirs, caches and build outputs are dropped by name first. WARN: only a person can tell irreplaceable data from an unknown cache. `git ls-files` and one batched `du` per repo; nothing is opened or changed, originals folders included. Module `45-backup-decision.sh`; override the file with `DEV_INCLUDES`. |
+| `backup-includes-missing` | WARN | `dev-includes.txt` is missing, so no backup decision was checked. |
 
 ### `launchd` — does the launchd register match what is installed? (D69)
 
@@ -206,6 +210,71 @@ Not a per-repo check: it compares `~/Library/LaunchAgents` with the register in 
 | `launchd-not-installed` | WARN | A row says Installed `yes`, but the plist is gone: a removal nobody recorded, or an agent that should be running and isn't. |
 | `launchd-installed-not-wanted` | WARN | A row says Installed `no`, but the plist is there. |
 | `launchd-source-drift` | INFO | The installed plist differs from the Source file named in its row. Templates (`@PLACEHOLDER@`) are not compared. |
+
+### Vetting categories: `deps`, `deploy`, `quality` (D87)
+
+Three categories that ask whether our own repos are safe to ship, deployable from a fresh clone,
+and held to production quality. Scope is our own code only (`vet_exempt` in `lib.sh`): scratch,
+`_to_delete`, forks, upstream clones (remote owner not `pieteradejong`, unless the skip list has
+an `own:` row) and `skip:` repos get none of them. Which repos *deploy* comes from the Shape and
+Deploy columns of the private repo inventory, `private/registers/repos.md` (override with
+`REPOS_REGISTER`): static, server, vercel-fn and mobile shapes, or a Deploy cell naming a target.
+Everything here is static and offline. Running `init.sh`/`test.sh` from a fresh clone, Semgrep,
+live URL checks and an agent review are later tiers, listed in `~/dev/TODO.md`.
+
+#### `deps` — known-vulnerable dependencies (`70-deps.sh`)
+
+`osv-scanner` on every tracked lockfile (npm, yarn, pnpm, bun, poetry, uv, Pipfile, pdm,
+`requirements*.txt`, `go.mod`, Cargo, Gemfile, composer, pubspec, mix). **Always `--offline`**:
+without it the tool sends every package name and version to osv.dev, which for a private repo
+describes unpublished code to an outside service. The local database is fetched with
+`--osv-download`: one call over all lockfiles downloads one zip per ecosystem (npm alone is
+~210 MB, in `~/Library/Caches/osv-scalibr`) and sends nothing about the repos. The scan itself is
+one batch call over every lockfile (~75 s for 130 repos), mapped back to repos by
+`.results[].source.path`. If the batch fails, or any reported path is not one that was passed in,
+every repo is scanned on its own instead (~7 min), so a mapping slip cannot read as "clean".
+
+| Check | Sev | What it means |
+|---|---|---|
+| `vulnerable-deps` | FAIL on public / WARN / INFO | Counts per CVSS band: critical (≥ 9), high (≥ 7), medium (≥ 4), low or unscored. FAIL when a **public** repo (needs `--github`) has a critical or high, WARN for critical/high elsewhere, INFO for medium and below. Never names a package; rerun `osv-scanner scan source --offline -L <lockfile>` for details. |
+| `deps-skipped` | WARN | `osv-scanner` or `jq` is missing, the offline database is missing for an ecosystem (exit 127), or the output did not parse. The repo was **not** checked. |
+| `unused-deps` | WARN / INFO | `scripts/audit/75-unused-deps.sh` (D94) runs the `deps-vet` skill's helper with `--counts` on every own repo with a tracked root `package.json`, `pyproject.toml` or `requirements*.txt`: pinned knip and deptry. WARN with counts of unused, misplaced and undeclared packages; INFO when the only finding is an undeclared import. Never names a package; `deps-vet.sh <repo>` does, locally. knip loads the repo's config files, so this runs only in our own repos. `DEV_AUDIT_NO_UNUSED=1` turns it off; `DEPS_VET` overrides the helper path. |
+| `unused-deps-skipped` | WARN | The helper is missing (`~/dev/skills/init.sh`), timed out (`UNUSED_TIMEOUT`, 180 s), or a tool could not run for part of the repo. That part was **not** checked. |
+| `deps-timeout` | WARN | A per-repo fallback scan exceeded `DEPS_TIMEOUT` (120 s). Not checked. |
+| `deps-download-failed` | WARN | `--osv-download` did not complete; the scans used whatever was cached. |
+
+`DEV_AUDIT_NO_OSV=1` disables the pass (the test suite's full-workspace run uses it).
+
+#### `deploy` — what a fresh clone would miss (`80-deploy.sh`)
+
+Runs only on deployable repos with a code manifest. Without the register it reports one
+`deploy-not-measured` and checks nothing, rather than flagging every exercise.
+
+| Check | Sev | What it means |
+|---|---|---|
+| `lockfile-missing` | WARN | A tracked `package.json` or `pyproject.toml` with no lockfile in its directory or any parent (a workspace root lockfile counts). The deployed build is then not the tested one. |
+| `runtime-unpinned` | WARN | Node with no `.nvmrc`, `.node-version`, `.tool-versions` or `engines.node`; Python with no `requires-python`, Poetry `python`, `.python-version` or `runtime.txt`. Vercel and CI then pick their own moving default. |
+| `env-example-missing` | WARN | Code reads environment variables (`process.env.X`, `import.meta.env.X`, `os.environ[...]`, `os.getenv`, `Deno.env.get`; uppercase names; tests and builds excluded) and no tracked `.env.example` or `.env.sample` exists. |
+| `env-example-drift` | WARN | Names read in code that the tracked `.env.example`/`.env.sample` does not list. Platform names (`NODE_ENV`, `CI`, `PORT`, `VERCEL_*`, `GITHUB_*`, Vite's `MODE`/`BASE_URL`, `SOURCE_DATE_EPOCH`, …) are not the project's to document. Only the names left of `=` are read from the example file; values are never kept. No other `.env*` file is ever opened. |
+| `docker-expected` | WARN | The register's Docker cell says `keep`, `yes` or `stale` (Docker files exist), but no Dockerfile or compose file is tracked: the register and the repo disagree. |
+| `vercel-no-tests-job` | WARN | The Deploy cell names Vercel, but no workflow has a `tests:` job for Deployment Checks to wait on ([deploy-pipeline.md](deploy-pipeline.md) §2). The live project settings stay with `vercel-project check`, which talks to Vercel. |
+| `shape-unknown` | INFO | The repo has code but no row in `repos.md`, so its deploy checks were skipped. |
+| `deploy-not-measured` | WARN | The register is missing; no deploy check ran. |
+
+#### `quality` — tests, test.sh, lint, README (`90-quality.sh`)
+
+Every own repo with a code manifest. Severity follows the Shape: **WARN** for a deployable repo,
+**INFO** otherwise, where a missing suite is a to-do rather than a risk.
+
+| Check | Sev | What it means |
+|---|---|---|
+| `no-tests` | WARN / INFO | No tracked test file (`tests/`, `__tests__/`, `*.test.*`, `*.spec.*`, `test_*.py`, `*_test.go`, `*Tests.swift`, `*.bats`, …). |
+| `test-sh-shallow` | WARN / INFO | `test.sh` exists, but no non-comment line runs a test or check command (pytest, `npm test`, vitest, jest, playwright, `go test`, `swift test`, `run_step`, shellcheck, ruff, tsc, …): it passes without testing anything. A missing `test.sh` is policy's `no-project-scripts`. |
+| `test-sh-shape` | WARN / INFO | The `test-sh` skill's linter (`~/dev/skills/test-sh/scripts/testsh-lint.sh`, static: it reads `test.sh` and never runs it; override with `TESTSH_LINT`) reports FAILs: names the failing ids (`list`, `summary`, `step-what`, …). |
+| `test-sh-shape-skipped` | INFO | The linter was not found, so no shape was checked. |
+| `no-lint-config` | INFO | JS/TS without eslint, biome, oxlint or a `lint` script; TypeScript without `tsconfig.json`; Python without ruff, flake8, pylint, mypy or pyright config. |
+| `readme-commands` | WARN | The root `README.md` names `./x.sh` paths or `npm run <script>` names that do not exist. |
+| `stale-repo` | INFO | Last commit more than `QUALITY_STALE_DAYS` (365) days ago: keep, archive, or move to `_to_delete`. |
 
 ---
 
@@ -257,7 +326,7 @@ Three guards, because one is not enough:
    repo (exit 3). Checked at runtime, not trusted to the default.
 2. Report and TSV are written `chmod 600`.
 3. `.gitignore` covers `reports/`, `audit-reports/`, `*.report.md`,
-   `findings-*.tsv` and `audit-????-??-??.md` as a second layer.
+   `findings-*.tsv`, `audit-????-??-??.md` and `audit-????-??-??-*.md` as a second layer.
 
 ### 4. Tracked files only, unless you ask for history
 
@@ -321,8 +390,12 @@ scripts/audit/10-git-hygiene.sh
 scripts/audit/20-policy.sh
 scripts/audit/30-privacy.sh
 scripts/audit/40-disk.sh
-scripts/audit/50-gate.sh
+scripts/audit/45-backup-decision.sh  large gitignored data vs dev-includes.txt (D87)
+scripts/audit/50-gate.sh          gate registered and intact; claude-config-check.py FAILs as `claude-config` (D88)
 scripts/audit/60-launchd.sh       ~/Library/LaunchAgents vs the private register (D69)
+scripts/audit/70-deps.sh          osv-scanner --offline over tracked lockfiles (D87)
+scripts/audit/80-deploy.sh        lockfiles, runtime pins, .env.example, Docker, Vercel gate (D87)
+scripts/audit/90-quality.sh       tests, test.sh depth and shape, lint config, README (D87)
 scripts/audit/render-report.sh    TSV -> markdown; separate so an old TSV can
                                   be re-rendered without re-running the sweep
 ```
@@ -330,11 +403,13 @@ scripts/audit/render-report.sh    TSV -> markdown; separate so an old TSV can
 Outputs, per run, in `~/dev/audit-reports/`:
 - `findings-YYYY-MM-DD.tsv` — `severity, category, repo, check, detail`
 - `audit-YYYY-MM-DD.md` — the same, rendered
+- with `--only C`: `findings-YYYY-MM-DD-C.tsv` and `audit-YYYY-MM-DD-C.md`, titled and scoped as a
+  partial run, so a partial run never replaces or passes for the day's full one (D98)
 
 ## Testing
 
 ```bash
-./scripts/test-dev-audit.sh            # 36 assertions
+./scripts/test-dev-audit.sh            # 178 assertions (2026-11-22)
 ./scripts/test-dev-audit.sh --verbose  # show the findings behind a failure
 dottest                                # the dotfiles suite also covers this tool
 ```
@@ -362,6 +437,9 @@ What it covers:
 | 9 | A full run against the real `~/dev` completes with no fork/resource errors — the regression that caught the `Bus error`. |
 | 10 | Portability: everything parses; no bash 4+ features; no GNU-only flags. |
 | 11 | The `.gitignore` naming trap: no audit source is ignored, and all output patterns are. |
+| 14 | D87 vetting: each `deps`, `deploy`, `quality` and backup-decision check fires on its bad fixture and stays quiet on the good one; severity follows the register Shape; no `.env` value, `.env.example` value or package name reaches the findings; every `osv-scanner` call is `--offline`; `--osv-download` downloads once; the batch scan maps back to the right repo and a failed batch falls back to per-repo scans; public critical/high FAILs; missing register, includes file or scanner report "not measured"; forks and skipped repos get no vetting findings; an `originals_read_only/` folder is unchanged (checksums, mtimes, modes) after every run. Tools are stubs on `PATH`. |
+| 15 | `--only` rejects an unknown category (exit 2), the report's summary line is plain counts (the `0\n0` bug), and the new sections render. |
+| 16 | A same-day `--only launchd` run after a full run leaves the full report and TSV byte-identical, writes `*-launchd` files, and says partial in its title and scope line; the full report does not (D98). |
 
 Tests 8 and 9 exist because both bugs were real and both failed *silently* —
 the first filed all 344 findings under `disk`, the second made the disk module

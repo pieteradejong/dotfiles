@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+#
+# mem-report — a read-only RAM section for the maintenance reports.
+#
+# Usage: mem-report [LABEL]
+#
+#   Prints "--- Memory[ (LABEL)] ---" and then: the kernel's memory pressure
+#   level, total RAM, free + inactive, wired and compressed memory, swap used,
+#   and the five processes using the most memory (process name only, no
+#   arguments). It ends with one line to grep for:
+#
+#     Memory[ (LABEL)]: <normal|warn|critical|unknown>, swap <N> MB
+#
+#   Frees nothing. macOS manages RAM itself, and the only way to force it
+#   (`sudo purge`) needs a password and is undone within minutes (D86). A tool
+#   that is missing prints "skipped", never an error line, so the weekly
+#   cleanup's self-check stays green.
+#
+# Called by bin/weekly-disk-cleanup.sh (before and after) and
+# scripts/mac-maintenance.sh.
+#
+# Exit: 0 always (it is a report), 2 bad usage.
+
+set -u
+
+case "${1:-}" in
+  -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;;
+esac
+[ $# -le 1 ] || { echo "usage: mem-report [LABEL]" >&2; exit 2; }
+
+has() { command -v "$1" >/dev/null 2>&1; }
+mb() { awk -v b="$1" 'BEGIN { printf "%.0f", b / 1048576 }'; }
+
+if [ -n "${1:-}" ]; then echo "--- Memory ($1) ---"; else echo "--- Memory ---"; fi
+
+level="unknown"
+if has sysctl; then
+  case "$(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null)" in
+    1) level="normal" ;;
+    2) level="warn" ;;
+    4) level="critical" ;;
+  esac
+fi
+free_pct=""
+has memory_pressure && free_pct="$(memory_pressure -Q 2>/dev/null | sed -n 's/^System-wide memory free percentage: *\([0-9]*\)%.*/\1/p')"
+echo "Pressure:   $level${free_pct:+ (${free_pct}% free)}"
+
+total=""
+has sysctl && total="$(sysctl -n hw.memsize 2>/dev/null)"
+case "$total" in
+  ''|*[!0-9]*) echo "Total:      skipped (sysctl hw.memsize unavailable)" ;;
+  *) echo "Total:      $(mb "$total") MB" ;;
+esac
+
+if has vm_stat && has pagesize; then
+  vm_stat 2>/dev/null | awk -v ps="$(pagesize)" '
+    function n(s) { gsub(/\./, "", s); return s + 0 }
+    /^Pages free:/                   { f = n($3) }
+    /^Pages inactive:/               { i = n($3) }
+    /^Pages wired down:/             { w = n($4) }
+    /^Pages occupied by compressor:/ { c = n($5) }
+    END {
+      printf "Available:  %.0f MB (free + inactive)\n", (f + i) * ps / 1048576
+      printf "Wired:      %.0f MB\n", w * ps / 1048576
+      printf "Compressed: %.0f MB\n", c * ps / 1048576
+    }'
+else
+  echo "Available:  skipped (vm_stat unavailable)"
+fi
+
+swap=""
+has sysctl && swap="$(sysctl -n vm.swapusage 2>/dev/null | sed -n 's/.*used = *\([0-9.]*\)M.*/\1/p')"
+if [ -n "$swap" ]; then
+  swap="$(awk -v s="$swap" 'BEGIN { printf "%.0f", s }')"
+  echo "Swap used:  $swap MB"
+else
+  echo "Swap used:  skipped (sysctl vm.swapusage unavailable)"
+fi
+
+echo "Top processes by memory:"
+if has ps; then
+  # comm is the executable path; keep its last component only.
+  ps -axo rss=,comm= 2>/dev/null | sort -rn | head -5 | awk '{
+    rss = $1; $1 = ""; sub(/^ /, ""); n = split($0, p, "/")
+    printf "  %6.0f MB  %s\n", rss / 1024, p[n] }'
+else
+  echo "  skipped (ps unavailable)"
+fi
+
+echo "Memory${1:+ ($1)}: $level, swap ${swap:-?} MB"
+exit 0

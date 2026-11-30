@@ -87,8 +87,19 @@ any command from the "not safe" column.
 - **Credential files are never opened**, whatever the allowlist permits — the rule in §14 of the
   policy stands on its own.
 - **Review the allowlist when it grows.** Entries accumulate from "always allow" clicks.
-- **A deny list backs up the credential rule.** `claude/settings.json` denies reading `~/.ssh`,
-  `~/.aws` and `.env` files, and force pushes. A deny wins over any allow and over "always allow"
+- **A deny list backs up the credential rule.** `claude/settings.json` denies reading every
+  credential store the global `CLAUDE.md` floor names (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`,
+  `~/.config/gcloud`, `~/.kube`, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`,
+  `~/.docker/config.json`, `~/.claude.json`, Keychains, browser profiles, 1Password, `.env*`), and
+  editing or writing the ones an assistant could plant a key or token in. It also denies editing
+  anything inside a folder whose name contains `original`, and force pushes. `Bash(rm -rf /:*)` is
+  a last-resort entry, not a guard: hooks are the enforcement layer for destructive commands. The
+  required list is `REQUIRED_DENY` in `scripts/claude-config-check.py`, which checks both the repo
+  copy and the live `~/.claude/settings.json` (D88).
+- **A hook that sends data off the machine needs a decision entry.** An `http` hook receives the
+  whole event payload, prompts and tool inputs included. `claude-config-check.py` fails on any http
+  hook URL that is not in `ALLOWED_HOOK_URLS`, and on any command hook outside `claude/hooks/` that
+  is not in `ALLOWED_HOOK_COMMANDS` (D88). A deny wins over any allow and over "always allow"
   clicks, so it holds even when the allowlist grows. The hooks remain the enforcement layer (D25).
 - **No interactive commands.** `top` and similar never exit without a TTY and hang the session (D25).
 - **A per-project allow for one outward command is allowed, in the project's tracked `.claude/settings.json`,

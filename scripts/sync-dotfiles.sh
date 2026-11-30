@@ -11,6 +11,8 @@ SSH_DIR="$DOTFILES_DIR/ssh"
 TOOLS_DIR="$DOTFILES_DIR/tools"
 MACOS_DIR="$DOTFILES_DIR/macos"
 SCRIPTS_DIR="$DOTFILES_DIR/scripts"
+# In the private repo, cloned at dotfiles/private (gitignored here): see sanitize_claude_json.
+CLAIJSON_DIR="$DOTFILES_DIR/private/claude"
 DRY_RUN=false
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[0;33m'; BLUE='\033[0;34m'; NC='\033[0m'
@@ -106,6 +108,36 @@ sanitize_docker_config() {
     jq '.auths |= ((. // {}) | with_entries(.value = {}))'
 }
 
+# ~/.claude.json is Claude Code's state file: account, caches, per-project
+# history and costs, and `mcpServers` blocks whose `env` can hold tokens. None of
+# that is configuration, most of it changes on every run, and copying it onto a
+# new machine would clash with that machine's login. What is worth keeping is
+# the per-project approvals: the trust prompt, allowed tools, CLAUDE.md external
+# includes and .mcp.json server choices. Keep those, true/non-empty only, drop
+# every other key at every level, sort for stable diffs, then store home paths
+# as $HOME like the other files. The project paths name private repos, so the
+# copy lives in the private repo (CLAIJSON_DIR), never the public one (D85).
+sanitize_claude_json() {
+    jq -S '{projects: ((.projects // {})
+        | map_values({hasTrustDialogAccepted, allowedTools, hasClaudeMdExternalIncludesApproved,
+                      enabledMcpjsonServers, disabledMcpjsonServers}
+                     | with_entries(select(.value == true or ((.value | type) == "array" and (.value | length) > 0)))
+                     | with_entries(if (.value | type) == "array" then .value |= unique else . end))
+        | with_entries(select(.value != {})))}' | sanitize_home_paths
+}
+
+# Restore direction: merge an expanded export ($1) into the live ~/.claude.json
+# on stdin. Only the exported fields of the exported projects change; true flags
+# are set, lists are unioned with what is there, and every other key is kept.
+merge_claude_json() {
+    jq --slurpfile e "$1" '
+        .projects = reduce (($e[0].projects // {}) | to_entries[]) as $p ((.projects // {});
+            .[$p.key] = reduce ($p.value | to_entries[]) as $f ((.[$p.key] // {});
+                .[$f.key] = (if ($f.value | type) == "array"
+                             then ((.[$f.key] // []) + $f.value | unique)
+                             else $f.value end)))'
+}
+
 # safe_copy, but the source passes through $3 on the way to the destination.
 sanitize_copy() {
     [ ! -f "$1" ] && return 1
@@ -166,6 +198,15 @@ do_backup() {
     else
         command -v node &>/dev/null && node --version > "$TOOLS_DIR/.nvmrc" && success ".nvmrc"
         command -v brew &>/dev/null && brew bundle dump --file="$TOOLS_DIR/Brewfile" --force 2>/dev/null && success "Brewfile"
+    fi
+    log ""; log "${BLUE}Claude Code:${NC}"
+    if [ -d "$DOTFILES_DIR/private/.git" ]; then
+        [ "$DRY_RUN" = true ] || mkdir -p "$CLAIJSON_DIR"
+        sanitize_copy ~/.claude.json "$CLAIJSON_DIR/claude-json.json" sanitize_claude_json \
+            || warn "could not export ~/.claude.json (jq missing or file absent)"
+        log "  ${YELLOW}Note:${NC} claude-json.json is in the private repo; commit it there"
+    else
+        warn "$HOME/.claude.json skipped: the private repo is not cloned at $DOTFILES_DIR/private"
     fi
     log ""; log "${BLUE}macOS:${NC}"
     # iTerm2 writes a BINARY plist that embeds $HOME. Stored binary it is both
@@ -240,6 +281,30 @@ RECTVOLATILE
     fi
 }
 
+# Merge, never copy: the live file holds this machine's login and caches. Claude
+# Code rewrites ~/.claude.json while it runs, so a running session can undo this.
+restore_claude_json() {
+    local src="$CLAIJSON_DIR/claude-json.json" live="$HOME/.claude.json"
+    [ -f "$src" ] || { warn "claude-json.json not in the private repo - skipped"; return 0; }
+    if [ ! -f "$live" ]; then
+        warn "$HOME/.claude.json missing - run 'claude' once to create it, then restore again"
+        return 0
+    fi
+    if [ "$DRY_RUN" = true ]; then
+        log "  [DRY-RUN] Would merge into ~/.claude.json: $(jq '.projects | length' "$src") projects' approvals"
+        return 0
+    fi
+    [ -n "${safety_dir:-}" ] && cp -p "$live" "$safety_dir/claude.json"
+    expand_home_paths < "$src" > "$live.export.$$"
+    if merge_claude_json "$live.export.$$" < "$live" > "$live.tmp.$$" && [ -s "$live.tmp.$$" ]; then
+        chmod "$(stat -f %Lp "$live")" "$live.tmp.$$" && mv "$live.tmp.$$" "$live" \
+            && success "$HOME/.claude.json (approvals merged; quit Claude Code first or it may overwrite them)"
+    else
+        warn "could not merge into ~/.claude.json - left untouched"
+    fi
+    rm -f "$live.export.$$" "$live.tmp.$$"
+}
+
 do_restore() {
     safety_dir="$BACKUP_ROOT/pre-restore-$(date +%Y%m%d-%H%M%S)"
     if [ "$DRY_RUN" = true ]; then
@@ -282,6 +347,8 @@ do_restore() {
     else
         warn "could not restore cursor-settings.json"
     fi
+    log ""; log "${BLUE}Claude Code:${NC}"
+    restore_claude_json
     log ""; log "${BLUE}macOS:${NC}"
     [ "$DRY_RUN" = false ] && mkdir -p ~/Library/Preferences
     # Stored as sanitized XML; expand ~/ back before installing it.
@@ -340,6 +407,13 @@ do_status() {
         if diff -q "$2" "$3" >/dev/null 2>&1; then success "$1: in sync"; else warn "$1: DIFFERS"; fi
     }
     check ".zshrc" ~/.zshrc "$SHELL_DIR/.zshrc"; check ".p10k.zsh" ~/.p10k.zsh "$SHELL_DIR/.p10k.zsh"; check ".gitconfig" ~/.gitconfig "$GIT_DIR/.gitconfig"
+    if [ -f ~/.claude.json ] && [ -f "$CLAIJSON_DIR/claude-json.json" ]; then
+        if diff -q <(sanitize_claude_json < ~/.claude.json) "$CLAIJSON_DIR/claude-json.json" >/dev/null 2>&1; then
+            success "claude-json.json: in sync"
+        else
+            warn "claude-json.json: DIFFERS"
+        fi
+    fi
     # launchd plists: the weeklycleanup and docsbackup copies carry a $HOME marker
     # (D20) that restore expands; the securityaudit and rcdev ones run through
     # `bash -c`, so their literal $HOME is expanded by the shell and the file is

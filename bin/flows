@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+#
+# flows — draw every backup and maintenance flow on this Mac and open the page.
+#
+# Usage: flows [--no-open] [--stdout] [--json]
+#
+# Regenerates ~/dev/audit-reports/flows/flows.html (local file, mode 600, no external URL) from
+# private/registers/flows.json and live job state, then opens it. daily-report.py also
+# regenerates it every morning. The generator is scripts/flows-map.py; its --help lists the views.
+set -euo pipefail
+case "${1:-}" in -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;; esac
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GEN="$SCRIPT_DIR/../scripts/flows-map.py"
+case "${1:-}" in
+  --no-open) exec python3 "$GEN" ;;
+  --stdout|--json) exec python3 "$GEN" "$1" ;;
+  "") exec python3 "$GEN" --open ;;
+  *) echo "flows: unknown argument: $1" >&2; exit 2 ;;
+esac

@@ -118,6 +118,11 @@ Production-shaped projects add `prod`, `debug`, `type-check`.
   `exec ./test.sh "$@"`, and CI runs `./test.sh` (with `--ci`, `--integration` or similar flags),
   not its own list of commands. Checks that need Docker, a database or the network sit behind a
   flag and are reported as skipped, never silently absent.
+- **A repo with a manifest has an `unused-deps` step** (D94): pinned `npx --yes knip@<exact> --dependencies`
+  for `package.json`, pinned `uvx deptry==<exact> .` for Python, failing on an unused or
+  misplaced package. It needs the registry on first run only; offline, it prints as skipped with
+  that reason. The block to copy is `check_unused_deps` in `templates/vercel-stack/test.sh`. Existing
+  repos get it when next touched, not in a sweep.
 - **Not every repo is runnable.** A library, data pipeline or infra repo has `init.sh` and
   `test.sh`; `run.sh` only where there is a default action. A repo whose interface is a `Makefile`
   wraps it (`./run.sh data` → `make data`) rather than duplicating it.
@@ -149,7 +154,23 @@ Production-shaped projects add `prod`, `debug`, `type-check`.
   stdout is a terminal. A script never writes an escape code outside that switch. The block to
   copy is the top of `templates/vercel-stack/test.sh` (captured output) or
   `templates/py-fastapi/minimal-mvp/test.sh` (output streams); a repo gets it when its `test.sh`
-  is next touched.
+  is next touched. The same scheme holds for every script, not only `test.sh` (D93), and for
+  Claude's own updates (`claude/CLAUDE.md` § Progress you can see at a glance).
+- **No script goes quiet for more than 10 s** (D93). This holds for any script or step that can
+  run longer than about 5 s: `init.sh`, `run.sh`, audits, syncs, backups, `bin/*`.
+  - A step whose output is captured prints a dim heartbeat at least every 10 s:
+    `… still running build (20s) · <the log's last line>`. A step that streams its own output
+    counts as progress while lines keep coming.
+  - Where the count of steps or items is known, show the position: `[3/12] ▶ deps`, and in a loop
+    a counter (`120/1400 files`) at least every 10 s or every 10 %, with an ETA when the rate is
+    steady.
+  - Every result line carries the elapsed time. A run of more than one step ends with a table and
+    the ✓/⚠/✗ counts.
+  - Emoji are allowed in a terminal header only where they name a category (🧪 📦 🔒 🚀 💾 🐳 🧠 ☁️ 🧹), only
+    when colour is on, and always next to the word. `✓ ✗ ⚠ ▷ ▶ …` stay the state symbols, because
+    tests and logs grep for them.
+  - The heartbeat helper to copy is `run_step` in `templates/vercel-stack/test.sh`. Scripts are
+    converted when next touched; forks and do-not-touch repos are left alone.
 - **Back up before anything destructive**, and log what happened.
 - **Prefer conventions that fail loudly.** A broken script fails today; a wrong architecture doc
   fails silently, years later.
@@ -185,6 +206,8 @@ When a project warrants one ([when](ai-instructions.md#per-project-files-are-laz
 - **Record proven combinations** in a dependency matrix, each with the date verified and the reason
   for any unusual pin. An undated matrix is a wish list; if it has drifted, say so at its top.
 - **One package manager per project.** `npm` by default; `pnpm` or `yarn` only if already in use.
+- **No unneeded dependencies.** Unused, misplaced, natively replaceable and trivial packages are
+  vetted for and removed on approval ([supply chain §1a](supply-chain.md#1a-keeping-dependencies-needed), D94).
 - **Scaffolding from a template:** copy it, run `./init.sh` successfully, and only then change versions.
 - **Pinning freezes vulnerabilities too.** Dependabot alerts come from the
   [GitHub baseline](security-and-privacy.md#10-github-baseline-settings); upgrade deliberately in response.
@@ -314,6 +337,11 @@ this existed.
 | Open work ⇒ a `TODO.md` item, never only the closing summary | [ai-instructions § Open items](ai-instructions.md#open-items-live-in-todomd) | — / — ; the assistant: `prompt-followup.sh` on every prompt, `stop-log-check.sh` at turn end | — | — |
 | Logs hold no duplicate entries | [ai-instructions § Redundancy](ai-instructions.md#logs-are-checked-for-redundancy) | — / — ; the assistant: `stop-log-check.sh` runs `doc-dupes` on the logs touched | — | `docs-redundant` |
 | `init.sh` and `test.sh` in every repo with code, `run.sh` where runnable | [scripts](#scripts-initsh-testsh-and-runsh) | — | — | `no-project-scripts` |
+| `test.sh` actually tests, and has the standard shape | [scripts](#scripts-initsh-testsh-and-runsh); D87 | — | — | `test-sh-shallow`, `test-sh-shape`, `no-tests` |
+| No unneeded dependencies | [supply chain §1a](supply-chain.md#1a-keeping-dependencies-needed); D94 | — | `test.sh` `unused-deps` step | `unused-deps`, `unused-deps-skipped` |
+| No known-vulnerable dependencies | [supply chain](supply-chain.md#4-vulnerability-response); D87 | — | Dependabot alerts | `vulnerable-deps`, `deps-skipped` |
+| A deployable repo rebuilds from a fresh clone: lockfile, runtime pin, `.env.example` | [dependencies](#dependencies); [deploy pipeline](../deploy-pipeline.md); D87 | — | — | `lockfile-missing`, `runtime-unpinned`, `env-example-missing`, `env-example-drift`, `docker-expected`, `vercel-no-tests-job` |
+| A large gitignored data folder has a backup decision | `~/dev/CLAUDE.md` hard rule; D87 | — | — | `data-no-backup-decision` |
 | `private/` never in public dotfiles | [security §2](security-and-privacy.md#2-the-commitpush-gate) | block / block | `private-guard` job | — |
 | Never bypass the gate | [security §3](security-and-privacy.md#3-bypass-procedure) | the assistant: `guard-git-bypass.sh`; people: the bypass log | gate (no bypass) | `gate-bypassed`, `gate-disabled`, `gate-not-registered` |
 | Content reaches GitHub only through git | [security §14](security-and-privacy.md#14-assistant-guardrails) | the assistant: `guard-github-write.sh` | — | — |

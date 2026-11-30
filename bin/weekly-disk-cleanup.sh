@@ -11,9 +11,12 @@
 #               from a terminal it also prints as it goes. The run's output is
 #               appended to the log, and its one-line verdict (reclaimed MB,
 #               self-check) is shown as a macOS notification (bin/notify-local).
+#               The run, with a RAM section before and after (bin/mem-report,
+#               report only), is also saved as a markdown report in
+#               ~/dev/audit-reports/weekly-cleanup/ (bin/write-report, D86).
 #               Nothing leaves the Mac.
 #   --dry-run   show sizes and what each step would run; change nothing,
-#               leave the log untouched, no notification.
+#               leave the log untouched, write no report, no notification.
 #   --no-notify clean and log, but show no notification.
 #
 # Sections, each independent — one failing (e.g. Docker not running)
@@ -25,8 +28,14 @@
 #
 # Env:  NOTIFY_BIN       the notifier (default: notify-local next to this script)
 #       WEEKLY_CHECK_BIN the self-check (default: weekly-cleanup-check next to it)
+#       MEM_REPORT_BIN   the RAM section (default: mem-report next to this script)
+#       WRITE_REPORT_BIN the report writer (default: write-report next to it)
+#       REPORT_DIR       where write-report saves (default: ~/dev/audit-reports)
 #       NM_STALE_DAYS    days a ~/dev project must be untouched before its
 #                        node_modules is removed (default 60, D47)
+#       MAINT_PRETTY     1 or 0: force the terminal view (bin/maint-pretty) on or
+#                        off; default on when stdout is a terminal. NO_COLOR and
+#                        FORCE_COLOR set its colour (D93).
 #
 # Exit: 0 done and self-check OK, 1 the self-check found a problem (bin/weekly-cleanup-check),
 #       2 bad usage. A notification that cannot be shown never fails the run.
@@ -54,6 +63,27 @@ LOG_FILE="$HOME/.weekly-disk-cleanup.log"
 NOTIFY_BIN="${NOTIFY_BIN:-${0:A:h}/notify-local}"
 NM_ROOT="$HOME/dev"
 NM_STALE_DAYS="${NM_STALE_DAYS:-60}"
+# RAM section and markdown report (D86). Resolved here, at top level: inside a
+# function zsh's $0 is the function name.
+MEM_REPORT_BIN="${MEM_REPORT_BIN:-${0:A:h}/mem-report}"
+WRITE_REPORT_BIN="${WRITE_REPORT_BIN:-${0:A:h}/write-report}"
+
+# Terminal view (D93). The run's plain text, which the log, the report, the
+# self-check and the notification read, never changes; a terminal sees it drawn
+# by bin/maint-pretty (steps [n/N], colour, symbols, heartbeat, summary table).
+# Decided once, here: inside the pipe below stdout is no longer the terminal.
+PRETTY_BIN="${MAINT_PRETTY_BIN:-${0:A:h}/maint-pretty}"
+SELF_PATH="${0:A}"   # inside pretty() $0 would be the function name
+case "${MAINT_PRETTY:-}" in
+  1) PRETTY=true ;; 0) PRETTY=false ;;
+  *) if [ -t 1 ]; then PRETTY=true; else PRETTY=false; fi ;;
+esac
+[ -x "$PRETTY_BIN" ] || PRETTY=false
+if [ -n "${NO_COLOR:-}" ]; then PRETTY_COLOR=--no-color
+elif [ -n "${FORCE_COLOR:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ] || [ -t 1 ]; then PRETTY_COLOR=--color
+else PRETTY_COLOR=--no-color
+fi
+pretty() { "$PRETTY_BIN" --steps-from "$SELF_PATH" "$PRETTY_COLOR"; }
 
 # act <cmd...> — every step that changes something goes through here, so
 # --dry-run is one switch rather than one per section.
@@ -120,6 +150,10 @@ echo "  Weekly disk cleanup - $(date)$($DRY_RUN && echo '  [DRY RUN]')"
 echo "======================================================"
 echo "Free before: $(df -h "$HOME" | awk 'NR==2 {print $4}')"
 free_kb_before=$(df -k "$HOME" | awk 'NR==2 {print $4}')
+
+# --- Memory before (report only, frees nothing — D86) -----------------------
+echo ""
+if [ -x "$MEM_REPORT_BIN" ]; then "$MEM_REPORT_BIN" before; else echo "mem-report not found, memory skipped"; fi
 
 # --- npm cache ------------------------------------------------------------
 # Verifies integrity, then wipes ~/.npm/_cacache (every package tarball
@@ -441,6 +475,10 @@ fi
 # is the client's own preference (mirror → stream), not a command: deleting the
 # mirrored files directly would propagate the deletion upstream.
 
+# --- Memory after --------------------------------------------------------------
+echo ""
+if [ -x "$MEM_REPORT_BIN" ]; then "$MEM_REPORT_BIN" after; else echo "mem-report not found, memory skipped"; fi
+
 echo ""
 echo "Free after: $(df -h "$HOME" | awk 'NR==2 {print $4}')"
 if ! $DRY_RUN; then
@@ -459,14 +497,24 @@ echo "Done: $(date)"
 # before, not after, so the trim never races this run's lines), and summed up
 # in a notification. A terminal run also prints as it goes.
 if $DRY_RUN; then
-  run_cleanup
+  if $PRETTY; then run_cleanup 2>&1 | pretty; else run_cleanup; fi
   exit 0
 fi
 
 [ -f "$LOG_FILE" ] && tail -n 1000 "$LOG_FILE" > "$LOG_FILE.tmp" && mv "$LOG_FILE.tmp" "$LOG_FILE"
 RUN_OUT="$(mktemp "${TMPDIR:-/tmp}/weekly-disk-cleanup.XXXXXX")"
 trap 'rm -f "$RUN_OUT"' EXIT
-if [ -t 1 ]; then
+if $PRETTY; then
+  # One maint-pretty for the run, the self-check and the report line, so its
+  # summary table comes last and counts the self-check. It reads a FIFO on
+  # fd 3; the shell waits for it before the notification.
+  PRETTY_FIFO="$(mktemp -u "${TMPDIR:-/tmp}/weekly-disk-cleanup-view.XXXXXX")"
+  mkfifo "$PRETTY_FIFO"
+  pretty < "$PRETTY_FIFO" & pretty_pid=$!
+  exec 3> "$PRETTY_FIFO"
+  rm -f "$PRETTY_FIFO"
+  run_cleanup 2>&1 | tee "$RUN_OUT" >&3
+elif [ -t 1 ]; then
   run_cleanup 2>&1 | tee "$RUN_OUT"
 else
   run_cleanup > "$RUN_OUT" 2>&1
@@ -484,11 +532,28 @@ else
   printf '%s\n' "--- Self-check ---" "PROBLEM: $CHECK_BIN not found" "Self-check: 1 problem(s)" > "$CHECK_OUT"; check_rc=1
 fi
 { echo ""; cat "$CHECK_OUT"; } >> "$RUN_OUT"
-[ -t 1 ] && { echo ""; cat "$CHECK_OUT"; }
+if $PRETTY; then { echo ""; cat "$CHECK_OUT"; } >&3
+elif [ -t 1 ]; then echo ""; cat "$CHECK_OUT"
+fi
 cat "$RUN_OUT" >> "$LOG_FILE"
+
+# The same run as a dated markdown report beside the other reports
+# (~/dev/audit-reports/weekly-cleanup/, mode 600; bin/write-report, D86). The
+# log stays: weekly-cleanup-check, maintenance-status and the daily report read it.
+REPORT_PATH=""
+if [ -x "$WRITE_REPORT_BIN" ]; then
+  REPORT_PATH="$("$WRITE_REPORT_BIN" weekly-cleanup "Weekly disk cleanup" "$RUN_OUT")" || REPORT_PATH=""
+fi
+if $PRETTY; then
+  [ -n "$REPORT_PATH" ] && echo "Report: $REPORT_PATH" >&3
+  exec 3>&-
+  wait "$pretty_pid" 2>/dev/null
+elif [ -t 1 ] && [ -n "$REPORT_PATH" ]; then
+  echo "Report: $REPORT_PATH"
+fi
 
 if $NOTIFY; then
   "$NOTIFY_BIN" "Weekly disk cleanup" \
-    "$(grep -m1 '^Reclaimed: ' "$RUN_OUT" || echo finished) · $(grep -m1 '^Self-check: ' "$CHECK_OUT") — ~/.weekly-disk-cleanup.log" || true
+    "$(grep -m1 '^Reclaimed: ' "$RUN_OUT" || echo finished) · $(grep -m1 '^Memory (after): ' "$RUN_OUT" | sed 's/^Memory (after): /RAM /' || true) · $(grep -m1 '^Self-check: ' "$CHECK_OUT") — ${REPORT_PATH:-~/.weekly-disk-cleanup.log}" || true
 fi
 exit "$check_rc"

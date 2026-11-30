@@ -22,8 +22,10 @@
 #   8. templates  dependency drift in the curated templates (template-versions.py
 #                 --summary; check only, never --apply)
 #   9. models     newer local models on ollama.com that could replace one in the
-#                 llm lineup (model-versions.py --summary; check only, never pulls).
-#                 Runs under --quick too: one search page per role, a few seconds
+#                 llm lineup (model-versions.py --summary; check only, never pulls),
+#                 then new open-weight releases on Hugging Face from the labs in
+#                 config/llm/hf-watch (hf-models.sh --summary; D90).
+#                 Runs under --quick too: a page per role and per org, ~10 seconds
 #  10. latest     the newest weekly latest-stable test run of the projects
 #                 (latest-deps.py --summary: reads the Saturday report, runs nothing)
 #
@@ -53,6 +55,9 @@ DOTFILES_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=../security/lib/loose-files.sh
 . "$DOTFILES_DIR/security/lib/loose-files.sh"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=../security/lib/gitleaks-ack.sh
+. "$DOTFILES_DIR/security/lib/gitleaks-ack.sh"
 
 DEV_ROOT="${DEV_ROOT:-$HOME/dev}"
 OUT_DIR="$DEV_ROOT/audit-reports"
@@ -61,11 +66,13 @@ LOG_DIR="$HOME/Library/Logs/security-audit"
 OWNER=pieteradejong
 MIRROR_MAX_MB=1000
 SKIPLIST_FILE="${SKIPLIST_FILE:-$DOTFILES_DIR/private/audit/skiplist.conf}"
+GITLEAKS_ACK_FILE="${GITLEAKS_ACK_FILE:-$DOTFILES_DIR/private/audit/gitleaks-ack.tsv}"
 PERSONAL_PATTERNS_FILE="$DOTFILES_DIR/private/security/personal-patterns.conf"
 BYPASS_LOG="${SECURITY_GATE_BYPASS_LOG:-$HOME/.local/state/security-gate/bypass.log}"
 QUICK=0; FORCE_HISTORY=0; NOTIFY=1; TEMPLATES=0
 TEMPLATE_VERSIONS="${TEMPLATE_VERSIONS:-$SCRIPT_DIR/template-versions.py}"
 MODEL_VERSIONS="${MODEL_VERSIONS:-$SCRIPT_DIR/model-versions.py}"
+HF_MODELS="${HF_MODELS:-$SCRIPT_DIR/hf-models.sh}"
 LATEST_DEPS="${LATEST_DEPS:-$SCRIPT_DIR/latest-deps.py}"
 CI_STATUS="${CI_STATUS:-$SCRIPT_DIR/ci-status.py}"
 
@@ -183,8 +190,15 @@ else
     with_timeout 600 gitleaks git --redact --no-banner --log-level error --exit-code 0 \
       -c "$DOTFILES_DIR/security/gitleaks.toml" --log-opts=--all --report-format json --report-path "$rpt" "$m" >/dev/null 2>&1 \
       || warn_ "$slug: gitleaks did not finish — results may be partial"
-    n="$(num "$(grep -c '"RuleID"' "$rpt" 2>/dev/null)")"
+    # Hits triaged and recorded in the findings register are listed by fingerprint
+    # in $GITLEAKS_ACK_FILE (security/lib/gitleaks-ack.sh); only the rest FAIL.
+    if split="$(gitleaks_ack_split "$rpt" "$GITLEAKS_ACK_FILE" "$slug")"; then
+      read -r n n_ack ack_ids <<< "$split"
+    else
+      n="$(num "$(grep -c '"RuleID"' "$rpt" 2>/dev/null)")"; n_ack=0; ack_ids=-
+    fi
     [ "${n:-0}" -gt 0 ] && fail_ "$slug ($vis): gitleaks reports ${n} secret(s) in history — rotate, then decide on the repo"
+    [ "${n_ack:-0}" -gt 0 ] && info_ "$slug ($vis): ${n_ack} gitleaks history hit(s) acknowledged ($ack_ids, findings register)"
     if [ -s "$WORK/pp" ]; then
       # Content only (--format=): commit author/committer headers would match the
       # personal email on every old commit — that exposure is already known and
@@ -274,6 +288,21 @@ if [ "$mrc" -ge 2 ] && ! grep -q 'incomplete' "$WORK/models"; then
 fi
 # shellcheck disable=SC2016 # the backticks are markdown code spans, not expansions
 info_ "full table: \`model-versions-$STAMP.md\` in this directory; a candidate is a lead, not a swap (docs/maintenance.md)"
+# New open-weight releases on Hugging Face, before Ollama has them (D90).
+"$HF_MODELS" --summary --out "$OUT_DIR" > "$WORK/hf" 2> "$WORK/hf.err"
+hrc=$?
+while IFS="$(printf '\t')" read -r level text; do
+  case "$level" in
+    FAIL) fail_ "$text" ;;
+    WARN) warn_ "$text" ;;
+    INFO) info_ "$text" ;;
+  esac
+done < "$WORK/hf"
+if [ "$hrc" -ge 2 ] && ! grep -q 'incomplete' "$WORK/hf"; then
+  warn_ "hf-models.sh exit $hrc — the check is incomplete: $(head -1 "$WORK/hf.err")"
+fi
+# shellcheck disable=SC2016 # the backticks are markdown code spans, not expansions
+info_ "full table: \`hf-models-$STAMP.md\` in this directory; a release is a lead — wait for Ollama or measure it (docs/maintenance.md)"
 
 # --- 10. latest deps ------------------------------------------------------------------
 section "10. Projects against latest stable"

@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+#
+# control-room — one local app for agents, launchd, local models and maintenance (D100, D101).
+#
+# Usage: control-room [--port N] [--no-open] [--token-file PATH] [--print-url [TAB]] [--reports DIR]
+#        control-room --json
+#
+# Tabs: Home (what needs you), Agents (Claude sessions and launch agents, refreshed every 5 s),
+# Launchd (our agents, flagged plists), Models (what is in memory, Ollama's installed models
+# against the lineup, the Hugging Face cache), Maintenance (daily reports, today so far, the
+# weekly audit dashboard) and Flows. On 127.0.0.1 only, behind a token, read-only.
+# Always on as launchd com.pieterdejong.controlroom on port 8750; open it with
+#   open "$(control-room --port 8750 --token-file ~/.config/control-room/token --print-url)"
+# The server is scripts/app/control-room.py; its --help lists the pages and guards.
+set -euo pipefail
+case "${1:-}" in -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;; esac
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec python3 "$SCRIPT_DIR/../scripts/app/control-room.py" "$@"

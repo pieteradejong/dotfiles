@@ -6,7 +6,7 @@
 #   ./test.sh gate            one suite: toolchain | coverage | scan | shellcheck |
 #                                        actionlint | zsh-syntax | ruff | bin | gate | tools |
 #                                        dotaudit | containers | maint | pwdgen | logs |
-#                                        docs | claudemd | templates | latestdeps | models | cistatus |
+#                                        docs | claudemd | claudecfg | templates | latestdeps | models | cistatus |
 #                                        canary |
 #                                        entry |
 #                                        restore
@@ -42,6 +42,8 @@
 #   containers  scripts/test-containers-doctor.sh (Colima / no-Docker-Desktop doctor)
 #   maint       scripts/test-mac-maintenance.sh  (report + cache quarantine, on a
 #                                                fake HOME; notifier stubbed)
+#   llmidle     scripts/test-llm-unload-idle.sh  (idle Ollama models unloaded, busy ones
+#                                                kept; curl and lsof stubbed)
 #   pwdgen      scripts/test-pwd-gen.py          (bin/pwd-gen: contract, plus chi-square
 #                                                randomness, isolation, pin, clipboard
 #                                                clear; fake pbcopy/pbpaste)
@@ -54,6 +56,8 @@
 #                                                diagrams well-formed and generic)
 #   claudemd    scripts/test-claude-md-check.py (the CLAUDE.md fact check against stub
 #                                                tools; never probes this Mac)
+#   claudecfg   scripts/test-claude-config-check.py (security floor, deny list, hooks,
+#                                                public-safe docs; fixture HOME, D88)
 #   templates   scripts/test-template-versions.py (template dependency drift against
 #                                                fixture registries; offline, stub
 #                                                init.sh/test.sh/npm for --apply)
@@ -66,11 +70,28 @@
 #                                                local stand-in remote, stub gh; offline)
 #   models      scripts/test-model-versions.py (newer local models vs the llm lineup,
 #                                                against fixture ollama.com pages; offline)
+#   hfmodels    scripts/test-hf-models.sh       (new open-weight releases on Hugging Face from
+#                                                fixture API JSON: filters, summary, failures; offline)
 #   daily       scripts/test-daily-report.py    (the daily report over a fake HOME and ~/dev:
 #                                                job statuses, skip/fork repos untouched,
 #                                                TODO diff, privacy, file modes; offline)
-#   app         scripts/test-maintenance-app.py (the local web app on a free loopback port:
-#                                                token, Host check, day paths, escaping, CSP)
+#   flows       scripts/test-flows-map.py       (the flows page over a fake HOME: every status,
+#                                                coverage verdicts, mode 600, no external URL,
+#                                                escaping, log lines never shown; offline)
+#   views       scripts/test-flows-views.py     (the Scripts graph and Run history tabs, D95:
+#                                                edge detection and its false-positive guards,
+#                                                runs from logs/outputs/daily reports, missed
+#                                                slots, UTC stamps, privacy, read-only inputs,
+#                                                pinned edges in this repo's own scripts; offline)
+#   control-room scripts/app/test-control-room.py (the control room, D100, its Agents tab,
+#                                                D96, and Models tab, D101: Home tiles, the Launchd tab's flags, every tab
+#                                                behind the token and Host check with the nav, live
+#                                                Claude sessions by pid and start time, .key files
+#                                                never opened, token file, CSP, escaping, inputs
+#                                                unchanged, the real ps format)
+#   app         scripts/test-maintenance-app.py (the control room's Maintenance tab on a free
+#                                                loopback port: token, Host check, day paths,
+#                                                escaping, CSP, the nav put into static pages)
 #   notes       scripts/test-notes-app.py       (notes search on a free loopback port over a
 #                                                fixture folder: search, escaping, guards)
 #   mobile      scripts/test-mobile-vetting.sh  (the mobile-vetting skill's audit over two
@@ -96,7 +117,7 @@ for a in "$@"; do
     --verbose) VERBOSE="--verbose" ;;
     --docker)  DOCKER=1 ;;
     --list)    LIST=1 ;;
-    toolchain|coverage|scan|shellcheck|actionlint|zsh-syntax|ruff|bin|gate|tools|dotaudit|containers|maint|pwdgen|logs|docs|claudemd|templates|latestdeps|models|cistatus|canary|daily|app|notes|mobile|entry|restore) ONLY="$a" ;;
+    toolchain|coverage|scan|shellcheck|actionlint|zsh-syntax|ruff|bin|gate|tools|dotaudit|containers|maint|llmidle|pwdgen|logs|docs|claudemd|claudecfg|templates|latestdeps|models|hfmodels|cistatus|canary|daily|flows|views|control-room|app|notes|mobile|entry|restore) ONLY="$a" ;;
     -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 2 ;;
   esac
@@ -109,24 +130,35 @@ security/patterns.sh
 security/lib/visibility.sh
 security/lib/logs.sh
 security/lib/loose-files.sh
+security/lib/gitleaks-ack.sh
 claude/hooks/guard-git-bypass.sh
 claude/hooks/guard-github-write.sh
 claude/hooks/session-start.sh
 claude/hooks/stop-log-check.sh
 claude/hooks/prompt-followup.sh
 claude/hooks/stop-notify.sh
+claude/hooks/statusline.sh
 scripts/dev-audit.sh
 scripts/audit/lib.sh
 scripts/audit/10-git-hygiene.sh
 scripts/audit/20-policy.sh
 scripts/audit/30-privacy.sh
 scripts/audit/40-disk.sh
+scripts/audit/45-backup-decision.sh
 scripts/audit/50-gate.sh
 scripts/audit/60-launchd.sh
+scripts/audit/70-deps.sh
+scripts/audit/75-unused-deps.sh
+scripts/audit/80-deploy.sh
+scripts/audit/90-quality.sh
 scripts/audit/render-report.sh
 scripts/containers-doctor.sh
 scripts/github-security-sweep.sh
+scripts/hf-models.sh
+scripts/test-hf-models.sh
 scripts/mac-maintenance.sh
+scripts/llm-unload-idle.sh
+scripts/test-llm-unload-idle.sh
 scripts/security-audit.sh
 scripts/sync-dotfiles.sh
 scripts/template-canary.sh
@@ -142,10 +174,17 @@ bin/whatsup
 bin/doc-dupes
 bin/media-backup
 bin/weekly-cleanup-check
+bin/maint-pretty
+bin/maintenance
 bin/notify-local
 bin/maintenance-status
 bin/maintenance-app
+bin/flows
+bin/agents-app
+bin/control-room
 bin/notes-app
+bin/mem-report
+bin/write-report
 "
 
 # zsh scripts. shellcheck has no zsh support, so these get `zsh -n` instead of a
@@ -202,6 +241,8 @@ bin/pwd-gen
 scripts/audit-dashboard.py
 scripts/claude-md-check.py
 scripts/test-claude-md-check.py
+scripts/claude-config-check.py
+scripts/test-claude-config-check.py
 scripts/test-docs.py
 scripts/test-pwd-gen.py
 scripts/template-versions.py
@@ -214,6 +255,14 @@ scripts/ci-status.py
 scripts/test-ci-status.py
 scripts/daily-report.py
 scripts/test-daily-report.py
+scripts/flows-map.py
+scripts/test-flows-map.py
+scripts/flows-views.py
+scripts/test-flows-views.py
+scripts/app/agents.py
+scripts/app/control-room.py
+scripts/app/models.py
+scripts/app/test-control-room.py
 scripts/maintenance-app.py
 scripts/test-maintenance-app.py
 scripts/notes-app.py
@@ -249,17 +298,23 @@ suite_what() {
     dotaudit)   echo "the read-only workspace audit reports what its fixtures hold" ;;
     containers) echo "the Colima doctor (no Docker Desktop)" ;;
     maint)      echo "the maintenance report and cache quarantine, on a fake HOME" ;;
+    llmidle)    echo "idle Ollama models are unloaded and busy ones kept, with curl and lsof stubbed" ;;
     pwdgen)     echo "bin/pwd-gen: contract, randomness, isolation, wordlist pin, clipboard clear" ;;
     logs)       echo "decision log and changelog coverage: whatsup, the hooks, the gate's log rules" ;;
     docs)       echo "policy doc links, anchors and index; workspace CLAUDE.md in sync; mermaid diagrams" ;;
     claudemd)   echo "the CLAUDE.md fact check, against stub tools" ;;
+    claudecfg)  echo "the Claude Code security floor, deny list and hooks check, on a fixture HOME" ;;
     templates)  echo "template dependency drift, against fixture registries (offline)" ;;
     latestdeps) echo "projects against latest stable in throwaway clones: scope, verdicts, --apply (offline)" ;;
     models)     echo "newer local models against the llm lineup, from fixture pages (offline)" ;;
+    hfmodels)   echo "new open-weight releases on Hugging Face from fixture API JSON: filters, failures, check only (offline)" ;;
     cistatus)   echo "CI status of every own repo from a stub gh: green/red/stale/none/error, scope, read-only (offline)" ;;
     canary)     echo "template canary through the real gate to a local stand-in remote: copy, rewrite, push, wait (offline)" ;;
     daily)      echo "the daily report over a fake HOME and ~/dev: jobs, repos, TODO diff, privacy (offline)" ;;
-    app)        echo "the local web app on a loopback port: token, Host check, paths, escaping, CSP" ;;
+    flows)      echo "the backup and maintenance flows page over a fake HOME: statuses, coverage, privacy (offline)" ;;
+    views)      echo "the flows page's Scripts graph and Run history: edges, false positives, runs, missed slots, read-only (offline)" ;;
+    control-room) echo "the control room on a loopback port: Home, Launchd flags, Agents (sessions, .key never opened), Models (stub Ollama: GET only, loopback only; HF cache stays inside), nav, token, Host, CSP, read-only" ;;
+    app)        echo "the control room's Maintenance tab on a loopback port: token, Host check, paths, escaping, CSP, nav" ;;
     notes)      echo "notes search on a loopback port: AND/phrase/ranking, escaping, ids, token, Host, CSP" ;;
     mobile)     echo "the mobile-vetting audit: a clean fixture passes, a broken one trips every check (skips without npm ci)" ;;
     entry)      echo "init.sh and run.sh: help, usage errors, --check never installs" ;;
@@ -438,16 +493,22 @@ run_suite tools    bash scripts/test-security-tools.sh $VERBOSE
 run_suite dotaudit bash scripts/test-dev-audit.sh $VERBOSE
 run_suite containers bash scripts/test-containers-doctor.sh $VERBOSE
 run_suite maint    bash scripts/test-mac-maintenance.sh $VERBOSE
+run_suite llmidle  bash scripts/test-llm-unload-idle.sh $VERBOSE
 run_suite pwdgen   python3 scripts/test-pwd-gen.py $VERBOSE
 run_suite logs     bash scripts/test-logs.sh $VERBOSE
 run_suite docs     python3 scripts/test-docs.py $VERBOSE
 run_suite claudemd python3 scripts/test-claude-md-check.py $VERBOSE
+run_suite claudecfg python3 scripts/test-claude-config-check.py $VERBOSE
 run_suite templates python3 scripts/test-template-versions.py $VERBOSE
 run_suite latestdeps python3 scripts/test-latest-deps.py $VERBOSE
 run_suite models   python3 scripts/test-model-versions.py $VERBOSE
+run_suite hfmodels bash scripts/test-hf-models.sh $VERBOSE
 run_suite cistatus python3 scripts/test-ci-status.py $VERBOSE
 run_suite canary   bash scripts/test-template-canary.sh $VERBOSE
 run_suite daily    python3 scripts/test-daily-report.py $VERBOSE
+run_suite flows    python3 scripts/test-flows-map.py $VERBOSE
+run_suite views    python3 scripts/test-flows-views.py $VERBOSE
+run_suite control-room python3 scripts/app/test-control-room.py $VERBOSE
 run_suite app      python3 scripts/test-maintenance-app.py $VERBOSE
 run_suite notes    python3 scripts/test-notes-app.py $VERBOSE
 run_suite mobile   bash scripts/test-mobile-vetting.sh

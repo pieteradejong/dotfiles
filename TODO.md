@@ -6,8 +6,37 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
 
 ## Verify after the next scheduled runs
 
+- [ ] D93 addendum, 2026-11-27: run `maintenance` once in iTerm2 and look at the drawn view: colour, bar alignment, the ⚠ on SCHEDULED JOBS. Then compare its load and CPU % with Activity Monitor, and record the result in the addendum's `Verified:`.
+- [ ] D93 addendum, 2026-11-27: the planned visualization items in README § Visualization plans: `maintenance --trend` sparklines from the saved reports, the summary table in markdown reports, and `weekly-cleanup-check`/`maintenance-status` through the view.
+- [ ] 2026-11-27: commit `bin/maintenance` with the terminal-view work above, when Pieter asks. It is untracked; its tests are in `scripts/test-bin.sh` and it is in the shellcheck list in `test.sh`.
+
+- [ ] D93 addendum, 2026-11-26: run `weekly-disk-cleanup.sh` for real once from iTerm2 (not `--dry-run`). That is the FIFO path, so check that the self-check and `Report:` lines come before the `▶ Summary` table, the prompt returns after it, `~/.weekly-disk-cleanup.log` has the plain run with no `▶`, and the notification text is unchanged. Also look at both scripts' view in iTerm2 itself: colour, emoji alignment, bars. Record it in the D93 addendum's `Verified:`.
+- [ ] D93 addendum, 2026-11-26: the pty dry run spent 1m30s in *Stale node_modules* (48 folders under `~/dev`), the longest weekly step. In `mac-maintenance.sh`, the DISK section's top-10 home-folder `du` took 3m10s of a 3m32s dry run. Consider a per-folder counter (`12/48 projects`, `4/30 folders`) inside each, or faster checks (for DISK, a cached or `-d 1` APFS-aware size). The heartbeat now shows the wait but does not shorten it.
+- [ ] D93 addendum, 2026-11-26: commit the terminal-view work when Pieter asks: `bin/maint-pretty` (untracked) plus its edits in `bin/weekly-disk-cleanup.sh`, `scripts/mac-maintenance.sh`, `scripts/test-bin.sh`, `scripts/test-mac-maintenance.sh`, `test.sh` and the docs. All of these files also hold other sessions' uncommitted changes, so decide the split first.
+- [ ] 2026-11-26, found while running `./test.sh docs` for the D93 addendum: it fails 1 check, because `~/dev/templates/CLAUDE.md` (edited 09:37 by another session) no longer matches `claude/templates-CLAUDE.md`. Decide which copy is right, make the source match, and copy it over.
+- [x] D96, 2026-11-26 (replaced 2026-11-27 by the D100 item below: agents-app is now the control room's Agents tab, and its launchd job and token are gone): open `agents-app` from the bookmark (`agents-app --port 8750 --token-file ~/.config/agents-app/token --print-url`) on the Mac, and on the phone if it can reach the Mac. Check that it updates every 5 s, that the four 🟡 *waiting for you* sessions are the ones you expect, and that the filters work. After the next reboot or login, check that `com.pieterdejong.agentsapp` came back on port 8750 with the same token. Record both in D96's `Verified:`.
+- [ ] D100, 2026-11-27: make the new bookmark: run `open "$(control-room --port 8750 --token-file ~/.config/control-room/token --print-url)"` in your own terminal and bookmark the page; the old agents-app bookmark no longer works. Check that Home's 🟡 waiting sessions and 🔴 failed agents match what you expect, the Agents tab refreshes every 5 s, and the Launchd and Maintenance tabs open. After the next reboot or login, check that `com.pieterdejong.controlroom` came back on port 8750 with the same token. Record both in D100's `Verified:`.
+- [ ] D100, 2026-11-27: on or after 2026-12-04, archive the shims `bin/agents-app` and `bin/maintenance-app` (move them to `archive/` with a row in its README, and drop them from `test.sh`, `test-bin.sh` and `bin/README.md`).
+- [x] D100, 2026-11-27 (done the same day: 32 of 33 pass; `docs` fails only on the CLAUDE.md sync checks from other work, in D100's `Verified:`): the full `./test.sh` after the control-room merge was running when D100 was written; record its summary in D100's `Verified:`.
+- [ ] D101, 2026-11-27 (kickstarted and checked the same day: 200 with the cookie and 403 without it on `/models` and `/api/models`, in D101's `Verified:`): after the next `llm` prompt, check that "In memory" shows that model and that it is gone 5 min later. Record this in D101's `Verified:`.
+- [ ] D101, 2026-11-27: Models-tab stretch goals, each only when Pieter asks. M1: newer-model leads from the newest `model-versions` / `hf-models` reports (better: have those scripts also write a small JSON). M2: other servers' OpenAI-compatible `/v1/models` on the endpoints `bin/llm` probes (LM Studio 1234, llama-server 8080). M3: an unload button; it breaks read-only and needs a decision. M4: a sparkline of GB in memory over the day. M5: other model stores (`~/.cache/whisper`, `~/.cache/torch`, LM Studio, project `models/` folders).
+- [ ] D101, 2026-11-27: the D95/D100 commit item below also carries D101: `scripts/app/models.py` and the edits to `control-room.py`, `test-control-room.py`, `maintenance-app.py`, `test-maintenance-app.py`, `bin/control-room`, `test-bin.sh`, `test.sh` and the docs.
+- [ ] D100, 2026-11-27: stretch goals, one at a time and each only when Pieter asks. S2: a per-agent page with its run-history strip and its last log lines, redacted and capped. S3: phone access (Tailscale or a LAN bind; it needs its own decision). S4: a menu-bar badge reading `/api/summary`. S5: a push on a newly failing agent. S6: actions (kickstart, re-run), which break read-only and need a decision. S7: server-sent events instead of the 5 s poll. S9: search across tabs. S10: a "problems only" view on Home. Plan: `~/.claude/plans/clever-watching-church-of-d049e7a2-0efe-4f90-9f94-3992bec6e10d.md`.
+- [ ] D96, 2026-11-26: `~/.claude/sessions/<pid>.json` is Claude Code's internal format. Add a check that warns when a live session file lacks `pid`, `procStart` or `status` (e.g. a `--json` self-check in the daily report), so a format change shows up instead of the page going quiet.
+- [ ] D96, 2026-11-26: the app shows 21 Claude sessions, 16 idle, some for 4–5 days. Close the ones that are done (an idle session keeps its process and Remote Control link).
+- [ ] D95, 2026-11-26: after the 07:00 daily report on 2026-11-27, open `~/dev/audit-reports/flows/flows.html` (or `maintenance-app` → *Flows, scripts & runs*) and check the *Scripts graph* and *Run history* tabs in a real browser: tap a script and see its upstream and downstream highlighted, check that the run strip shows the 27th's runs, and on the phone check that it opens at today. Record it in D95's `Verified:`.
+- [ ] D95, 2026-11-26: the run history shows what to act on: *Dev → Drive* failed 15 of 16 runs (the known `check` difference), *Notes sync on save* 10 of 17, *Docs → Drive* 6 and *Notes → Drive* 5 of 15. *Daily report* missed 2026-11-20 to 22 (the D89 crash). Look at the docs-backup failures by target before they become normal.
+- [x] D95, 2026-11-26 (done the same day: listed beside `70-deps.sh`; `coverage`, `shellcheck`, `entry` pass): `./test.sh coverage` failed on `scripts/audit/75-unused-deps.sh` (D94's new module is in no lint list). Add it to the sh list in `test.sh`, with D94's other uncommitted work.
+- [ ] D95, 2026-11-26: commit the flows work when Pieter asks. D95 (`scripts/flows-views.py`, `scripts/test-flows-views.py` and the edits to `flows-map.py`, `maintenance-app.py`, `test-maintenance-app.py`, `test.sh` and the docs) depends on D89's still-untracked `scripts/flows-map.py`, `bin/flows` and `scripts/test-flows-map.py`, so they go in together. `test.sh` and `daily-report.py` also hold other sessions' uncommitted changes: decide the split first. `private/registers/flows.json` is untracked in the private repo. Since 2026-11-27 the same commit carries D96 and D100: `scripts/app/` (`agents.py`, `control-room.py`, `test-control-room.py`), `bin/control-room`, the two shims, `macos/com.pieterdejong.controlroom.plist`, `archive/com.pieterdejong.agentsapp.plist`, and the edits to `maintenance-app.py`, `daily-report.py`, `flows-views.py` and `test-bin.sh`.
+- [ ] D95, 2026-11-26: catalog upkeep: when a flow's job changes, update its `runs` glob and `trigger.since` in `private/registers/flows.json` (now 9 flows with `runs`, 1 with `since`), or its run history goes blank or reports missed slots.
+- [ ] D93, 2026-11-25: in a new Claude Code session, check that the status line shows model · repo · branch with the coloured `✓` / `● N` / `↑N` state, and `ctx N%` once context passes 60 %. Check that the `context_window.used_percentage` field arrives (if not, the ctx part stays hidden). In the next long task, check that Claude sends a `🔵 [n/N]` update at least every ~5 tool calls. Record both in D93's `Verified:`.
+- [ ] D93: a check that a repo's long-running scripts follow the heartbeat rule (e.g. in the `test-sh` linter: a captured runner without a heartbeat → WARN). Until then the rule is enforced only by review.
+
 - [ ] 2026-11-24 — After Saturday's `latest-deps` run: the report exists in `~/dev/audit-reports/latest-deps/`, the log has no traceback, and the *Vulns* column is filled. Check whether anything landed in `~/Library/Caches/latest-deps/.trash`, and if so which process left it (D92, Verified covers the tests only).
 - [ ] 2026-11-24 — `latest-deps.py` plans bumps from the project's working tree (`plan_bumps(name, src, …)`) but tests a clone of the committed HEAD. With an uncommitted pin change, the planned set and the tested clone disagree, and a bump for a pin changed only in the working tree is silently missed. Plan from the clone instead (D92 session).
+- [ ] D90, 2026-11-23: after the Sunday audit (2026-11-29 10:00), check `~/dev/audit-reports/security-audit-2026-11-29.md` § 9 for the `HF …` lines (or the single `HF: nothing new` INFO) and the `hf-models-2026-11-29.md` pointer, and that the file exists at mode 600. Check that the launchd run reached huggingface.co (no "check incomplete: … fetch failed"). Record it in D90's `Verified:`.
+- [ ] D89, 2026-11-22: after the next 07:00 daily report (2026-11-23), check that `~/dev/audit-reports/daily/daily-2026-11-23.md` exists (the first since the 2026-11-20 crash), that its stdout in `~/Library/Logs/daily-report/launchd.out` has the `Flows map:` line, and that `~/dev/audit-reports/flows/flows.html` has that morning's time. Check that the Daily report card is no longer `stale`. Record it in D89's `Verified:`.
+- [ ] D86, 2026-11-21: after the Sunday weekly cleanup (2026-11-22 09:00), check that `~/dev/audit-reports/weekly-cleanup/weekly-cleanup-2026-11-22-*.md` exists at mode 600 with `Reclaimed`, `Memory (before)`, `Memory (after)` and `Self-check: OK` in its summary. Check that the notification names the report, and that the next daily report's `weeklycleanup` row shows the RAM verdict and the path. Record it in D86's `Verified:`.
 - [ ] D84, 2026-11-20: in a new Claude Code session, check that a finished turn shows a "Finished in <dir>" Mac banner right away, and that a finished task sends a push to the phone while Remote Control is connected. If no banner appears, check System Settings → Notifications for Script Editor. Record it in D84's `Verified:`.
 - [ ] D79, 2026-11-17: after the Sunday audit (2026-11-22), check section 11 *CI status*: counts match a by-hand `scripts/ci-status.py`, `~/dev/audit-reports/ci-status/ci-status-2026-11-22.{md,tsv}` exist at mode 600, and red security workflows are FAIL lines. Check the next daily report's `## CI` line and its one Needs-action line. Record it in D79's `Verified:`.
 
@@ -140,6 +169,8 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
 - [ ] `./test.sh dotaudit`: two failures seen on 2026-10-10 before any maintenance change
       (`unpinned-deps-skipped` reported on the clean fixture; `unpinned-deps` count). Not part of
       the maintenance work.
+- [ ] Commit `private/claude/claude-json.json` (first `~/.claude.json` export) in the private repo, and check after the next Claude Code restart that `sync-dotfiles.sh status` still says `claude-json.json: in sync` — 2026-11-21, D85
+- [ ] Test `sync-dotfiles.sh restore` merging `claude-json.json` on a fresh machine or a throwaway `HOME`, then move D85 to `Verified: YES` — 2026-11-21, D85
 
 ## Roadmap
 
@@ -163,6 +194,46 @@ Planned additions, each with its reference doc. Nothing here is built yet. Sourc
       watchdog treats the symptom. Doc § 3.
 
 ## Tooling
+
+- [ ] 2026-11-25 (D94): work through the `unused-deps` WARNs one repo at a time with the
+      `deps-vet` skill, removing only what Pieter approves. Not a sweep: each repo is touched when
+      it is next worked on, and gets its `unused-deps` `test.sh` step then.
+- [ ] 2026-11-25 (D94): mutation-check `scripts/audit/75-unused-deps.sh` (the suite is over
+      10 minutes, so it was run once green but no assertion was seen to go red), and check that a
+      fresh session loads `deps-vet` unasked from a "bump this package" prompt.
+- [ ] 2026-11-25 (D94): extend `deps-vet` to Go (`go mod tidy -diff`) if a Go repo becomes active.
+      Today it vets JS/TS and Python only.
+
+- [ ] 2026-11-19 (restore-testing review): a fresh restore from the repo alone very likely leaves a
+      broken shell. Found by reading, not run. `shell/.zshrc` sets `ZSH="$PERSONAL_HOME_DIR/.oh-my-zsh"`,
+      and `PERSONAL_HOME_DIR` is set only in the live `~/.zshrc.secret`, not in
+      `.zshrc.secret.template`, `.zprofile` or `.zshenv`. Nothing installs oh-my-zsh or the
+      `~/powerlevel10k` clone that line 364 sources: the Brewfile's `powerlevel10k` lives under
+      `/opt/homebrew/share`. Fix: derive the variable from `$HOME`, and add an oh-my-zsh and p10k
+      bootstrap to restore or `init.sh`.
+- [ ] 2026-11-19 (restore-testing review): `./test.sh --docker restore` fails 15/16. The assertion
+      greps `.zshrc.secrets` (plural), but `.zshrc` sources `.zshrc.secret`. It has gone unnoticed
+      because neither CI nor the default run executes the suite (`skipped: needs --docker`). Fix the
+      grep, and make a skipped `restore` visible: run it in CI on ubuntu, where Docker exists.
+- [ ] 2026-11-19 (restore-testing review): `tools/Brewfile` was last written 2026-09-22. This Mac
+      has 9 formulas it lacks (actionlint, fclones, fswatch, hadolint, qrencode, restic, uv, zbar,
+      zizmor) and 3 casks (azure-cli, raspberry-pi-imager, redis-stack-server), and it lists
+      rabbitmq, which is not installed. A Mac rebuilt from it fails `./test.sh` (actionlint is
+      required). Nothing alerts on this. Add a drift check to `mac-maintenance.sh` or the daily
+      report.
+- [ ] 2026-11-19 (restore-testing review): `sync-dotfiles.sh status` compares 8 of the files that
+      restore writes. It skips `.zprofile`, `.gitignore_global`, `ssh/config`, both editor
+      settings, the iTerm plist and 5 of 10 launch agents. Today live `~/.zshrc` has 6 lines that
+      are not in the repo (an archived function, a PATH line added by an installer), and the
+      `rcdev` plist differs. Make `status` cover exactly what `restore` writes, from one shared
+      list.
+- [ ] 2026-11-19 (restore-testing review): no test reproduces a working Mac. Proposal, awaiting
+      Pieter: (1) the drift checks above, daily; (2) the Docker restore in CI on every push;
+      (3) a weekly GitHub Actions `macos-latest` job: restore into a fresh `$HOME`, then
+      `brew bundle` (core subset), `init.sh`, `./test.sh` and `test-dotfiles-setup.sh`; (4) a
+      monthly local Tart macOS VM for the full new-Mac path (clone, restore, full Brewfile,
+      `init.sh`, a login shell, the launch agents loaded, `./test.sh`). Each needs its own decision
+      entry.
 
 - [x] 2026-11-19 (D38): `pwd-gen` hardening review. (1) no `-I`, (2) unpinned wordlist,
       (3) clipboard never cleared → done 2026-11-19, D83. (5) no uniformity test → done, D82.
@@ -371,3 +442,4 @@ Weaken". Built on 2026-11-04 (the edits went through), except the GitHub setting
       `model-versions-2026-11-15.md` beside it, and that a markup change on ollama.com shows as
       "check incomplete", not as "nothing newer". Record it in D61's `Verified:` — 2026-11-10, D61
 - [ ] Pieter: push `83830af` (SESSIONS note on the 2026-11-19 ship of D79/D80) on `daily-report`, or leave it for the next push, 2026-11-19 — docs/SESSIONS.md 2026-11-17 (evening)
+- [ ] Commit D98 (`dotaudit --only` keeps its own names). Files: `scripts/dev-audit.sh`, `scripts/audit/render-report.sh`, `scripts/audit-dashboard.py`, `scripts/test-dev-audit.sh`, `scripts/test-security-tools.sh`, `.gitignore`, `docs/dev-audit.md`, `CHANGELOG.md`, `docs/design-decisions.md`. Every one of these already held other sessions' uncommitted work (about 2,900 lines across 35 files), so the commit has to be split by hunk or made together with that work. Needs Pieter's OK — 2026-11-27, D98

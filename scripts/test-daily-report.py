@@ -131,7 +131,7 @@ class DailyReport(unittest.TestCase):
                         AUDIT_LOG=str(t / "audit.log"), CLEANUP_LOG=str(t / "none.log"),
                         BACKUP_REPORT=str(t / "backup.md"), BACKUP_REGISTER=str(t / "backup-state.md"), RCDEV_LOG_DIR=str(t / "rc"),
                         CLAUDE_PROJECTS=str(self.home / ".claude/projects"), GIT=str(t / "bin/git"),
-                        NOTIFY_BIN=str(t / "bin/no-notify"))
+                        NOTIFY_BIN=str(t / "bin/no-notify"), FLOWS_MAP="")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -176,6 +176,27 @@ class DailyReport(unittest.TestCase):
         self.assertTrue(any("docs backup failed: dev" in a for a in data["needs_action"]))
         self.assertTrue(any("nightly: due Fri 05:00" in a or "nightly: due" in a for a in data["needs_action"]))
         self.assertIn("## Needs action", md)
+
+    def test_cleanup_links_newest_report_with_ram(self):
+        t = self.t
+        reg = (t / "register.md").read_text()
+        (t / "register.md").write_text(reg.replace(
+            "| `homebrew.mxcl.thing`",
+            "| `com.pieterdejong.weeklycleanup` | yes | Sundays 09:00 | cleanup | `x` | - | - |\n| `homebrew.mxcl.thing`"))
+        (t / "lc.txt").write_text(self.lc_out + "-\t0\tcom.pieterdejong.weeklycleanup\n")
+        (t / "cleanup.log").write_text(
+            "  Weekly disk cleanup - Sun Nov  8 09:00:01 EST 2026\n--- npm cache ---\nBefore: 2.0G\nAfter: 1.0G\n"
+            "Self-check: OK\n")
+        d = self.dev / "audit-reports/weekly-cleanup"
+        d.mkdir(parents=True)
+        (d / "weekly-cleanup-2026-11-01-090001.md").write_text("- Memory (after): warn, swap 9 MB\n")
+        (d / "weekly-cleanup-2026-11-08-090001.md").write_text("- Memory (after): normal, swap 3 MB\n")
+        env = dict(self.env, CLEANUP_LOG=str(t / "cleanup.log"))
+        r = self.run_report("--no-notify", env=env)
+        data = json.loads((self.dev / "audit-reports/daily/daily-2026-11-14.json").read_text())
+        res = self.job(data, "weeklycleanup")["result"]
+        self.assertIn("Self-check OK · RAM normal, swap 3 MB — `~/dev/audit-reports/weekly-cleanup/"
+                      "weekly-cleanup-2026-11-08-090001.md`", res, r.stderr)
 
     def test_latest_deps_counts_only(self):
         t = Path(self.env["LAUNCHD_REGISTER"]).parent
@@ -287,6 +308,24 @@ class DailyReport(unittest.TestCase):
         self.assertEqual(jobs["com.vendor.sneaky"]["flags"], ["new"])
         self.assertNotIn("new", jobs["com.vendor.daemon"]["flags"])
         self.assertIn("new launchd job(s) since the last report: com.vendor.sneaky", " ".join(data["needs_action"]))
+
+    def test_plist_with_invalid_xml_comment_does_not_crash(self):
+        # plutil accepts `--` inside a comment; strict XML (plistlib) raises ExpatError.
+        (self.home / "Library/LaunchAgents/com.pieterdejong.badxml.plist").write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n'
+            '<!-- runs with --port 1 --no-open -->\n<key>Label</key><string>com.pieterdejong.badxml</string>\n'
+            '</dict></plist>\n')
+        r, _md, data = self.report()
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertIn(r.returncode, (0, 1), r.stderr)
+        self.assertIn("com.pieterdejong.badxml", [j["label"] for j in data["launchd"]])
+
+    def test_flows_map_runs_after_report_and_its_failure_is_ignored(self):
+        stub = self.t / "bin/flows-stub.py"
+        stub.write_text("import sys\nprint('Flows map: stub')\nsys.exit(4)\n")
+        r = self.run_report("--no-notify", env=dict(self.env, FLOWS_MAP=str(stub)))
+        self.assertEqual(r.returncode, 1, r.stderr)  # same exit as without the hook
+        self.assertIn("flows-map exit 4", r.stderr)
 
     def test_backup_targets_from_register(self):
         _, md, data = self.report()

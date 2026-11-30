@@ -49,6 +49,18 @@ export NOTIFY_BIN="$NOTIFY_STUB"
 notify_calls() { [ -f "$T/notify.args" ] && wc -l < "$T/notify.args" | tr -d ' ' || echo 0; }
 reset_notify() { rm -f "$T/notify.args" "$T/notify.rc"; }
 
+# The LLM MODELS section would unload this Mac's real Ollama models, so the
+# suite always points LLM_UNLOAD_BIN at a stub that records its arguments.
+LLM_STUB="$T/llm-unload-stub"
+cat > "$LLM_STUB" <<'EOF'
+#!/bin/sh
+echo "args:$*" >> "$(dirname "$0")/llm.args"
+echo "LLM: unloaded 1 model(s), 17.0 GB freed"
+exit 1
+EOF
+chmod +x "$LLM_STUB"
+export LLM_UNLOAD_BIN="$LLM_STUB"
+
 # fresh_home <dir> — a fake HOME with three app caches, the three caches the
 # weekly cleanup owns, and an empty Trash.
 fresh_home() {
@@ -110,6 +122,9 @@ n_now="$(find "$H/Library/Caches" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
   && pass "--dry-run moved nothing ($n_now cache entries intact)" || fail "--dry-run moved nothing ($n_now of $n_before left)"
 [ -z "$(find "$H/.Trash" -mindepth 1)" ] && pass "--dry-run put nothing in Trash" || fail "--dry-run put nothing in Trash"
 [ -z "$(find "$H" -maxdepth 1 -name 'maintenance-*.log')" ] && pass "--dry-run writes no log" || fail "--dry-run writes no log"
+[ ! -e "$H/dev/audit-reports" ] && pass "--dry-run writes no report" || fail "--dry-run writes no report"
+grep -q '^Memory: [a-z]*, swap ' "$OUT" && pass "the Memory section ends in its verdict line (bin/mem-report)" || fail "Memory verdict line"
+grep -q '^Largest folders in your home folder' "$OUT" && pass "the DISK section lists the largest home folders" || fail "largest home folders"
 [ "$(notify_calls)" = 0 ] && pass "--dry-run shows no notification" || fail "--dry-run notified ($(notify_calls) call(s))"
 grep -q 'dev/projects/media/s3-report.sh not found, skipped' "$OUT" \
   && pass "the S3 media section is skipped when the media repo's report is missing" \
@@ -121,7 +136,18 @@ HOME="$H" MEDIA_REPORT_BIN="$MEDIA_STUB" "$MAINT" --dry-run > "$OUT" 2>&1; rc=$?
 grep -A1 -- '--- S3 MEDIA ARCHIVE' "$OUT" | grep -q 's3://stub-bucket: 3 objects' \
   && pass "the S3 media section prints the media repo's report" || fail "the S3 media section prints the media repo's report"
 [ "$rc" = 0 ] && pass "a failing S3 report does not fail the run" || fail "a failing S3 report does not fail the run (rc=$rc)"
-for h in UPTIME MEMORY DISK 'LAST WEEKLY CLEANUP' 'S3 MEDIA ARCHIVE' 'LIBRARY CACHES'; do
+grep -q '^args:--dry-run$' "$T/llm.args" 2>/dev/null && ! grep -q '^args:$' "$T/llm.args" \
+  && pass "--dry-run passes --dry-run to the LLM unloader" || fail "LLM unloader args: $(cat "$T/llm.args" 2>/dev/null)"
+grep -A1 -- '--- LLM MODELS' "$OUT" | grep -q '^LLM: unloaded 1 model' \
+  && pass "the LLM MODELS section prints the unloader's verdict" || fail "LLM MODELS section output"
+awk '/^--- LLM MODELS/{l=NR} /^--- Memory/{m=NR} END{exit !(l && m && l < m)}' "$OUT" \
+  && pass "LLM MODELS runs before the memory report" || fail "LLM MODELS before Memory"
+[ "$rc" = 0 ] && pass "a failing LLM unloader does not fail the run" || fail "failing LLM unloader (rc=$rc)"
+: > "$OUT"
+HOME="$H" LLM_UNLOAD_BIN="$T/no-such-unloader" "$MAINT" --dry-run > "$OUT" 2>&1
+grep -q 'no-such-unloader not found, skipped' "$OUT" && pass "a missing LLM unloader is skipped" || fail "missing LLM unloader"
+rm -f "$T/llm.args"
+for h in UPTIME Memory DISK 'LAST WEEKLY CLEANUP' 'S3 MEDIA ARCHIVE' 'LIBRARY CACHES' 'LLM MODELS'; do
   grep -q -- "--- $h" "$OUT" && pass "report has the $h section" || fail "report has the $h section"
 done
 
@@ -131,6 +157,17 @@ H="$T/real"; fresh_home "$H"
 : > "$OUT"
 HOME="$H" "$MAINT" > "$OUT" 2>&1; rc=$?
 [ "$rc" = 0 ] && pass "real run exits 0" || fail "real run exits 0 (rc=$rc)"
+# Report (D86): one markdown file under the fake HOME's audit-reports, mode 600.
+reports="$(find "$H/dev/audit-reports/mac-maintenance" -name 'mac-maintenance-*.md' 2>/dev/null)"
+n_reports="$(printf '%s' "$reports" | grep -c . || true)"
+[ "$n_reports" = 1 ] && pass "real run writes one report in ~/dev/audit-reports/mac-maintenance/" || fail "real run writes one report ($n_reports found)"
+if [ "$n_reports" = 1 ]; then
+  [ "$(stat -f %Lp "$reports")" = 600 ] && pass "the report is mode 600" || fail "the report is mode $(stat -f %Lp "$reports")"
+  [ "$(stat -f %Lp "$H/dev/audit-reports/mac-maintenance")" = 700 ] && pass "the report folder is mode 700" || fail "the report folder mode"
+  grep -q -- '^--- Memory ---' "$reports" && grep -q '^- Moved: 2 item' "$reports" && grep -q '^- Memory: ' "$reports" \
+    && pass "the report holds the Memory section and a summary with Moved and Memory" || fail "report content"
+  grep -qF "Report: $reports" "$OUT" && pass "the run prints the report path" || fail "the run prints the report path"
+fi
 dest="$(find "$H/.Trash" -mindepth 1 -maxdepth 1 -name 'mac-maintenance-caches-*' | head -1)"
 [ -n "$dest" ] && pass "one dated quarantine folder in ~/.Trash" || fail "no quarantine folder in ~/.Trash"
 [ -e "$dest/com.example.app/data" ] && [ -e "$dest/com.example.other/sub/data" ] \
@@ -146,11 +183,12 @@ log="$(find "$H" -maxdepth 1 -name 'maintenance-*.log' | head -1)"
 [ -n "$log" ] && grep -q 'macOS Maintenance Report' "$log" && grep -q '^Moved: 2' "$log" \
   && pass "log written to ~/maintenance-YYYYMMDD.log with the same report" || fail "log missing or incomplete"
 grep -q 'Done: ' "$OUT" && pass "report ends with Done" || fail "report ends with Done"
-# One notification per real run: the Moved count, the weekly-cleanup verdict
-# (this fake HOME has no weekly log, so the check reports problems), the log path.
+# One notification per real run: the Moved count, the RAM verdict, the
+# weekly-cleanup verdict (this fake HOME has no weekly log, so the check reports
+# problems), and the report path (the log path when no report was written).
 [ "$(notify_calls)" = 1 ] && pass "real run shows one notification" || fail "real run notified $(notify_calls) time(s)"
-grep -qE "^Mac maintenance	Moved: 2 item\(s\) · weekly cleanup [0-9]+ problem\(s\) — .*/maintenance-[0-9]{8}\.log$" "$T/notify.args" 2>/dev/null \
-  && pass "notification: title, Moved count, weekly-cleanup verdict, log path" || fail "notification text: $(cat "$T/notify.args" 2>/dev/null)"
+grep -qE "^Mac maintenance	Moved: 2 item\(s\) · RAM [a-z]+, swap [0-9?]+ MB · weekly cleanup [0-9]+ problem\(s\) · LLM: unloaded 1 model\(s\), 17.0 GB freed — .*/audit-reports/mac-maintenance/mac-maintenance-[0-9-]+\.md$" "$T/notify.args" 2>/dev/null \
+  && pass "notification: title, Moved count, RAM, weekly-cleanup verdict, LLM verdict, report path" || fail "notification text: $(cat "$T/notify.args" 2>/dev/null)"
 grep -qi 'mail' "$log" && fail "the log mentions no mail" || pass "the log mentions no mail"
 
 # A second run on the now-empty tree is a no-op that still reports.
@@ -164,6 +202,23 @@ n_dirs="$(find "$H/.Trash" -mindepth 1 -maxdepth 1 -name 'mac-maintenance-caches
   && pass "second run notifies its own result (Moved: 0)" || fail "second run notification: $(cat "$T/notify.args" 2>/dev/null)"
 
 # ── 4b. notification switches ──────────────────────────────────────────────
+header "terminal view (bin/maint-pretty, D93)"
+# A captured run is plain text: the view is for a terminal only.
+H="$T/view"; fresh_home "$H"
+HOME="$H" "$MAINT" --no-notify > "$OUT" 2>&1
+! grep -qE '▶|\[[0-9]+/[0-9]+\]' "$OUT" && pass "a captured run shows no view (stdout is not a terminal)" || fail "captured run carries the view"
+# MAINT_PRETTY=1 stands in for a terminal: the screen gets the drawn view, the
+# log keeps the plain text the notification and report read.
+H="$T/view2"; fresh_home "$H"
+MAINT_PRETTY=1 NO_COLOR=1 HOME="$H" "$MAINT" --no-notify > "$OUT" 2>&1; rc=$?
+log="$(find "$H" -maxdepth 1 -name 'maintenance-*.log' | head -1)"
+[ "$rc" = 0 ] && grep -q '^▶ \[1/6\] UPTIME$' "$OUT" && grep -q '^▶ Summary$' "$OUT" \
+  && grep -qE '^  ✓ [0-9]+ +▷ [0-9]+ +✗ [0-9]+ · ' "$OUT" && ! grep -q "$(printf '\033')" "$OUT" \
+  && pass "MAINT_PRETTY=1: steps [n/6], a summary table, no colour under NO_COLOR" \
+  || fail "view run (rc=$rc): $(grep -E '^▶' "$OUT" | head -3 | tr '\n' '|')"
+[ -n "$log" ] && grep -q '^--- UPTIME ---$' "$log" && grep -q '^Moved: ' "$log" && ! grep -q '▶' "$log" \
+  && pass "with the view on, the log is still the plain run" || fail "log under the view: $(head -3 "$log" 2>/dev/null | tr '\n' '|')"
+
 header "notification: --no-notify, and a notifier that fails"
 H="$T/nonotify"; fresh_home "$H"; reset_notify
 : > "$OUT"

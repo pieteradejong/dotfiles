@@ -27,6 +27,31 @@ Before the first `npm install <pkg>` or `pip install <pkg>`:
 - **Licence** compatible with the project's ([licensing](repo-standards.md#licensing)).
 - Pin exactly, as the repo standards require.
 
+## 1a. Keeping dependencies needed
+
+§1 asks "Need it?" once, when a package is added. The answer goes stale: code stops importing it,
+the pinned runtime grows a native replacement, a dev tool lands in runtime dependencies. So the
+question is asked again of what is already declared (D94).
+
+- **Unneeded means** one of four things:
+  - **unused**: declared, but nothing imports it and no script, CI step or config file calls it;
+  - **misplaced**: a dev or test tool in runtime dependencies, or a runtime import declared only
+    as a dev dependency;
+  - **natively replaceable**: the runtime the repo pins covers it (`fetch`, `crypto.randomUUID`,
+    `--env-file`, `tomllib`, `zoneinfo`; the list is the `deps-vet` skill's
+    `references/native-replacements.md`);
+  - **trivial**: fewer than about 20 lines of your own code would replace it.
+- **When:** whenever a session changes a manifest, the first time a session works in a repo,
+  before a commit or deploy that touched a manifest, and weekly in dotaudit.
+- **How:** the `deps-vet` skill. Its helper runs `knip` (JS/TS) and `deptry` (Python) at exact
+  pins through `npx --yes` and `uvx`, read-only. A tool that could not run means *not checked*,
+  never clean. A repo's `test.sh` carries the same pinned check as its `unused-deps` step
+  ([repo standards § Scripts](repo-standards.md#scripts-initsh-testsh-and-runsh)).
+- **Removal is proposed, then approved.** Tools miss dynamic imports, CLI-only packages and config
+  plugins, so each finding is checked against the code, and nothing is removed before Pieter says
+  yes. After a removal, `./test.sh` exits 0 and the CHANGELOG says what went.
+- **Not in forks, upstream clones or do-not-touch repos.** Their manifests are upstream's.
+
 ## 2. Lockfiles
 
 - **Committed, and reviewed in the diff.** A lockfile change nobody asked for (a new transitive

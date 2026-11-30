@@ -669,6 +669,27 @@ out="$(printf '{}' | NOTIFY_LOCAL=/nonexistent/notifier "$NOTIFY_HOOK")"; rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] && pass "a missing notifier never fails the turn" || fail "missing notifier: rc=$rc"
 
 # ================================================================================
+header "8c. claude/hooks/statusline.sh — model · repo · branch, state in colour (D93)"
+SL_HOOK="$DOTFILES_DIR/claude/hooks/statusline.sh"
+SLR="$T/sl-repo"; SLC="$T/sl-clone"
+sl_json() { printf '{"model":{"display_name":"M"},"workspace":{"current_dir":"%s"},"context_window":{"used_percentage":%s}}' "$1" "$2"; }
+git init -q "$SLR" && git -C "$SLR" -c user.email=t@t -c user.name=t commit -q --allow-empty -m a
+out="$(sl_json "$SLR" 10 | NO_COLOR=1 "$SL_HOOK")"
+[ "$out" = "M · sl-repo · $(git -C "$SLR" symbolic-ref --short HEAD) ✓" ] && pass "statusline: clean repo shows ✓, context under 60% hidden" || fail "clean: $out"
+git clone -q "$SLR" "$SLC" 2>/dev/null; git -C "$SLC" -c user.email=t@t -c user.name=t commit -q --allow-empty -m b
+touch "$SLC/new1" "$SLC/new2"
+out="$(sl_json "$SLC" 72.4 | NO_COLOR=1 "$SL_HOOK")"
+case "$out" in *"↑1 ● 2 · ctx 72%") pass "statusline: unpushed, changed and context are all shown" ;; *) fail "dirty: $out" ;; esac
+out="$(sl_json "$SLC" 90 | env -u NO_COLOR "$SL_HOOK")"
+case "$out" in *$'\033[31mctx 90%'*) pass "statusline: context from 85% is red" ;; *) fail "red ctx: $out" ;; esac
+out="$(sl_json "$SLC" 90 | NO_COLOR=1 "$SL_HOOK")"
+case "$out" in *$'\033'*) fail "NO_COLOR still wrote an escape code" ;; *) pass "statusline: NO_COLOR writes no escape code" ;; esac
+out="$(sl_json "$T" 0 | NO_COLOR=1 "$SL_HOOK")"
+[ "$out" = "M · ${T##*/}" ] && pass "statusline: outside a repo, only model and directory" || fail "no repo: $out"
+out="$(printf 'not json' | "$SL_HOOK")"; rc=$?
+[ "$rc" = 0 ] && [ -n "$out" ] && pass "statusline: bad JSON still prints a line and exits 0" || fail "bad JSON: rc=$rc"
+
+# ================================================================================
 header "9. Registration and docs"
 SET="$DOTFILES_DIR/claude/settings.json"
 jq -e '[.hooks.Stop[] | .hooks[].command] | any(test("stop-log-check\\.sh$"))' "$SET" >/dev/null \
@@ -679,7 +700,9 @@ jq -e '[.hooks.UserPromptSubmit[] | .hooks[].command] | any(test("prompt-followu
   && pass "settings.json registers prompt-followup.sh under UserPromptSubmit" || fail "UserPromptSubmit hook not registered"
 jq -e '[.hooks.Stop[] | .hooks[].command] | any(test("stop-notify\\.sh$"))' "$SET" >/dev/null \
   && pass "settings.json registers stop-notify.sh under Stop" || fail "stop-notify hook not registered"
-for f in security/lib/logs.sh bin/whatsup bin/doc-dupes claude/hooks/session-start.sh claude/hooks/prompt-followup.sh claude/hooks/stop-log-check.sh claude/hooks/stop-notify.sh scripts/test-logs.sh; do
+jq -e '.statusLine.command | test("statusline\\.sh$")' "$SET" >/dev/null \
+  && pass "settings.json uses statusline.sh as the statusLine" || fail "statusLine not registered"
+for f in security/lib/logs.sh bin/whatsup bin/doc-dupes claude/hooks/session-start.sh claude/hooks/prompt-followup.sh claude/hooks/stop-log-check.sh claude/hooks/stop-notify.sh claude/hooks/statusline.sh scripts/test-logs.sh; do
   grep -qx "$f" "$DOTFILES_DIR/test.sh" && pass "test.sh shellchecks $f" || fail "test.sh does not shellcheck $f"
 done
 grep -q 'run_suite logs' "$DOTFILES_DIR/test.sh" && pass "test.sh runs this suite (./test.sh logs)" || fail "suite not wired"

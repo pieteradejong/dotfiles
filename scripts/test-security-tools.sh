@@ -288,6 +288,15 @@ exit 1
 EOF2
 chmod +x "$A/bin/model-versions"
 export MODEL_VERSIONS="$A/bin/model-versions"
+# Stub hf-models.sh: one org with a new release, exit 1. Section 9 never reaches huggingface.co.
+cat > "$A/bin/hf-models" <<'EOF2'
+#!/bin/bash
+[ "$1" = --summary ] && [ "$2" = --out ] || exit 9
+printf 'WARN\tHF Lab: 1 new release(s) in 14 days: Lab/Good-27B (27B, 2030-01-01, Ollama: not yet)\n'
+exit 1
+EOF2
+chmod +x "$A/bin/hf-models"
+export HF_MODELS="$A/bin/hf-models"
 # Stub latest-deps.py: section 10 only reads the newest report, so --summary is all it is asked.
 cat > "$A/bin/latest-deps" <<'EOF2'
 #!/bin/bash
@@ -384,6 +393,12 @@ grep -q '^- reasoner `big:27b`: nothing newer fits 24 GB$' "$report" 2>/dev/null
   && pass "a role with nothing newer is info" || fail "model info line missing"
 grep -q 'model-versions.py exit' "$report" 2>/dev/null && fail "exit 1 (candidates found) was reported as an incomplete check" \
   || pass "exit 1 (candidates found) is not an incomplete check"
+grep -q '^- \*\*WARN\*\* HF Lab: 1 new release(s) in 14 days: Lab/Good-27B' "$report" 2>/dev/null \
+  && pass "a new open-weight release on Hugging Face is a WARN in section 9" || fail "HF release WARN missing"
+grep -q 'hf-models.sh exit' "$report" 2>/dev/null && fail "hf-models exit 1 (releases found) was reported as an incomplete check" \
+  || pass "hf-models exit 1 (releases found) is not an incomplete check"
+# shellcheck disable=SC2016 # the backticks are literal markdown
+grep -q '^- full table: `hf-models-' "$report" 2>/dev/null && pass "section 9 points to the HF table" || fail "HF table pointer missing"
 perm="$(stat -f %Lp "$report" 2>/dev/null || stat -c %a "$report" 2>/dev/null)"
 [ "$perm" = 600 ] && pass "report is mode 600" || fail "report mode $perm"
 mkdir -p "$A/plain"; cp "$A/out/security-audit-2020-01-01.md" "$A/plain/"
@@ -402,6 +417,26 @@ HOME="$A/home" DEV_ROOT="$A/dev" PATH="$A/bin:$REAL_PATH" "$DOTFILES_DIR/scripts
 [ "$rc" = 3 ] && pass "refuses to write its report into a git repo" || fail "report into git repo exit $rc"
 
 # ================================================================================
+header "gitleaks-ack.sh (acknowledged history hits, step 4)"
+# Invented fingerprints and repo names; no git, no real report.
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=../security/lib/gitleaks-ack.sh
+. "$DOTFILES_DIR/security/lib/gitleaks-ack.sh"
+G="$T/gack"; mkdir -p "$G"
+printf '[{"RuleID":"generic-api-key","Fingerprint":"aaaa1111:js/app.js:generic-api-key:2"},{"RuleID":"generic-api-key","Fingerprint":"bbbb2222:README.md:generic-api-key:9"},{"RuleID":"twitter-api-key","Fingerprint":"cccc3333:.bashrc:twitter-api-key:4"}]' > "$G/r.json"
+printf '# comment\n\nowner/demo\taaaa1111:js/app.js:generic-api-key:2\tXX-1\t2020-01-01\nowner/demo\tbbbb2222:README.md:generic-api-key:9\tXX-2\t2020-01-01\nowner/other\tcccc3333:.bashrc:twitter-api-key:4\tXX-3\t2020-01-01\n' > "$G/ack.tsv"
+out="$(gitleaks_ack_split "$G/r.json" "$G/ack.tsv" owner/demo)"
+[ "$out" = "1 2 XX-1,XX-2" ] && pass "two acknowledged, one new hit still counted as new" || fail "split gave '$out', want '1 2 XX-1,XX-2'"
+out="$(gitleaks_ack_split "$G/r.json" "$G/ack.tsv" owner/third)"
+[ "$out" = "3 0 -" ] && pass "rows for another repo acknowledge nothing" || fail "other-repo split gave '$out'"
+out="$(gitleaks_ack_split "$G/r.json" "$G/missing.tsv" owner/demo)"
+[ "$out" = "3 0 -" ] && pass "missing ack file: every hit is new" || fail "missing-file split gave '$out'"
+: > "$G/empty.json"; out="$(gitleaks_ack_split "$G/empty.json" "$G/ack.tsv" owner/demo)"
+[ "$out" = "0 0 -" ] && pass "empty report: nothing to count" || fail "empty-report split gave '$out'"
+printf 'not json' > "$G/bad.json"
+gitleaks_ack_split "$G/bad.json" "$G/ack.tsv" owner/demo >/dev/null && fail "unreadable report should return 1" || pass "unreadable report returns 1 (audit falls back to counting every hit)"
+
+# ================================================================================
 header "audit-dashboard.py (fixture reports)"
 DB="$T/dash"; mkdir -p "$DB/reports" "$DB/home"
 DASH="$DOTFILES_DIR/scripts/audit-dashboard.py"
@@ -416,6 +451,8 @@ for d in 2026-01-04:2:1 2026-01-11:3:0; do
 done
 printf 'FAIL\tprivacy\talpha\taws-access-key\tsrc/a.py:3\nWARN\tgit\talpha\tdirty-tree\t1 path\nINFO\tgit\tbeta\tdirty-tree\tx\n' > "$DB/reports/findings-2026-01-04.tsv"
 printf 'FAIL\tprivacy\talpha\taws-access-key\tsrc/a.py:3\nFAIL\tpolicy\tbeta\tno-security-ci\tno workflow\nFAIL\tgit\tgamma\tmade-up-check\t<script>alert(1)</script>\nWARN\tpolicy\tbeta\tunpinned-deps\tpackage.json\n' > "$DB/reports/findings-2026-01-11.tsv"
+# A newer partial run (D98): if the dashboard counted it, the dotaudit tile below would read 0, not 3.
+printf 'INFO\tlaunchd\tcom.example.job\tlaunchd-source-drift\tdiffers\n' > "$DB/reports/findings-2026-01-12-launchd.tsv"
 cat > "$DB/cleanup.log" <<'EOF'
   Weekly disk cleanup - Sun Jan  4 09:00:05 EST 2026
 --- npm cache ---
@@ -501,7 +538,7 @@ header "sync-dotfiles.sh sanitizers"
 # fail() calls `exit 1` — which silently replaces this suite's fail(), so the
 # first failing assertion would abort the run before the summary instead of
 # being counted. Its log() also writes to the real ~/.dotfiles-backup/sync.log.
-awk '/^(sanitize|desanitize|expand)_[a-z_]+\(\) \{/,/^\}/' \
+awk '/^(sanitize|desanitize|expand|merge)_[a-z_]+\(\) \{/,/^\}/' \
   "$DOTFILES_DIR/scripts/sync-dotfiles.sh" > "$T/sanitizers.sh"
 # shellcheck source=/dev/null
 . "$T/sanitizers.sh"
@@ -559,6 +596,40 @@ case "$out" in
   *ghcr.io*osxkeychain*) pass "sanitize_docker_config drops auth values, keeps registries and credsStore" ;;
   *) fail "sanitize_docker_config output unexpected (got: $out)" ;;
 esac
+
+# --- ~/.claude.json: only per-project approvals survive, paths become $HOME ---
+# Invented fixture. The token-shaped value is built at runtime, as above.
+ctok="sk-$(printf 'b%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24)"
+cat > "$T/claude.json" <<CJ
+{"oauthAccount":{"emailAddress":"someone@example.com"},"userID":"u-1",
+ "mcpServers":{"x":{"env":{"TOKEN":"$ctok"}}},
+ "projects":{
+  "/Users/someone/work":{"hasTrustDialogAccepted":true,"allowedTools":["Bash(ls)","Bash(ls)"],
+     "lastCost":1.5,"mcpServers":{"y":{"env":{"K":"$ctok"}}},"lastSessionId":"s-1"},
+  "/Users/someone/declined":{"hasTrustDialogAccepted":false,"allowedTools":[],"lastCost":0},
+  "/Users/someone":{"hasClaudeMdExternalIncludesApproved":true}}}
+CJ
+out="$(sanitize_claude_json < "$T/claude.json" 2>/dev/null)"
+case "$out" in
+  *"$ctok"*|*someone*|*lastCost*|*lastSessionId*|*oauthAccount*|*userID*|*mcpServers*|*declined*)
+     fail "sanitize_claude_json keeps only approvals and no home path (got: $out)" ;;
+  *) if [ "$(printf '%s' "$out" | jq -c '.projects["$HOME/work"]')" = '{"allowedTools":["Bash(ls)"],"hasTrustDialogAccepted":true}' ] \
+        && [ "$(printf '%s' "$out" | jq -c '.projects["$HOME"]')" = '{"hasClaudeMdExternalIncludesApproved":true}' ]; then
+       pass "sanitize_claude_json keeps only true/non-empty approvals, drops state and tokens, stores \$HOME"
+     else
+       fail "sanitize_claude_json output unexpected (got: $out)"
+     fi ;;
+esac
+# Merge: exported approvals land, every other live key survives, lists union.
+printf '%s' "$out" | HOME=/Users/other expand_home_paths > "$T/cj-export"
+printf '{"userID":"u-2","projects":{"/Users/other/work":{"allowedTools":["Bash(pwd)"],"lastCost":2}}}' > "$T/cj-live"
+merged="$(merge_claude_json "$T/cj-export" < "$T/cj-live" 2>/dev/null)"
+if [ "$(printf '%s' "$merged" | jq -c '[.userID, .projects["/Users/other/work"].lastCost, .projects["/Users/other/work"].hasTrustDialogAccepted, .projects["/Users/other/work"].allowedTools, .projects["/Users/other"].hasClaudeMdExternalIncludesApproved]')" \
+     = '["u-2",2,true,["Bash(ls)","Bash(pwd)"],true]' ]; then
+  pass "merge_claude_json adds the approvals and keeps the live file's own keys"
+else
+  fail "merge_claude_json output unexpected (got: $merged)"
+fi
 
 # --- sanitize_copy: a failing sanitizer keeps the old copy, not a truncated one
 printf 'ORIGINAL\n' > "$T/sc-dst"

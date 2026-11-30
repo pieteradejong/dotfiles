@@ -1,0 +1,658 @@
+#!/usr/bin/env python3
+"""test-control-room.py — tests for scripts/app/control-room.py, agents.py and models.py (D100, D96, D101).
+
+Hermetic: an invented sessions folder (with a .key file the app must never open), a stub `ps`
+and `launchctl`, a fake LaunchAgents folder (and an empty system one), launchd register, flows
+catalog, audit log and one daily report; for the Models tab an invented lineup, a Hugging Face cache
+(with a shared-store symlink and one pointing out of the cache) and a stub Ollama that records every
+request (OLLAMA_HOST points at a closed port unless a case starts the stub). TZ is fixed to America/New_York and NOW to 2026-11-22
+12:00. The server cases start the real server on a free loopback port. One case reads the real
+`ps` (its own process only) to catch a format change. The Maintenance tab's pages have their own
+suite (scripts/test-maintenance-app.py), on the same server.
+
+Usage:  scripts/app/test-control-room.py [--verbose]     Exit: 0 all passed, 1 otherwise.
+"""
+
+import hashlib
+import http.client
+import importlib.util
+import json
+import os
+import re
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SCRIPT = HERE / "control-room.py"
+MODULE = HERE / "agents.py"
+REPO = HERE.parents[1]
+EVIL = '<img src=x onerror="alert(1)">'
+
+PS_OUT = """\
+  101 Sat Nov 21 12:00:20 2026     claude
+  102 Sat Nov 21 12:00:20 2026     claude
+  103 Sat Nov 21 12:00:20 2026     claude
+  104 Sat Nov 21 12:00:20 2026     claude
+  105 Fri Nov 20 09:15:00 2026     claude
+  106 Sat Nov 21 12:00:20 2026     claude
+  107 Sat Nov  7 08:05:09 2026     claude
+  201 Sat Nov 21 10:00:00 2026     /opt/homebrew/bin/python3 web.py
+  501 Sat Nov 21 10:00:00 2026     /Applications/Logi Tune.app/Contents/MacOS/LogiTune
+  601 Sat Nov 21 10:00:00 2026     /Applications/Spotify.app/Contents/MacOS/Spotify
+"""
+
+LAUNCHCTL_LINES = (
+    "PID\\tStatus\\tLabel",
+    "201\\t0\\tcom.pieterdejong.web",
+    "-\\t2\\tcom.pieterdejong.broken",
+    "-\\t1\\tcom.pieterdejong.audit",
+    "-\\t0\\tcom.pieterdejong.weekly",
+    "501\\t0\\tcom.logitech.thing",
+    "-\\t0\\tcom.vendor.updater.helper",
+    "-\\t0\\torg.example.registered",
+    "601\\t0\\tapplication.com.spotify.client.1.2",
+    "-\\t0\\tcom.apple.Finder",
+)
+LAUNCHCTL_OUT = "\\n".join(LAUNCHCTL_LINES) + "\\n"
+
+REGISTER = """# launchd register
+
+| Label | Installed | Trigger | Runs | Source | Last change | Decision / doc |
+|---|---|---|---|---|---|---|
+| `com.pieterdejong.weekly` | yes | Sundays 09:00 | `weekly.sh` cleans **caches** | x | x | x |
+| `org.example.registered` | yes | at login | the example sync helper | x | x | x |
+| `com.pieterdejong.gone` | yes | daily 05:00 | `gone.sh` | x | x | x |
+| `com.pieterdejong.retired` | no | — | `old.sh` | x | x | x |
+"""
+
+AUDIT_LINE = "2026-11-21 10:00:00\t3 FAIL\t4 WARN\t1 new\t0 resolved\t/x/security-audit-2026-11-21.md\n"
+
+
+def daily(date):
+    return {"date": date, "generated": f"{date} 07:00:00",
+            "window": {"since": f"{date} 00:00:00", "until": f"{date} 07:00:00"},
+            "needs_action": [f"backup failed {EVIL}"], "incomplete": [],
+            "jobs": [{"name": "broken", "label": "com.pieterdejong.broken", "trigger": "daily 03:00", "cadence": "daily",
+                      "status": "failed", "last_exit": 2, "last_run": f"{date} 03:00:00",
+                      "result": "gdrive FAIL, dev OK", "note": ""}],
+            "backups": [], "admin": {"decisions": [], "changelog": [], "registers": [], "todo_opened": [],
+                                     "todo_ticked": [], "baseline": False},
+            "git": [], "sessions": {"logs": [], "claude": []},
+            "counts": {"needs_action": 1, "jobs_ok": 0, "jobs_bad": 1, "backups_ok": 0, "backups_bad": 2,
+                       "decisions": 0, "changelog": 0, "registers": 0, "todo_opened": 0, "todo_ticked": 0,
+                       "commits": 0, "claude_sessions": 0, "session_logs": 0}}
+
+CATALOG = {"flows": [
+    {"id": "web", "name": "Web server", "trigger": {"type": "watch", "label": "com.pieterdejong.web"}},
+    {"id": "audit", "name": "Audit", "trigger": {"type": "schedule", "label": "com.pieterdejong.audit"},
+     "checks": [{"launchd": "com.pieterdejong.audit", "ok_exit": [0, 1]}]},
+    {"id": "broken", "name": "Broken job", "trigger": {"type": "schedule", "label": "com.pieterdejong.broken"}},
+    {"id": "planned", "name": "Planned job", "trigger": {"type": "schedule", "label": "com.pieterdejong.planned"}},
+]}
+
+
+LINEUP = """# role tag GB
+reasoner    big:27b        18
+coder       coder:7b       5
+general     absent:26b     20   # in the lineup, not installed
+embed       embed:0.6b     1
+"""
+
+OLLAMA = {
+    "/api/version": {"version": "0.40.18"},
+    "/api/tags": {"models": [
+        {"name": "big:27b", "size": 17741872154, "modified_at": "2026-10-06T22:36:33-04:00",
+         "details": {"family": "qwen35", "parameter_size": "27.3B", "quantization_level": "Q4_K_M", "runner": "llamacpp",
+                     "context_length": 262144}},
+        {"name": "coder:7b", "size": 4_700_000_000, "modified_at": "2026-10-01T10:00:00-04:00",
+         "details": {"parameter_size": "7B", "quantization_level": "Q4_K_M", "format": "gguf"}},
+        {"name": "embed:0.6b", "size": 639150858, "modified_at": "2026-11-06T22:06:25-05:00", "details": {}},
+        {"name": "stray " + EVIL, "size": 1_000_000_000, "modified_at": "2026-11-01T00:00:00Z", "details": {}}]},
+    "/api/ps": {"models": [
+        {"name": "big:27b", "size": 19_000_000_000, "size_vram": 19_000_000_000, "expires_at": "2026-11-22T12:04:00-05:00"},
+        {"name": "coder:7b", "size": 6_000_000_000, "size_vram": 6_000_000_000, "expires_at": "2318-01-01T00:00:00Z"}]},
+}
+
+
+class StubOllama:
+    """An in-test Ollama on a free loopback port: serves OLLAMA, records (method, path) of every request."""
+
+    def __init__(self, data=OLLAMA):
+        seen = self.seen = []
+
+        class H(BaseHTTPRequestHandler):
+            def _any(self):
+                seen.append((self.command, self.path))
+                body = json.dumps(data.get(self.path, {})).encode()
+                self.send_response(200 if self.path in data else 404)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            do_GET = do_POST = do_DELETE = _any
+
+            def log_message(self, *a):
+                pass
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.host = f"127.0.0.1:{self.srv.server_address[1]}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+def closed_port():
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        return so.getsockname()[1]
+
+
+def session(pid, status, name, proc_start="Sat Nov 21 12:00:20 2026", **extra):
+    d = {"pid": str(pid), "sessionId": f"s-{pid}", "cwd": f"HOME/dev/projects/p{pid}", "startedAt": "1795262424367",
+         "procStart": proc_start, "version": "2.1.330", "kind": "interactive", "name": name,
+         "nameSource": "user", "status": status, "updatedAt": "1795264576036",
+         "statusUpdatedAt": "1795264576036", "messagingSocketPath": f"/tmp/cc-socks/{pid}.sock"}
+    d.update(extra)
+    return d
+
+
+def tree(root):
+    out = {}
+    for dp, _dn, fn in os.walk(root):
+        for f in fn:
+            p = os.path.join(dp, f)
+            st = os.lstat(p)
+            data = b""
+            if stat.S_ISREG(st.st_mode):
+                with open(p, "rb") as fh:
+                    data = fh.read()
+            out[p] = (hashlib.sha256(data).hexdigest(), st.st_mtime_ns, st.st_mode)
+    return out
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        t = self.t = Path(self.tmp.name)
+        self.home = t / "home"
+        self.inputs = t / "inputs"
+        s = self.sessions = self.inputs / "sessions"
+        for d in (s, self.inputs / "agents", self.home, t / "bin"):
+            d.mkdir(parents=True)
+        h = str(self.home)
+
+        def put(name, d):
+            (s / name).write_text(json.dumps(d).replace("HOME", h))
+
+        put("101.json", session(101, "busy", "fix-the-build"))
+        put("102.json", session(102, "waiting", "review " + EVIL))
+        put("103.json", session(103, "idle", "", bridgeSessionId="session_x", nameSource="auto"))
+        put("104.json", session(104, "idle", "local-time-start", proc_start="Sat Nov 21 07:00:20 2026"))
+        put("105.json", session(105, "idle", "recycled-pid"))          # pid alive, other start: ended
+        put("106.json", session(106, "idle", "no-proc-start", proc_start=""))
+        put("107.json", session(107, "idle", "single-digit-day", proc_start="Sat Nov 7 08:05:09 2026"))
+        put("199.json", session(199, "busy", "process-gone"))            # no such pid: ended
+        put("evil.json", session(101, "busy", "not-a-session-file-name"))
+        (s / "108.json").write_text("not json")
+        (s / "109.json").write_text("[1, 2]")
+        (s / "110.json").write_text(json.dumps(session(110, "busy", "x" * 70000)))  # over 64 KB
+        (s / "101.abc123.key").write_text("SECRET-KEY-MATERIAL")
+        os.mkfifo(s / "102.def456.key")  # opening it to read would hang: proof it is never opened
+        os.symlink(s / "101.json", s / "111.json")
+        ag = self.inputs / "agents"
+        for name in ("com.pieterdejong.web", "com.pieterdejong.planned", "com.other.ghost"):
+            (ag / f"{name}.plist").write_text("<plist/>")
+        (self.inputs / "launchd.md").write_text(REGISTER)
+        (self.inputs / "flows.json").write_text(json.dumps(CATALOG))
+        (self.inputs / "system").mkdir()
+        (self.inputs / "audit.log").write_text(AUDIT_LINE)
+        self.reports = self.inputs / "reports" / "daily"
+        self.reports.mkdir(parents=True)
+        (self.reports / "daily-2026-11-22.json").write_text(json.dumps(daily("2026-11-22")))
+        (self.reports / "daily-2026-11-22.md").write_text("# Daily report\n")
+        (self.inputs / "lineup").write_text(LINEUP)
+        hub = self.hub = self.inputs / "hf" / "hub"
+        for repo, blobs in (("models--org--small", {"aaa": 1000, "bbb": 2500}), ("models--org--shared", {"ccc": 300})):
+            (hub / repo / "blobs").mkdir(parents=True)
+            (hub / repo / "snapshots" / "rev1").mkdir(parents=True)
+            for name, n in blobs.items():
+                (hub / repo / "blobs" / name).write_bytes(b"x" * n)
+        (hub / "blobs" / "ab").mkdir(parents=True)
+        (hub / "blobs" / "ab" / "abcdef").write_bytes(b"y" * 4000)     # the shared store (deduplicated blobs)
+        os.symlink("../../blobs/ab/abcdef", hub / "models--org--shared" / "blobs" / "ddd")
+        (self.inputs / "outside.bin").write_bytes(b"z" * 9000)
+        os.symlink(self.inputs / "outside.bin", hub / "models--org--shared" / "blobs" / "eee")  # never counted
+        (hub / "version.txt").write_text("1")
+        self.stub("ps", f"#!/bin/sh\ncat <<'EOF'\n{PS_OUT}EOF\n")
+        self.stub("launchctl", f"#!/bin/sh\nprintf '{LAUNCHCTL_OUT}'\n")
+        self.env = dict(os.environ, HOME=h, TZ="America/New_York", NOW="2026-11-22T12:00:00",
+                        CLAUDE_SESSIONS_DIR=str(s), PS=str(t / "bin/ps"), LAUNCHCTL=str(t / "bin/launchctl"),
+                        LAUNCH_AGENTS_DIR=str(ag), LAUNCHD_REGISTER=str(self.inputs / "launchd.md"),
+                        FLOWS_CATALOG=str(self.inputs / "flows.json"), DEV_ROOT=str(self.home / "dev"),
+                        LAUNCHD_SYSTEM_DIRS=str(self.inputs / "system"), AUDIT_LOG=str(self.inputs / "audit.log"),
+                        DAILY_OUT=str(self.reports), DAILY_STATE_DIR=str(self.t / "state"),
+                        OLLAMA_HOST=f"127.0.0.1:{closed_port()}", LLM_LINEUP=str(self.inputs / "lineup"),
+                        HF_HUB_CACHE=str(hub), LLM_MIN_FREE_GB="15")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def stub(self, name, text):
+        p = self.t / "bin" / name
+        p.write_text(text)
+        p.chmod(0o755)
+
+    def run_app(self, *args, env=None):
+        return subprocess.run([sys.executable, str(SCRIPT), *args], env=env or self.env, capture_output=True,
+                              text=True, timeout=60, check=False)
+
+    def data(self, env=None):
+        r = self.run_app("--json", env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def by_name(self, d):
+        return {a["name"]: a for a in d["agents"]}
+
+
+class SessionsTest(Base):
+    def test_live_sessions_and_their_status(self):
+        d = self.data()
+        live = {a["name"]: a["status"] for a in d["agents"] if a["kind"] == "Claude session"}
+        self.assertEqual(live, {"fix-the-build": "busy", "review " + EVIL: "waiting", "(no name yet)": "idle",
+                                "local-time-start": "idle", "no-proc-start": "idle", "single-digit-day": "idle"})
+        self.assertIn("2 session file(s) belong to Claude sessions that have ended", d["notes"])
+
+    def test_session_fields(self):
+        a = self.by_name(self.data())["fix-the-build"]
+        self.assertEqual(a["where"], "~/dev/projects/p101")
+        self.assertEqual(a["pid"], "101")
+        self.assertTrue(a["since"] and a["last"])
+        self.assertIn("Claude Code 2.1.330", a["detail"])
+        r = self.by_name(self.data())["(no name yet)"]
+        self.assertTrue(r["remote"])
+        self.assertIn("Remote Control: reachable from claude.ai and the phone", r["detail"])
+        self.assertIn("name given automatically", r["detail"])
+
+    def test_only_digit_json_files_are_read(self):
+        d = self.data()
+        names = {a["name"] for a in d["agents"]}
+        self.assertNotIn("not-a-session-file-name", names)   # evil.json
+        self.assertNotIn("x" * 70000, names)                  # over the size cap
+        self.assertEqual(sum(1 for a in d["agents"] if a["name"] == "fix-the-build"), 1)  # the symlink is skipped
+        out = self.run_app("--json").stdout
+        self.assertNotIn("SECRET-KEY-MATERIAL", out)
+        self.assertNotIn("cc-socks", out)                     # the socket path is never shown
+
+    def test_key_files_are_never_opened(self):
+        # a FIFO named like a key file: any read of it blocks, and the run would time out
+        r = subprocess.run([sys.executable, str(SCRIPT), "--json"], env=self.env, capture_output=True,
+                           text=True, timeout=20, check=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_sort_puts_what_needs_you_first(self):
+        statuses = [a["status"] for a in self.data()["agents"]]
+        order = {"waiting": 0, "failed": 1, "busy": 2, "running": 3, "idle": 4, "scheduled": 5, "loaded": 6,
+                 "not loaded": 7}
+        self.assertEqual(statuses, sorted(statuses, key=order.get))
+        self.assertEqual(statuses[0], "waiting")
+
+    def test_without_ps_no_session_is_claimed(self):
+        d = self.data(env=dict(self.env, PS=str(self.t / "bin" / "missing")))
+        self.assertFalse([a for a in d["agents"] if a["kind"] == "Claude session"])
+        self.assertIn("ps could not be run: no Claude session can be confirmed alive", d["notes"])
+
+    def test_missing_sessions_folder(self):
+        d = self.data(env=dict(self.env, CLAUDE_SESSIONS_DIR=str(self.t / "nope")))
+        self.assertFalse([a for a in d["agents"] if a["kind"] == "Claude session"])
+
+
+class LaunchdTest(Base):
+    def test_our_agents(self):
+        a = self.by_name(self.data())
+        self.assertEqual((a["web"]["status"], a["web"]["purpose"], a["web"]["kind"]), ("running", "Web server", "Our agent"))
+        self.assertEqual((a["broken"]["status"], a["broken"]["purpose"]), ("failed", "Broken job"))
+        self.assertIn("last exit 2", a["broken"]["detail"])
+        self.assertEqual(a["audit"]["status"], "scheduled")  # exit 1 is in its ok_exit
+        self.assertIn("last exit 1 (fine for this job)", a["audit"]["detail"])
+        self.assertEqual(a["weekly"]["purpose"], "weekly.sh cleans caches")  # from the register, markdown removed
+        self.assertIn("when: Sundays 09:00", a["weekly"]["detail"])
+        self.assertEqual((a["planned"]["status"], a["planned"]["purpose"]), ("not loaded", "Planned job"))
+
+    def test_third_party_purpose(self):
+        a = self.by_name(self.data())
+        self.assertEqual((a["com.logitech.thing"]["status"], a["com.logitech.thing"]["purpose"]), ("running", "Logi Tune"))
+        self.assertEqual(a["com.vendor.updater.helper"]["purpose"], "vendor · updater · helper")
+        self.assertEqual(a["org.example.registered"]["purpose"], "the example sync helper")
+        self.assertEqual(a["com.other.ghost"]["status"], "not loaded")
+
+    def test_apps_and_apple_are_counted_not_mixed_in(self):
+        d = self.data()
+        self.assertEqual(d["by_kind"]["App"], 1)
+        self.assertEqual(d["by_kind"]["Apple"], 1)
+        self.assertEqual(self.by_name(d)["Spotify"]["kind"], "App")
+        self.assertEqual(sum(d["counts"].values()), sum(1 for a in d["agents"] if a["kind"] not in ("App", "Apple")))
+
+    def test_without_launchctl(self):
+        d = self.data(env=dict(self.env, LAUNCHCTL=str(self.t / "bin" / "missing")))
+        self.assertIn("launchctl could not be run: no launch agents listed", d["notes"])
+        self.assertFalse([a for a in d["agents"] if a["kind"] == "Our agent"])
+
+
+class UnitTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("agents_t", MODULE)
+        cls.m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.m)
+
+    def test_start_forms_accept_utc_and_local(self):
+        env_tz = os.environ.get("TZ")
+        try:
+            os.environ["TZ"] = "America/New_York"
+            time.tzset()
+            forms = self.m.start_forms("Sat Nov 21 12:00:20 2026")
+            self.assertIn("Sat Nov 21 12:00:20 2026", forms)
+            self.assertIn("Sat Nov 21 07:00:20 2026", forms)
+            self.assertIn("Sat Nov 7 08:05:09 2026", self.m.start_forms("Sat Nov 7 08:05:09 2026"))
+            self.assertEqual(self.m.start_forms("garbage"), {"garbage"})
+        finally:
+            if env_tz is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = env_tz
+            time.tzset()
+
+    def test_real_ps_is_parsed(self):
+        procs = self.m.processes()
+        me = procs.get(str(os.getpid()))
+        self.assertIsNotNone(me, "the real ps output no longer parses")
+        self.assertIn("python", me[1].lower())
+        self.assertRegex(me[0], r"^\w{3} \w{3} \d{1,2} \d\d:\d\d:\d\d \d{4}$")
+
+    def test_label_words_and_program_name(self):
+        self.assertEqual(self.m.label_words("com.vendor.updater.helper"), "vendor · updater · helper")
+        self.assertEqual(self.m.label_words("application.com.spotify.client.123"), "spotify · client")
+        self.assertEqual(self.m.program_name("/Applications/Logi Tune.app/Contents/MacOS/x"), "Logi Tune")
+        self.assertEqual(self.m.program_name("/opt/homebrew/bin/ollama serve"), "ollama")
+
+
+class ServerBase(Base):
+    """Starts the real server on a free loopback port (start()), with get()."""
+
+    def setUp(self):
+        super().setUp()
+        self.start()
+
+    def start(self):
+        self.before = tree(self.inputs)
+        self.token_file = self.t / "cfg" / "token"
+        self.proc = subprocess.Popen([sys.executable, str(SCRIPT), "--port", "0", "--no-open",
+                                      "--token-file", str(self.token_file), "--reports", str(self.reports)], env=self.env,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        line = self.proc.stdout.readline()
+        m = re.search(r"http://127\.0\.0\.1:(\d+)/", line)
+        if not m:
+            self.proc.kill()
+            raise RuntimeError(f"no URL line: {line!r} {self.proc.stderr.read()}")
+        self.line, self.port = line, int(m.group(1))
+        self.token = self.token_file.read_text().strip()
+
+    def tearDown(self):
+        self.proc.terminate()
+        self.proc.wait(timeout=10)
+        self.proc.stdout.close()
+        self.proc.stderr.close()
+        super().tearDown()
+
+    def get(self, path, token=True, host=None, method="GET"):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        headers = {"Host": host or f"127.0.0.1:{self.port}"}
+        if token:
+            headers["Cookie"] = f"cr={self.token}"
+        c.request(method, path, headers=headers)
+        r = c.getresponse()
+        body = r.read().decode(errors="replace")
+        c.close()
+        return r, body
+
+
+class ServerTest(ServerBase):
+    def test_token_file_is_private_and_never_printed(self):
+        self.assertEqual(stat.S_IMODE(self.token_file.stat().st_mode), 0o600)
+        self.assertNotIn(self.token, self.line)
+        self.assertIn("(token in", self.line)
+
+    def test_guards(self):
+        self.assertEqual(self.get("/", token=False)[0].status, 403)
+        self.assertEqual(self.get("/", host="evil.example:80")[0].status, 403)
+        self.assertEqual(self.get("/nope")[0].status, 404)
+        self.assertEqual(self.get("/", method="POST")[0].status, 501)
+        r, _ = self.get(f"/?t={self.token}", token=False)
+        self.assertEqual(r.status, 303)
+        self.assertIn(f"cr={self.token}; HttpOnly; SameSite=Strict", r.getheader("Set-Cookie"))
+        self.assertEqual(r.getheader("Location"), "/")
+        self.assertNotIn(self.token, r.getheader("Location"))
+        r, _ = self.get("/")
+        csp = r.getheader("Content-Security-Policy")
+        self.assertIn("default-src 'none'", csp)
+        self.assertIn("connect-src 'self'", csp)
+        self.assertEqual(r.getheader("Cache-Control"), "no-store")
+
+    def test_page_and_api(self):
+        r, body = self.get("/agents")
+        self.assertEqual(r.status, 200)
+        for s in ("Agents running now", "fix-the-build", "Web server", "Logi Tune", "setInterval(tick,5000)",
+                  "waiting for you"):
+            self.assertIn(s, body)
+        self.assertNotIn(EVIL, body)
+        self.assertIn("&lt;img src=x", body)
+        self.assertIn("com.<wbr>logitech.<wbr>thing", body)  # long labels wrap at dots, not mid-word
+        self.assertIn("📱 Remote · Claude session", body)       # the compact card's badge
+        self.assertRegex(body, r'<span class="cnt"><span class="st s-waiting">')  # a count never wraps from its chip
+        self.assertNotIn("Claude Code 2.1.330", body.split('id="data">')[0])  # version only in the data
+        self.assertIn("~/<wbr>dev/<wbr>projects/<wbr>p101", body)
+        data = body.split('id="data">', 1)[1].split("</script>", 1)[0]
+        self.assertNotIn("<", data)
+        self.assertNotRegex(body, r"(?i)(src|href)=\"?https?:")
+        r, body = self.get("/api/agents")
+        self.assertEqual(r.getheader("Content-Type"), "application/json")
+        self.assertIn("fix-the-build", {a["name"] for a in json.loads(body)["agents"]})
+
+    def test_binds_loopback_only(self):
+        out = subprocess.run(["lsof", "-nP", "-a", "-p", str(self.proc.pid), "-iTCP", "-sTCP:LISTEN"],
+                             capture_output=True, text=True, check=False).stdout
+        self.assertIn(f"127.0.0.1:{self.port}", out)
+        self.assertNotIn("*:", out)
+
+    def test_inputs_unchanged(self):
+        for path in ("/", "/agents", "/launchd", "/models", "/api/models", "/api/agents", "/api/summary", "/maintenance", "/live",
+                     "/day/2026-11-22", "/api/days"):
+            self.assertIn(self.get(path)[0].status, (200, 404), path)
+        self.run_app("--json")
+        self.assertEqual(tree(self.inputs), self.before)
+
+
+    def test_every_tab_needs_the_token_and_has_the_nav(self):
+        for path in ("/", "/agents", "/launchd", "/models", "/maintenance", "/live", "/day/2026-11-22",
+                     "/day/2026-11-22.md", "/api/summary", "/api/agents", "/api/models", "/api/days"):
+            self.assertEqual(self.get(path, token=False)[0].status, 403, path)
+            self.assertEqual(self.get(path, host="evil.example:80")[0].status, 403, path)
+            r, body = self.get(path)
+            self.assertEqual(r.status, 200, path)
+            if r.getheader("Content-Type").startswith("text/html"):
+                self.assertIn('<nav class="hub" aria-label="Control room">', body, path)
+                self.assertEqual(body.count(" aria-current=page>"), 1, path)
+        self.assertEqual(self.get("/flows")[0].status, 404)  # no flows page in the fixture: a plain 404
+        self.assertEqual(self.get("/day/../../etc/passwd")[0].status, 404)
+
+    def test_home_tiles_match_the_summary(self):
+        _, body = self.get("/")
+        _, js = self.get("/api/summary")
+        s = json.loads(js)
+        self.assertEqual(s["agents"]["waiting"], 1)
+        self.assertEqual(s["agents"]["busy"], 1)
+        self.assertEqual(s["launchd"]["failed"], 1)            # broken (exit 2)
+        self.assertEqual(s["maintenance"]["date"], "2026-11-22")
+        self.assertEqual(s["maintenance"]["to_act_on"], 1)
+        self.assertEqual(s["maintenance"]["backups_bad"], 2)
+        self.assertIn("3 FAIL, 4 WARN (1 new, 0 resolved)", s["maintenance"]["audit"]["result"])
+        for text in ("🤖 Agents", "🕒 Launchd", "🧠 Models", "🧰 Maintenance", "3 FAIL, 4 WARN", "2026-11-22",
+                     f"Needs you ({len(s['needs'])})"):
+            self.assertIn(text, body)
+        tabs = {n["tab"] for n in s["needs"]}
+        self.assertEqual(tabs, {"/agents", "/launchd", "/models", "/maintenance"})   # /models: Ollama is down here
+        self.assertFalse(s["models"]["up"])
+        self.assertIn("🔴 Ollama is not answering", body)
+        self.assertNotIn(EVIL, body)                            # report text and session names are escaped
+        self.assertIn("&lt;img src=x", body)
+
+    def test_launchd_tab(self):
+        r, body = self.get("/launchd")
+        self.assertEqual(r.status, 200)
+        for text in ("broken", "gdrive FAIL, dev OK", "failed · 2026-11-22 03:00:00",  # the daily report's result
+                     "own, not in the register",                                       # web and planned
+                     "in the register, but no plist installed",                         # gone
+                     "All other plists"):
+            self.assertIn(text, body)
+        self.assertNotIn("retired", body)                       # Installed: no is not expected on disk
+        self.assertNotIn(EVIL, body)
+
+    def test_print_url_per_tab(self):
+        tf = self.t / "cfg" / "token"
+        r = self.run_app("--port", "8750", "--token-file", str(tf), "--print-url", "/agents")
+        self.assertRegex(r.stdout.strip(), r"^http://127\.0\.0\.1:8750/agents\?t=[A-Za-z0-9_-]{32,}$")
+        r = self.run_app("--port", "8750", "--token-file", str(tf), "--print-url", "https://evil.example/")
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(r.stdout, "")
+
+
+class ModelsTest(ServerBase):
+    """The Models tab against the stub Ollama (D101)."""
+
+    def setUp(self):
+        self.ollama = StubOllama()
+        Base.setUp(self)
+        self.env["OLLAMA_HOST"] = self.ollama.host
+        self.start()
+
+    def tearDown(self):
+        super().tearDown()
+        self.ollama.close()
+
+    def test_page_lists_memory_installed_and_hf(self):
+        r, body = self.get("/models")
+        self.assertEqual(r.status, 200)
+        self.assertIn('<meta http-equiv="refresh" content="10">', body)
+        for text in ("In memory (2, 25 GB)", "19 GB in memory · unloads in 4 min", "stays loaded",
+                     "Ollama, installed (4,", "27.3B · Q4_K_M · llamacpp", "7B · Q4_K_M · gguf", "reasoner",
+                     "Hugging Face cache (2,", "org/<wbr>small", "data-l=\"On disk\">4 kB</td>", "Ollama 0.40.18", "llm update keeps 15 GB"):
+            self.assertIn(text, body)
+        self.assertNotIn(EVIL, body)
+        self.assertIn("&lt;img src=x", body)
+
+    def test_lineup_flags(self):
+        d = json.loads(self.get("/api/models")[1])
+        self.assertEqual(d["lineup"]["missing"], [{"role": "general", "name": "absent:26b"}])
+        flags = {m["name"]: m["flags"] for m in d["ollama"]["installed"]}
+        self.assertEqual(flags["stray " + EVIL], ["not in the lineup"])
+        self.assertEqual(flags["big:27b"], [])
+        self.assertIn("in the lineup, not installed", self.get("/models")[1])
+
+    def test_only_read_only_gets_reach_ollama(self):
+        self.get("/models")
+        self.get("/")
+        self.get("/api/models")
+        self.assertTrue(self.ollama.seen)
+        self.assertEqual({m for m, _ in self.ollama.seen}, {"GET"})
+        self.assertLessEqual({p for _, p in self.ollama.seen}, {"/api/version", "/api/tags", "/api/ps"})
+
+    def test_home_tile_and_needs(self):
+        s = json.loads(self.get("/api/summary")[1])
+        m = s["models"]
+        self.assertEqual((m["up"], m["installed"], m["loaded"], m["loaded_gb"], m["missing"], m["hf"]),
+                         (True, 4, 2, 25.0, 1, 2))
+        texts = [n["text"] for n in s["needs"] if n["tab"] == "/models"]
+        self.assertIn("🟡 lineup model absent:26b (general) is not installed: `llm update`", texts)
+        self.assertIn("🟡 2 models in memory, 25.0 GB: `llm free`", texts)
+        body = self.get("/")[1]
+        self.assertIn('href="/models"><h2>🧠 Models</h2>', body)
+        self.assertIn("<b>2</b> 🧠 in memory (25 GB)", body)
+
+    def test_hf_sizes_stay_in_the_cache(self):
+        d = json.loads(self.get("/api/models")[1])
+        hf = {r["repo"]: r for r in d["hf"]}
+        self.assertEqual(set(hf), {"org/small", "org/shared"})          # version.txt and blobs/ are not repos
+        self.assertEqual(hf["org/small"]["size_gb"], round(3500 / 1e9, 2))
+        self.assertEqual(hf["org/shared"]["size_gb"], round(4300 / 1e9, 2))  # 300 + the shared 4000, not the outside 9000
+        self.assertEqual(hf["org/shared"]["snapshots"], 1)
+        self.assertEqual(tree(self.inputs), self.before)
+
+
+class ModelsUnitTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("cr_models_t", HERE / "models.py")
+        cls.m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.m)
+
+    def test_only_loopback_is_asked(self):
+        for host, base in (("127.0.0.1:11434", "http://127.0.0.1:11434"), ("localhost", "http://localhost:11434"),
+                           ("::1", "http://[::1]:11434"), ("http://127.0.0.1:5/", "http://127.0.0.1:5")):
+            os.environ["OLLAMA_HOST"] = host
+            self.assertEqual(self.m.endpoint(), (base, None), host)
+        for host in ("10.0.0.5:11434", "evil.example", "http://ollama.example.com:11434", "127.0.0.1.evil.example:1"):
+            os.environ["OLLAMA_HOST"] = host
+            self.assertIsNone(self.m.endpoint()[0], host)
+        del os.environ["OLLAMA_HOST"]
+
+    def test_refused_host_makes_no_request(self):
+        stub = StubOllama()
+        try:
+            os.environ["OLLAMA_HOST"] = "10.0.0.5:" + stub.host.split(":")[1]
+            os.environ["LLM_LINEUP"] = os.devnull
+            d = self.m.collect()
+        finally:
+            del os.environ["OLLAMA_HOST"], os.environ["LLM_LINEUP"]
+            stub.close()
+        self.assertFalse(d["ollama"]["up"])
+        self.assertIn("not loopback", d["ollama"]["refused"])
+        self.assertEqual(stub.seen, [])
+        self.assertTrue(any("not loopback" in n for n in self.m.needs(d)))
+
+    def test_until(self):
+        from datetime import UTC, datetime
+        ref = datetime(2026, 11, 22, 17, 0, tzinfo=UTC)
+        self.assertEqual(self.m._until("2026-11-22T12:04:00-05:00", ref), 240)
+        self.assertIsNone(self.m._until("2318-01-01T00:00:00Z", ref))
+        self.assertIsNone(self.m._until("garbage", ref))
+
+
+class CliTest(Base):
+    def test_print_url_and_bad_token_file(self):
+        tf = self.t / "cfg" / "token"
+        r = self.run_app("--port", "8750", "--token-file", str(tf), "--print-url")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout.strip(), r"^http://127\.0\.0\.1:8750/\?t=[A-Za-z0-9_-]{32,}$")
+        tf.chmod(0o644)
+        r = self.run_app("--port", "8750", "--token-file", str(tf), "--print-url")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("readable by others", r.stderr)
+        self.assertEqual(self.run_app("--print-url").returncode, 2)
+        self.assertEqual(self.run_app("--bogus").returncode, 2)
+        self.assertEqual(self.run_app("--help").returncode, 0)
+
+
+if __name__ == "__main__":
+    verbose = "--verbose" in sys.argv
+    sys.argv = [sys.argv[0]]
+    unittest.main(verbosity=2 if verbose else 1)

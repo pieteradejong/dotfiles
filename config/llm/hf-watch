@@ -1,0 +1,17 @@
+# Hugging Face orgs whose new open-weight releases scripts/hf-models.sh reports (D90).
+#
+# One org per line, exactly as it appears in the huggingface.co URL (case matters). Lines after
+# `#` are comments. An org that returns no repos makes the check report itself incomplete, so a
+# typo shows up instead of reading as "nothing new".
+Qwen
+deepseek-ai
+zai-org
+moonshotai
+google
+meta-llama
+mistralai
+openai
+nvidia
+microsoft
+ibm-granite
+allenai

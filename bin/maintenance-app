@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 #
-# maintenance-app — local web app over the daily maintenance reports (D71).
+# maintenance-app — opens the control room's Maintenance tab (D100; it was its own app, D71).
 #
-# Usage: maintenance-app [--port N] [--no-open] [--reports DIR]
+# Usage: maintenance-app
 #
-# Serves ~/dev/audit-reports/daily/ on 127.0.0.1 only, behind a per-run token,
-# read-only, and opens it in the browser. Ctrl-C stops it. The server is
-# scripts/maintenance-app.py; its --help lists the pages and the guards.
+# The control room runs always on as launchd com.pieterdejong.controlroom on port 8750
+# (bin/control-room). This shim is kept for a week so old habits still land, then archived.
+# Env: CONTROL_ROOM_PORT (8750) · CONTROL_ROOM_TOKEN (~/.config/control-room/token) · OPEN (open)
 set -euo pipefail
 case "${1:-}" in -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;; esac
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec python3 "$SCRIPT_DIR/../scripts/maintenance-app.py" "$@"
+url="$("$SCRIPT_DIR/control-room" --port "${CONTROL_ROOM_PORT:-8750}" \
+  --token-file "${CONTROL_ROOM_TOKEN:-$HOME/.config/control-room/token}" --print-url /maintenance)"
+exec "${OPEN:-open}" "$url"

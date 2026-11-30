@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+#
+# write-report — save one maintenance run as a markdown report next to the
+# other reports.
+#
+# Usage: write-report JOB TITLE RUN_FILE
+#
+#   Writes RUN_FILE (the captured output of one run) to
+#   <REPORT_DIR>/JOB/JOB-YYYY-MM-DD-HHMMSS.md: a header with the date, the host
+#   and the run's verdict lines (Reclaimed, Free after, Moved, Memory,
+#   Self-check), then the whole run in a fenced block. The folder is mode 700,
+#   the file 600. Prints the path it wrote. Nothing leaves the Mac; the nightly
+#   ~/dev backup carries ~/dev/audit-reports to Drive like every other report.
+#
+# Used by bin/weekly-disk-cleanup.sh (JOB weekly-cleanup) and
+# scripts/mac-maintenance.sh (JOB mac-maintenance). D86.
+#
+# Env:  REPORT_DIR  default: ~/dev/audit-reports
+#
+# Exit: 0 written, 1 could not write, 2 bad usage.
+
+set -u
+
+case "${1:-}" in
+  -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;;
+esac
+[ $# -eq 3 ] || { echo "usage: write-report JOB TITLE RUN_FILE" >&2; exit 2; }
+job="$1"; title="$2"; run="$3"
+case "$job" in
+  ''|*[!a-z0-9-]*) echo "write-report: JOB must be lowercase letters, digits and dashes" >&2; exit 2 ;;
+esac
+[ -r "$run" ] || { echo "write-report: cannot read $run" >&2; exit 2; }
+
+umask 077
+dir="${REPORT_DIR:-$HOME/dev/audit-reports}/$job"
+if ! { mkdir -p "$dir" && chmod 700 "$dir"; }; then
+  echo "write-report: cannot create $dir" >&2; exit 1
+fi
+out="$dir/$job-$(date +%Y-%m-%d-%H%M%S).md"
+tmp="$out.tmp.$$"
+
+if ! {
+  echo "# $title — $(date '+%Y-%m-%d %H:%M')"
+  echo ""
+  echo "Host: $(hostname -s 2>/dev/null || echo unknown)"
+  echo ""
+  verdicts="$(grep -E '^(Reclaimed|Free( after)?|Moved|Memory( \([a-z]+\))?|Self-check): ' "$run")"
+  if [ -n "$verdicts" ]; then
+    echo "## Summary"
+    echo ""
+    printf '%s\n' "$verdicts" | sed 's/^/- /'
+    echo ""
+  fi
+  echo "## Run"
+  echo ""
+  echo '```text'
+  cat "$run"
+  echo '```'
+} > "$tmp"; then
+  rm -f "$tmp"; echo "write-report: cannot write $out" >&2; exit 1
+fi
+if ! { chmod 600 "$tmp" && mv "$tmp" "$out"; }; then
+  rm -f "$tmp"; echo "write-report: cannot write $out" >&2; exit 1
+fi
+
+echo "$out"

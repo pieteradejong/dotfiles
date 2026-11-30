@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""test-maintenance-app.py — tests for scripts/maintenance-app.py.
+"""test-maintenance-app.py — tests for scripts/maintenance-app.py, the control room's Maintenance tab (D100).
 
-Starts the real server on a free port (--port 0 --no-open) over fixture daily reports in a temp
-dir, then checks the pages and the guards: token, Host header, day paths, escaping, CSP, the
-127.0.0.1 bind, and that nothing under the reports directory changes. No network beyond loopback.
+Starts the real control-room server (scripts/app/control-room.py --port 0 --no-open) over
+fixture daily reports in a temp dir, then checks the maintenance pages and the guards: token,
+Host header, day paths, escaping, CSP, the nav on the static pages, the 127.0.0.1 bind, and that
+nothing under the reports directory changes. No network beyond loopback.
 
 Usage:  scripts/test-maintenance-app.py [--verbose]     Exit: 0 all passed, 1 otherwise.
 """
@@ -20,7 +21,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-SCRIPT = REPO / "scripts" / "maintenance-app.py"
+SCRIPT = REPO / "scripts" / "app" / "control-room.py"
+MODULE = REPO / "scripts" / "maintenance-app.py"
 EVIL = "<script>alert(1)</script>"
 
 
@@ -59,6 +61,10 @@ class App(unittest.TestCase):
                 f"# Daily report — {d['date']}\n\n## Git work\n\n| Repo | Commits |\n|---|---|\n"
                 f"| `~/dev/x` | 1 |\n\n- `abc` {EVIL} and **bold**\n")
         (cls.reports.parent / "secret.txt").write_text("not served\n")
+        (cls.reports.parent / "flows").mkdir()
+        (cls.reports.parent / "flows" / "flows.html").write_text("<!doctype html><title>flows fixture</title><body class=x>"
+                                                                 '<section id="graph"></section><section id="runs"></section>')
+        (cls.reports.parent / "flows" / "other.html").write_text("not served either\n")
         cls.before = cls.digest()
         env = dict(os.environ, DAILY_STATE_DIR=str(Path(cls.tmp.name) / "state"),
                    DEV_ROOT=str(Path(cls.tmp.name)), HOME=str(Path(cls.tmp.name)))
@@ -95,7 +101,7 @@ class App(unittest.TestCase):
         if cookie:
             headers["Cookie"] = cookie
         elif token:
-            headers["Cookie"] = f"ma={self.token}"
+            headers["Cookie"] = f"cr={self.token}"
         c.request("GET", path, headers=headers)
         r = c.getresponse()
         body = r.read().decode(errors="replace")
@@ -103,13 +109,28 @@ class App(unittest.TestCase):
         return r, body
 
     def test_overview_renders(self):
-        r, body = self.get("/")
+        r, body = self.get("/maintenance")
         self.assertEqual(r.status, 200)
         for s in ("Needs action", "Scheduled jobs", "Trends", "2026-11-14", "docsbackup", "<svg"):
             self.assertIn(s, body)
 
+    def test_flows_page_served_and_linked(self):
+        r, body = self.get("/flows")
+        self.assertEqual(r.status, 200)
+        self.assertIn("flows fixture", body)
+        self.assertIn("default-src 'none'", r.getheader("Content-Security-Policy") or "")
+        _, home = self.get("/maintenance")
+        self.assertIn('href="/flows"', home)
+        self.assertIn('<nav class="hub" aria-label="Control room">', body)  # the nav is put in after <body>
+        self.assertIn('<a href="/flows" aria-current=page>', body)
+        self.assertIn('<a href="/maintenance" aria-current=page>', home)
+        self.assertEqual(self.get("/")[0].status, 200)                    # / is the control room's Home
+        for bad in ("/flows/other.html", "/flows/../secret.txt", "/flows/", "/flows.html"):
+            self.assertEqual(self.get(bad)[0].status, 404, bad)
+        self.assertEqual(self.get("/flows", token=False)[0].status, 403)
+
     def test_backups_section(self):
-        _, body = self.get("/")
+        _, body = self.get("/maintenance")
         sec = body[body.index("<h2>Backups</h2>"):body.index("<h2>Trends</h2>")]
         self.assertIn("offsite", sec)
         self.assertIn("crypt:offsite", sec)
@@ -124,11 +145,25 @@ class App(unittest.TestCase):
         """Reports written before D72 have no "backups": the overview still renders."""
         old = {k: v for k, v in day("2026-11-01", "ok", 0).items() if k != "backups"}
         app = __import__("importlib.util").util
-        spec = app.spec_from_file_location("ma", SCRIPT)
+        spec = app.spec_from_file_location("ma", MODULE)
         mod = app.module_from_spec(spec)
         spec.loader.exec_module(mod)
         self.assertIn("None recorded yet", mod.job_grid([old], "backups"))
         self.assertIn("No backup targets", mod.backup_table(old))
+
+    def test_with_nav(self):
+        util = __import__("importlib.util").util
+        spec = util.spec_from_file_location("ma_nav", MODULE)
+        mod = util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.assertEqual(mod.with_nav(b"<p>no body tag</p>", "flows"), b"<p>no body tag</p>")
+        out = mod.with_nav(b"<html><BODY id=a><p>x</p><body>", "flows").decode()
+        self.assertTrue(out.startswith("<html><BODY id=a><style>"))
+        self.assertEqual(out.count('<nav class="hub"'), 1)              # only after the first <body>
+        self.assertIn('<a href="/flows" aria-current=page>', mod.nav("flows"))
+        self.assertNotIn("aria-current", mod.nav(""))
+        self.assertEqual([h for _k, h, _t in mod.TABS], ["/", "/agents", "/launchd", "/models", "/maintenance", "/flows"])
+        self.assertEqual(mod.nav("").count("<a "), 6)
 
     def test_day_page_and_raw(self):
         r, body = self.get("/day/2026-11-14")
@@ -140,27 +175,28 @@ class App(unittest.TestCase):
         self.assertTrue(r.getheader("Content-Type").startswith("text/plain"))
 
     def test_untrusted_text_escaped(self):
-        for path in ("/", "/day/2026-11-14"):
+        for path in ("/maintenance", "/day/2026-11-14"):
             _, body = self.get(path)
             self.assertNotIn(EVIL, body, path)
             self.assertIn("&lt;script&gt;", body, path)
 
     def test_token_required(self):
-        self.assertEqual(self.get("/", token=False)[0].status, 403)
-        self.assertEqual(self.get("/", cookie="ma=wrong")[0].status, 403)
+        self.assertEqual(self.get("/maintenance", token=False)[0].status, 403)
+        self.assertEqual(self.get("/maintenance", cookie="cr=wrong")[0].status, 403)
         self.assertEqual(self.get("/api/days", token=False)[0].status, 403)
 
     def test_token_in_url_becomes_cookie(self):
-        r, _ = self.get(f"/?t={self.token}", token=False)
+        r, _ = self.get(f"/maintenance?t={self.token}", token=False)
         self.assertEqual(r.status, 303)
-        self.assertEqual(r.getheader("Location"), "/")
+        self.assertEqual(r.getheader("Location"), "/maintenance")
+        self.assertIn(f"cr={self.token}", r.getheader("Set-Cookie"))
         cookie = r.getheader("Set-Cookie")
         self.assertIn("HttpOnly", cookie)
         self.assertIn("SameSite=Strict", cookie)
 
     def test_foreign_host_rejected(self):
-        self.assertEqual(self.get("/", host="evil.test")[0].status, 403)
-        self.assertEqual(self.get("/", host=f"localhost:{self.port}")[0].status, 200)
+        self.assertEqual(self.get("/maintenance", host="evil.test")[0].status, 403)
+        self.assertEqual(self.get("/maintenance", host=f"localhost:{self.port}")[0].status, 200)
 
     def test_bad_day_paths(self):
         for p in ("/day/../secret.txt", "/day/..%2Fsecret.txt", "/day/2026-13", "/api/day/../../etc",
@@ -170,7 +206,7 @@ class App(unittest.TestCase):
             self.assertNotIn("not served", body)
 
     def test_security_headers(self):
-        r, _ = self.get("/")
+        r, _ = self.get("/maintenance")
         self.assertIn("default-src 'none'", r.getheader("Content-Security-Policy"))
         self.assertEqual(r.getheader("X-Content-Type-Options"), "nosniff")
         self.assertEqual(r.getheader("Cache-Control"), "no-store")
@@ -183,7 +219,7 @@ class App(unittest.TestCase):
 
     def test_post_not_allowed(self):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
-        c.request("POST", "/", body="x", headers={"Host": f"127.0.0.1:{self.port}", "Cookie": f"ma={self.token}"})
+        c.request("POST", "/maintenance", body="x", headers={"Host": f"127.0.0.1:{self.port}", "Cookie": f"cr={self.token}"})
         self.assertEqual(c.getresponse().status, 501)
         c.close()
 
@@ -197,7 +233,7 @@ class App(unittest.TestCase):
         self.assertTrue(all(f"127.0.0.1:{self.port}" in ln for ln in listen), listen)
 
     def test_zz_nothing_written(self):
-        self.get("/")
+        self.get("/maintenance")
         self.get("/day/2026-11-14")
         self.assertEqual(self.digest(), self.before)
 

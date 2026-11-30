@@ -50,6 +50,9 @@ What checks each rule, and where: `dotfiles/docs/policy/repo-standards.md` § En
   there with the reason (`~/docs/BACKUP.md` § ~/dev).
 - **Exact version pins** — no `^` or `~`. **One package manager** per project. **Actions pinned by
   commit SHA.** No bare `npx <pkg>` (pin the version) and no unread `curl | sh` (`supply-chain.md` §5).
+- **No unneeded dependencies.** Run the `deps-vet` skill on a manifest change, on first work in a
+  repo, and before a commit or deploy that touched one; remove only what Pieter approves. `test.sh`
+  `unused-deps` and dotaudit `unused-deps` check it (`supply-chain.md` §1a, D94).
 - **Never write audit output inside a git repo.** Reports go to `~/dev/audit-reports/`, mode 600.
 - **Every repo's CI calls the reusable security workflow**
   (`dotfiles/.github/workflows/security-reusable.yml`: gitleaks plus the gate) — added when a repo

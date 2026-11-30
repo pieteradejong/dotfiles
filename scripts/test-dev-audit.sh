@@ -309,6 +309,130 @@ YML
   printf '# Decisions\n\n## 1. Exports run nightly from launchd\n**Verified:** ok\n\n## 2. Exports run nightly, from launchd\n**Verified:** ok\n' > "$d/docs/DECISIONS.md"
   commit_all "$d"
 
+  # --- vetting fixtures (deps / deploy / quality / backup decisions, D87) ---
+  # Invented content only. The register, dev-includes file and tool stubs live
+  # outside projects/ so list_repos never sees them.
+  VET="$FIXTURE_ROOT/vet"; mkdir -p "$VET/bin"
+  cat > "$VET/repos.md" <<'REG'
+| Dir | What | Shape | Git | Last | Deploy | Docker | Portfolio |
+|---|---|---|---|---|---|---|---|
+| `vet-deploy` | fixture | static | own | 2026-11 | Vercel | keep (compose) | — |
+| `vet-ok` | fixture | static | own | 2026-11 | Vercel | no | — |
+| `vet-exercise` | fixture | exercise | own | 2026-11 | — | no | — |
+| `deps-vuln` | fixture | cli | own | 2026-11 | — | no | — |
+| `deps-nodb` | fixture | cli | own | 2026-11 | — | no | — |
+REG
+
+  # vet-deploy: deploys (static on Vercel) and misses everything a fresh clone needs.
+  d="$(mkrepo vet-deploy)"
+  mkdir -p "$d/src"
+  printf '{"name":"vd","scripts":{"build":"vite build"},"dependencies":{"a":"1.0.0"}}\n' > "$d/package.json"
+  printf 'const u = process.env.API_URL;\nconst t = process.env.SECRET_TOKEN;\nconst m = process.env.NODE_ENV;\n' > "$d/src/app.js"
+  printf 'API_URL=example_value_must_not_print\n' > "$d/.env.example"
+  printf '.env\nnode_modules/\n' > "$d/.gitignore"
+  printf '#!/usr/bin/env bash\necho ok\n' > "$d/test.sh"
+  printf '# vd\n\nRun `./run.sh`, then `npm run dev`, or `npm run --silent build`.\n' > "$d/README.md"
+  commit_all "$d"
+  # An untracked real .env: deploy checks must never open it.
+  printf 'API_URL=real_env_value_never_read\n' > "$d/.env"
+
+  # vet-ok: the same shape with every deploy and quality check met.
+  d="$(mkrepo vet-ok)"
+  mkdir -p "$d/src" "$d/tests" "$d/.github/workflows"
+  printf '{"name":"vo","engines":{"node":"26"},"scripts":{"test":"node --test","lint":"eslint ."},"dependencies":{"a":"1.0.0"}}\n' > "$d/package.json"
+  printf '{"lockfileVersion":3,"packages":{}}\n' > "$d/package-lock.json"
+  printf 'const u = process.env.API_URL;\nconst v = process.env.VERCEL_ENV;\n' > "$d/src/app.js"
+  printf 'test("x", () => {});\n' > "$d/tests/app.test.js"
+  printf 'export API_URL=\n' > "$d/.env.example"
+  printf 'jobs:\n  tests:\n    runs-on: ubuntu-latest\n' > "$d/.github/workflows/ci.yml"
+  printf '#!/usr/bin/env bash\nset -euo pipefail\ncase "${1:-}" in --list) exit 0 ;; esac\nnpm test\n' > "$d/test.sh"
+  printf '# vo\n\nRun `./test.sh` or `npm run test`.\n' > "$d/README.md"
+  commit_all "$d"
+
+  # vet-exercise: code, no tests, but an exercise: INFO only, no deploy checks.
+  d="$(mkrepo vet-exercise)"
+  printf '{"name":"ve","dependencies":{"a":"1.0.0"}}\n' > "$d/package.json"
+  printf 'console.log(process.env.FOO);\n' > "$d/index.js"
+  commit_all "$d"
+
+  # vet-unlisted: code, but no row in the register.
+  d="$(mkrepo vet-unlisted)"
+  printf 'requests==2.32.3\n' > "$d/requirements.txt"
+  commit_all "$d"
+
+  # deps-vuln / deps-nodb: lockfiles whose marker tells the osv-scanner stub
+  # what to answer. Package names in them must never reach the findings.
+  d="$(mkrepo deps-vuln)"
+  printf '{"lockfileVersion":3,"packages":{"node_modules/leftpad-fixture-pkg":{"version":"0.0.1"}},"marker":"VULN"}\n' > "$d/package-lock.json"
+  commit_all "$d"
+  d="$(mkrepo deps-nodb)"
+  printf 'flask==3.0.0 # NODB\n' > "$d/requirements.txt"
+  commit_all "$d"
+
+  # osv-scanner stub: answers per lockfile by marker, with .source.path as the
+  # real tool reports it, and records its arguments so the tests can prove
+  # every scan ran --offline and count batch vs per-repo calls. A NODB marker
+  # fails the whole call (exit 127), as a missing ecosystem database does,
+  # unless OSV_STUB_NODB_OK=1.
+  cat > "$VET/bin/osv-scanner" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${OSV_STUB_LOG:-/dev/null}"
+case "$*" in *--download-offline-databases*) exit 0 ;; esac
+files=""; next=0
+for a in "$@"; do
+  if [ "$next" = 1 ]; then files="$files $a"; next=0; fi
+  [ "$a" = "-L" ] && next=1
+done
+res=""; rc=0
+for f in $files; do
+  if grep -q NODB "$f" 2>/dev/null && [ "${OSV_STUB_NODB_OK:-0}" != 1 ]; then exit 127; fi
+  if grep -q VULN "$f" 2>/dev/null; then
+    res="$res${res:+,}{\"source\":{\"path\":\"$f\",\"type\":\"lockfile\"},\"packages\":[{\"groups\":[{\"max_severity\":\"9.8\"},{\"max_severity\":\"5.0\"},{\"max_severity\":\"\"}]}]}"
+    rc=1
+  fi
+done
+printf '{"results":[%s]}\n' "$res"; exit "$rc"
+STUB
+  # gh stub for --github: deps-vuln is public.
+  printf '#!/usr/bin/env bash\nprintf "deps-vuln\\tPUBLIC\\n"\n' > "$VET/bin/gh"
+  # test-sh linter stub: FAIL list unless test.sh handles --list.
+  cat > "$VET/testsh-lint.sh" <<'STUB'
+#!/usr/bin/env bash
+if grep -q -- '--list' "$1/test.sh"; then echo "ok    list"; exit 0; fi
+echo "FAIL  list             no --list"; exit 1
+STUB
+  # deps-vet stub (D94): --counts line by repo name, and a log of every repo it
+  # was asked about, so exempt repos can be proven untouched.
+  cat > "$VET/deps-vet.sh" <<'STUB'
+#!/usr/bin/env bash
+repo="${*: -1}"; printf '%s\n' "$(basename "$repo")" >> "${DEPSVET_STUB_LOG:-/dev/null}"
+case "$(basename "$repo")" in
+  vet-deploy) echo "deps-vet: ecos=js unused=2 misplaced=1 missing=0 checked=yes"; exit 1 ;;
+  vet-exercise) echo "deps-vet: ecos=js unused=0 misplaced=0 missing=0 checked=partial"; exit 3 ;;
+  vet-unlisted) echo "deps-vet: ecos=py unused=0 misplaced=0 missing=1 checked=yes"; exit 1 ;;
+  *) echo "deps-vet: ecos=js unused=0 misplaced=0 missing=0 checked=yes"; exit 0 ;;
+esac
+STUB
+  chmod +x "$VET/bin/osv-scanner" "$VET/bin/gh" "$VET/testsh-lint.sh" "$VET/deps-vet.sh"
+
+  # Backup decisions: ignored data that is undecided, listed, marked
+  # rebuildable, rebuildable by name, and an originals folder.
+  mkbig() { mkdir -p "$(dirname "$1")"; dd if=/dev/zero of="$1" bs=1024 count=2048 2>/dev/null; }
+  d="$(mkrepo data-undecided)"
+  printf 'data/\nnode_modules/\noriginals_read_only/\n' > "$d/.gitignore"; printf '# x\n' > "$d/README.md"
+  commit_all "$d"
+  mkbig "$d/data/raw/export.bin"; mkbig "$d/node_modules/pkg/blob.bin"
+  mkbig "$d/originals_read_only/scan-0001.bin"
+  d="$(mkrepo data-listed)"
+  printf 'data/\n' > "$d/.gitignore"; printf '# x\n' > "$d/README.md"; commit_all "$d"
+  mkbig "$d/data/keep.bin"
+  d="$(mkrepo data-rebuildable)"
+  printf 'cache-data/\n' > "$d/.gitignore"; printf '# x\n' > "$d/README.md"; commit_all "$d"
+  mkbig "$d/cache-data/x.bin"
+  printf '# fixture includes\nprojects/data-listed/data/\n# rebuildable: projects/data-rebuildable/cache-data\n' > "$VET/dev-includes.txt"
+  # The file is read-only, as real originals are; the folder stays writable so cleanup can remove the fixture.
+  chmod a-w "$FIXTURE_ROOT/projects/data-undecided/originals_read_only/scan-0001.bin"
+
   # A skiplist scoped to the fixtures.
   SKIPLIST_FIXTURE="$FIXTURE_ROOT/skiplist.conf"
   printf 'skip:do-not-touch:test fixture, must never be scanned\nfork:fixture-noise:test fixture fork\nown:org-own:test fixture, our repo under an org\n' \
@@ -321,7 +445,17 @@ trap cleanup EXIT
 run_audit() {
   DEV_ROOT="$FIXTURE_ROOT" SKIPLIST_FILE="$SKIPLIST_FIXTURE" \
     "$AUDIT" --out "$OUT_DIR" --quiet "$@" >/dev/null 2>&1
-  echo "$OUT_DIR/findings-$(date +%Y-%m-%d).tsv"
+  echo "$(findings_path "$@")"
+}
+
+# The TSV a run writes: a partial run (--only C) gets its own name (D98).
+findings_path() {
+  local suffix=""
+  while [ $# -gt 0 ]; do
+    [ "$1" = --only ] && { suffix="-${2:-}"; break; }
+    shift
+  done
+  echo "$OUT_DIR/findings-$(date +%Y-%m-%d)$suffix.tsv"
 }
 
 # ---------------------------------------------------------------------------
@@ -333,6 +467,22 @@ info "fixtures at $FIXTURE_ROOT"
 # after the fixtures are built, so the ones that commit a .env still can.
 printf '.env\n.env.*\n' > "$GIT_TEST_HOME/gitignore_global"
 printf '[core]\n\texcludesFile = %s\n' "$GIT_TEST_HOME/gitignore_global" >> "$GIT_CONFIG_GLOBAL"
+# Every run reads the fixture register and includes file, never the private
+# ones, and finds the tool stubs first on PATH.
+export REPOS_REGISTER="$VET/repos.md" DEV_INCLUDES="$VET/dev-includes.txt" \
+       TESTSH_LINT="$VET/testsh-lint.sh" DATA_MIN_MB=1 OSV_STUB_LOG="$GIT_TEST_HOME/osv.log" \
+       DEPS_VET="$VET/deps-vet.sh" DEPSVET_STUB_LOG="$GIT_TEST_HOME/depsvet.log"
+export PATH="$VET/bin:$PATH"
+# The originals folder's contents before any audit run: checksum, mtime, mode.
+# BSD stat first (macOS), GNU stat as the fallback (the Debian test container).
+originals_state() {
+  local f
+  find "$FIXTURE_ROOT/projects/data-undecided/originals_read_only" -type f | LC_ALL=C sort | while IFS= read -r f; do
+    cksum < "$f"
+    stat -f '%m %Sp' "$f" 2>/dev/null || stat -c '%Y %A' "$f"
+  done
+}
+ORIG_BEFORE="$(originals_state)"
 
 # --- 1. read-only guarantee -------------------------------------------------
 header "1. Read-only guarantee (the property that matters most)"
@@ -454,7 +604,7 @@ DEV_ROOT="$FIXTURE_ROOT" SKIPLIST_FILE="$SKIPLIST_FIXTURE" "$AUDIT" --bogus-flag
 
 # --- 8. all categories produce output ------------------------------------------
 header "8. Every category runs (regression: CAT was a global and collided)"
-for c in git policy privacy disk; do
+for c in git policy privacy disk deps deploy quality; do
   if LC_ALL=C awk -F'\t' -v c="$c" '$2==c{f=1} END{exit !f}' "$TSV"; then
     pass "Category '$c' produced findings"
   else
@@ -467,7 +617,7 @@ done
 # unreaped children, and later modules silently produced nothing).
 header "9. Full run completes without fork exhaustion"
 ERROUT="$(mktemp)"
-DEV_ROOT="$HOME/dev" DEV_AUDIT_NO_GITLEAKS=1 \
+DEV_ROOT="$HOME/dev" DEV_AUDIT_NO_GITLEAKS=1 DEV_AUDIT_NO_OSV=1 DEV_AUDIT_NO_UNUSED=1 \
   "$AUDIT" --no-report --quiet >/dev/null 2>"$ERROUT"
 if grep -qiE 'bus error|cannot fork|resource temporarily unavailable' "$ERROUT"; then
   fail "Full run against ~/dev hit a fork/resource error"
@@ -509,7 +659,7 @@ for f in "$AUDIT" "$SCRIPT_DIR"/audit/*; do
 done
 [ "$IGNORED" = 0 ] && pass "No audit source is caught by .gitignore"
 
-for f in reports/x.md audit-reports/findings-2026-01-01.tsv audit-2026-01-01.md; do
+for f in reports/x.md audit-reports/findings-2026-01-01.tsv audit-2026-01-01.md audit-2026-01-01-launchd.md findings-2026-01-01-launchd.tsv; do
   git -C "$DF" check-ignore -q "$f" 2>/dev/null && pass "Output ignored: $f" \
     || fail "Output NOT ignored, could be published: $f"
 done
@@ -718,6 +868,220 @@ DEV_ROOT="$FIXTURE_ROOT" SKIPLIST_FILE="$SKIPLIST_FIXTURE" LAUNCHD_REGISTER="$LD
   "$AUDIT" --only launchd --out "$LDOUT" --quiet >/dev/null 2>&1
 assert_finding    "$TSVLD" WARN - launchd-no-register
 rm -rf "$LD" "$LDOUT"
+
+# ---------------------------------------------------------------------------
+header "Claude Code config guardrails (50-gate.sh -> claude-config-check.py, D88)"
+CC="$(mktemp -d)"
+CCOUT="$(mktemp -d)"
+# A stub check: one PASS line and one FAIL line, run with python3 like the real one.
+printf 'print("  - PASS: deny: fine")\nprint("  - FAIL: hooks: unlisted http http://127.0.0.1:9/hook on 1 events: Stop")\nraise SystemExit(1)\n' > "$CC/stub.py"
+DEV_ROOT="$FIXTURE_ROOT" SKIPLIST_FILE="$SKIPLIST_FIXTURE" CLAUDE_CONFIG_CHECK="$CC/stub.py" \
+  "$AUDIT" --only gate --out "$CCOUT" --quiet >/dev/null 2>&1
+TSVCC="$(ls "$CCOUT"/findings-*.tsv)"
+assert_finding "$TSVCC" FAIL - claude-config
+if [ "$(LC_ALL=C grep -c '	claude-config	' "$TSVCC")" = 1 ]; then
+  pass "one FAIL line -> one claude-config finding; PASS lines are not findings"
+else
+  fail "claude-config finding count is not 1"
+fi
+DEV_ROOT="$FIXTURE_ROOT" SKIPLIST_FILE="$SKIPLIST_FIXTURE" CLAUDE_CONFIG_CHECK="$CC/absent.py" \
+  "$AUDIT" --only gate --out "$CCOUT" --quiet >/dev/null 2>&1
+assert_finding "$TSVCC" WARN - claude-config
+rm -rf "$CC" "$CCOUT"
+
+# ---------------------------------------------------------------------------
+header "14. Vetting: deps, deploy, quality, backup decisions (D87)"
+TSVV="$(run_audit)"
+cp "$TSVV" "$VET/full.tsv"; TSVV="$VET/full.tsv"
+# deploy: the deployable fixture misses everything, the good one nothing.
+assert_finding    "$TSVV" WARN vet-deploy lockfile-missing
+assert_finding    "$TSVV" WARN vet-deploy runtime-unpinned
+assert_finding    "$TSVV" WARN vet-deploy env-example-drift
+assert_finding    "$TSVV" WARN vet-deploy docker-expected
+assert_finding    "$TSVV" WARN vet-deploy vercel-no-tests-job
+for c in lockfile-missing runtime-unpinned env-example-drift env-example-missing docker-expected vercel-no-tests-job; do
+  assert_no_finding "$TSVV" vet-ok "$c"
+  assert_no_finding "$TSVV" vet-exercise "$c"
+done
+assert_finding    "$TSVV" INFO vet-unlisted shape-unknown
+if LC_ALL=C grep "	vet-deploy	env-example-drift	" "$TSVV" | grep -q 'SECRET_TOKEN' \
+   && ! LC_ALL=C grep "	vet-deploy	env-example-drift	" "$TSVV" | grep -qE 'NODE_ENV|API_URL'; then
+  pass "env-example-drift names the undocumented variable only (not NODE_ENV, not the documented API_URL)"
+else
+  fail "env-example-drift named the wrong variables"
+fi
+LEAK=0
+for v in example_value_must_not_print real_env_value_never_read leftpad-fixture-pkg; do
+  LC_ALL=C grep -q "$v" "$TSVV" && { fail "value or package name '$v' leaked into findings"; LEAK=1; }
+done
+[ "$LEAK" = 0 ] && pass "No .env value, .env.example value or package name appears in the findings"
+
+# quality: severity follows the register shape.
+assert_finding    "$TSVV" WARN vet-deploy   no-tests
+assert_finding    "$TSVV" WARN vet-deploy   test-sh-shallow
+assert_finding    "$TSVV" WARN vet-deploy   test-sh-shape
+assert_finding    "$TSVV" WARN vet-deploy   readme-commands
+assert_finding    "$TSVV" INFO vet-exercise no-tests
+for c in no-tests test-sh-shallow test-sh-shape readme-commands no-lint-config; do
+  assert_no_finding "$TSVV" vet-ok "$c"
+done
+if LC_ALL=C grep "	vet-deploy	readme-commands	" "$TSVV" | grep -q './run.sh' \
+   && LC_ALL=C grep "	vet-deploy	readme-commands	" "$TSVV" | grep -q 'npm run dev' \
+   && ! LC_ALL=C grep "	vet-deploy	readme-commands	" "$TSVV" | grep -qE 'silent|build'; then
+  pass "readme-commands lists ./run.sh and npm run dev, not the existing build or a flag"
+else
+  fail "readme-commands listed the wrong commands"
+fi
+
+# deps: counts by severity, never names; offline on every per-repo scan.
+assert_finding    "$TSVV" WARN deps-vuln vulnerable-deps
+assert_finding    "$TSVV" WARN deps-nodb deps-skipped
+assert_no_finding "$TSVV" vet-ok vulnerable-deps
+if LC_ALL=C grep "	deps-vuln	vulnerable-deps	" "$TSVV" | grep -q '1 critical, 0 high, 1 medium, 1 low/unscored'; then
+  pass "vulnerable-deps counts by CVSS band (unscored counted, not dropped)"
+else
+  fail "vulnerable-deps counts are wrong"
+fi
+if [ -s "$GIT_TEST_HOME/osv.log" ] && ! LC_ALL=C grep -v -- '--offline' "$GIT_TEST_HOME/osv.log" | grep -q .; then
+  pass "Every osv-scanner call ran --offline (no package list sent to osv.dev)"
+else
+  fail "An osv-scanner call ran without --offline"
+fi
+# The run above had a NODB lockfile, so the batch call failed and every repo
+# was scanned on its own (the fallback). With all databases present, ONE batch
+# call must give the same counts.
+if [ "$(LC_ALL=C grep -c -- '-L' "$GIT_TEST_HOME/osv.log")" -ge 2 ]; then
+  pass "A failed batch falls back to one scan per repo"
+else
+  fail "A failed batch did not fall back to per-repo scans"
+fi
+: > "$GIT_TEST_HOME/osv.log"
+TSVBATCH="$(OSV_STUB_NODB_OK=1 run_audit --only deps)"
+if [ "$(awk 'END { print NR }' "$GIT_TEST_HOME/osv.log")" = 1 ] \
+   && LC_ALL=C grep "	deps-vuln	vulnerable-deps	" "$TSVBATCH" | grep -q '1 critical, 0 high, 1 medium, 1 low/unscored'; then
+  pass "With every database present, one batch call maps results back to the right repo"
+else
+  fail "Batch scan: expected one osv-scanner call and the same counts for deps-vuln"
+fi
+assert_no_finding "$TSVBATCH" vet-ok vulnerable-deps
+: > "$GIT_TEST_HOME/osv.log"
+TSVG="$(run_audit --github --only deps)"
+assert_finding "$TSVG" FAIL deps-vuln vulnerable-deps
+: > "$GIT_TEST_HOME/osv.log"
+run_audit --only deps --osv-download >/dev/null
+if [ "$(LC_ALL=C grep -c -- '--download-offline-databases' "$GIT_TEST_HOME/osv.log")" = 1 ] \
+   && [ "$(LC_ALL=C grep -cE -- '(^| )--offline( |$)' "$GIT_TEST_HOME/osv.log")" -ge 2 ]; then
+  pass "--osv-download fetches once, then scans each repo --offline"
+else
+  fail "--osv-download did not download exactly once before offline scans"
+fi
+DEV_ROOT="$FIXTURE_ROOT" SKIPLIST_FILE="$SKIPLIST_FIXTURE" PATH="/usr/bin:/bin" \
+  /bin/bash "$AUDIT" --only deps --out "$OUT_DIR" --quiet >/dev/null 2>&1
+assert_finding "$(findings_path --only deps)" WARN - deps-skipped
+
+# unused-deps (D94): counts only, never names; a crashed tool is "not checked".
+assert_finding    "$TSVV" WARN vet-deploy   unused-deps
+assert_finding    "$TSVV" WARN vet-exercise unused-deps-skipped
+assert_finding    "$TSVV" INFO vet-unlisted unused-deps
+assert_no_finding "$TSVV" vet-ok unused-deps
+if LC_ALL=C grep "	vet-deploy	unused-deps	" "$TSVV" | grep -q '2 unused, 1 misplaced, 0 undeclared'; then
+  pass "unused-deps carries the helper's counts"
+else
+  fail "unused-deps counts are wrong"
+fi
+if [ -s "$GIT_TEST_HOME/depsvet.log" ] \
+   && ! LC_ALL=C grep -qxE 'fixture-noise|do-not-touch' "$GIT_TEST_HOME/depsvet.log"; then
+  pass "deps-vet never ran in a fork or a skip-listed repo"
+else
+  fail "deps-vet ran in an exempt repo (or never ran)"
+fi
+DEPS_VET="$VET/nope.sh" DEV_ROOT="$FIXTURE_ROOT" SKIPLIST_FILE="$SKIPLIST_FIXTURE" \
+  "$AUDIT" --only deps --out "$OUT_DIR" --quiet >/dev/null 2>&1
+assert_finding "$(findings_path --only deps)" WARN - unused-deps-skipped
+TSVU="$(DEV_AUDIT_NO_UNUSED=1 run_audit --only deps)"
+assert_no_finding "$TSVU" vet-deploy unused-deps
+
+# backup decisions.
+TSVB="$(run_audit --only disk)"
+assert_finding    "$TSVB" WARN data-undecided data-no-backup-decision
+assert_no_finding "$TSVB" data-listed      data-no-backup-decision
+assert_no_finding "$TSVB" data-rebuildable data-no-backup-decision
+if LC_ALL=C grep "	data-undecided	data-no-backup-decision	" "$TSVB" | grep -q 'node_modules'; then
+  fail "data-no-backup-decision counted node_modules (rebuildable by name)"
+else
+  pass "data-no-backup-decision ignores rebuildable dirs by name"
+fi
+DEV_INCLUDES="$VET/none.txt" DEV_ROOT="$FIXTURE_ROOT" SKIPLIST_FILE="$SKIPLIST_FIXTURE" \
+  "$AUDIT" --only disk --out "$OUT_DIR" --quiet >/dev/null 2>&1
+assert_finding "$(findings_path --only disk)" WARN - backup-includes-missing
+
+# Without the register, deploy reports "not measured" once instead of guessing.
+REPOS_REGISTER="$VET/none.md" DEV_ROOT="$FIXTURE_ROOT" SKIPLIST_FILE="$SKIPLIST_FIXTURE" \
+  "$AUDIT" --only deploy --out "$OUT_DIR" --quiet >/dev/null 2>&1
+TSVN="$(findings_path --only deploy)"
+assert_finding    "$TSVN" WARN - deploy-not-measured
+assert_no_finding "$TSVN" vet-deploy lockfile-missing
+
+# Exempt repos: the fork and the skipped repo get no vetting findings.
+for c in vulnerable-deps unused-deps no-tests lockfile-missing shape-unknown; do
+  assert_no_finding "$TSVV" fixture-noise "$c"
+  assert_no_finding "$TSVV" do-not-touch "$c"
+done
+
+header "15. --only validation and the rendered report"
+DEV_ROOT="$FIXTURE_ROOT" SKIPLIST_FILE="$SKIPLIST_FIXTURE" "$AUDIT" --only nonsense --no-report >/dev/null 2>&1
+[ $? -eq 2 ] && pass "Unknown --only category exits 2 (does not run nothing and look clean)" \
+             || fail "Unknown --only category did not exit 2"
+run_audit >/dev/null
+REPORT="$OUT_DIR/audit-$(date +%Y-%m-%d).md"
+if LC_ALL=C grep -qE '^Findings: \*\*[0-9]+ FAIL\*\*, [0-9]+ WARN, [0-9]+ INFO\.$' "$REPORT"; then
+  pass "Report summary line is one line of plain counts (the '0\\n0' bug)"
+else
+  fail "Report summary line is malformed"
+fi
+for t in "Dependency vulnerabilities" "Deployability" "Production quality"; do
+  LC_ALL=C grep -q "^## $t" "$REPORT" && pass "Report has a '$t' section" || fail "Report lacks a '$t' section"
+done
+for c in deps deploy quality; do
+  DEV_ROOT="$FIXTURE_ROOT" SKIPLIST_FILE="$SKIPLIST_FIXTURE" "$AUDIT" --only "$c" --no-report >/dev/null 2>&1
+  [ $? -le 1 ] && pass "--only $c runs" || fail "--only $c failed to run"
+done
+
+# D98: a same-day partial run neither overwrites the full run's files nor reads as a full audit.
+# (2026-11-26: `--only launchd` replaced the day's report and TSV, which showed 0 FAIL.)
+header "16. A partial run keeps its own names and says it is partial"
+PFULL="$(run_audit)"
+PFULL_SUM="$(shasum "$PFULL" "$OUT_DIR/audit-$(date +%Y-%m-%d).md" 2>/dev/null)"
+PPART="$(run_audit --only launchd)"
+PREPORT="$OUT_DIR/audit-$(date +%Y-%m-%d)-launchd.md"
+if [ -n "$PFULL_SUM" ] && [ "$(shasum "$PFULL" "$OUT_DIR/audit-$(date +%Y-%m-%d).md" 2>/dev/null)" = "$PFULL_SUM" ]; then
+  pass "--only launchd left the full run's report and TSV byte-identical"
+else
+  fail "--only launchd changed the full run's report or TSV"
+fi
+if [ "$PPART" = "$OUT_DIR/findings-$(date +%Y-%m-%d)-launchd.tsv" ] && [ -f "$PPART" ]; then
+  pass "--only launchd wrote findings-<date>-launchd.tsv"
+else
+  fail "no findings-<date>-launchd.tsv"
+fi
+if [ -f "$PREPORT" ] && LC_ALL=C grep -q '^# Workspace audit — .* (partial: --only launchd)$' "$PREPORT" \
+   && LC_ALL=C grep -q '^Scope: \*\*partial run' "$PREPORT"; then
+  pass "The partial report says partial in its title and scope line"
+else
+  fail "The partial report does not say it is partial"
+fi
+if LC_ALL=C grep -q 'partial' "$OUT_DIR/audit-$(date +%Y-%m-%d).md"; then
+  fail "The full report calls itself partial"
+else
+  pass "The full report does not call itself partial"
+fi
+
+# Originals: byte-for-byte and mtime-for-mtime unchanged after every run above.
+if [ -n "$ORIG_BEFORE" ] && [ "$(originals_state)" = "$ORIG_BEFORE" ]; then
+  pass "originals_read_only/ is unchanged (checksums, mtimes, modes) after every audit run"
+else
+  fail "originals_read_only/ changed during the audit"
+fi
 
 # ---------------------------------------------------------------------------
 echo ""

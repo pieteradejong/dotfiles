@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+#
+# agents-app — opens the control room's Agents tab (D100; it was its own app, D96).
+#
+# Usage: agents-app
+#
+# The control room runs always on as launchd com.pieterdejong.controlroom on port 8750
+# (bin/control-room). This shim is kept for a week so old habits still land, then archived.
+# Env: CONTROL_ROOM_PORT (8750) · CONTROL_ROOM_TOKEN (~/.config/control-room/token) · OPEN (open)
+set -euo pipefail
+case "${1:-}" in -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;; esac
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+url="$("$SCRIPT_DIR/control-room" --port "${CONTROL_ROOM_PORT:-8750}" \
+  --token-file "${CONTROL_ROOM_TOKEN:-$HOME/.config/control-room/token}" --print-url /agents)"
+exec "${OPEN:-open}" "$url"

@@ -30,6 +30,10 @@ git diff | llm code "review these"   # stdin is prepended as context
 cat err.log | llm "what went wrong?"
 ```
 
+To *see* the models rather than ask the terminal, the control room's 🧠 Models tab
+(`open "$(control-room --port 8750 --token-file ~/.config/control-room/token --print-url /models)"`,
+D101) shows what is in memory, the installed models against the lineup and the Hugging Face cache.
+
 ## Routing, in priority order
 
 1. `-m TAG` — an exact model, beats everything.
@@ -144,7 +148,7 @@ for the output filter (ships with macOS). The backend is normally the Homebrew
 `ollama` service. If nothing answers and `LLM_ENDPOINTS` is unset, `llm` runs
 `brew services start ollama` and waits up to 20 s. The idle daemon costs a few MB
 of RAM and no CPU. Memory goes to a model only while it is loaded, until
-`OLLAMA_KEEP_ALIVE` expires or `llm free`. Default probe targets are the stock
+`OLLAMA_KEEP_ALIVE` (5m here since 2026-11-27, was 30m) expires or `llm free`. Default probe targets are the stock
 loopback ports: `11434` (Ollama), `1234` (LM Studio), `8080` (llama.cpp).
 
 Homebrew renamed the service's launchd label from `homebrew.mxcl.ollama` to

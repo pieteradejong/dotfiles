@@ -201,3 +201,40 @@ repo_visibility() {
   line="$(LC_ALL=C grep -m1 "^${name}	" "$GH_CACHE" 2>/dev/null)" || true
   if [ -n "$line" ]; then printf '%s' "${line#*	}"; else printf 'no-remote-known'; fi
 }
+
+# --- vetting scope and the repo register (deps / deploy / quality, D87) ------
+# The three vetting modules check our own code only. vet_exempt <repo> <name>
+# is true (and prints why) for scratch and _to_delete code, a repo whose remote
+# owner is someone else, and skip/fork rows: the same scope as the changelog
+# rules (security/lib/logs.sh), plus the skip list's `own:` override (D44).
+# logs_exempt comes from logs.sh, which every vetting module sources.
+vet_exempt() {
+  is_own_override "$2" >/dev/null && return 1
+  logs_exempt "$1"
+}
+
+# The repo inventory names each directory's Shape, Deploy target and Docker fit.
+# It is private, so without dotfiles/private/ these lookups return 2 and the
+# checks that need them report "not measured" instead of guessing.
+REPOS_REGISTER="${REPOS_REGISTER:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/private/registers/repos.md}"
+
+# register_row <name> — prints "shape<TAB>deploy<TAB>docker" from the first
+# register row whose Dir cell is `<name>`. Returns 1 when there is no row, 2
+# when there is no register.
+register_row() {
+  [ -f "$REPOS_REGISTER" ] || return 2
+  LC_ALL=C awk -F'|' -v n="\`$1\`" '
+    { k = $2; gsub(/^ +| +$/, "", k) }
+    k == n { for (i = 4; i <= 8; i++) gsub(/^ +| +$/, "", $i)
+             printf "%s\t%s\t%s\n", $4, $7, $8; found = 1; exit }
+    END { exit !found }' "$REPOS_REGISTER"
+}
+
+# is_deployable <shape> <deploy> — true for a shape that ships somewhere
+# (static, server, vercel-fn, mobile) or a register Deploy cell naming a target.
+# Exercises, notes, CLIs and Mac apps with no deploy target are not.
+is_deployable() {
+  case "$1" in *static*|*server*|*vercel-fn*|*mobile*) return 0 ;; esac
+  case "$2" in ''|'—'|'— (localhost)'|'CI only') return 1 ;; esac
+  return 0
+}

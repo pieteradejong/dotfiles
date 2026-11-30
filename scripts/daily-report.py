@@ -7,7 +7,7 @@ and the modification times of Claude Code transcripts. Writes two files (mode 60
 
   <out>/daily-YYYY-MM-DD.md     the report (markdown, Pieter's default format)
   <out>/daily-YYYY-MM-DD.json   the same data; the markdown is rendered from it, and
-                                scripts/maintenance-app.py reads it
+                                the control room (scripts/app/control-room.py) reads it
 
 Sections: Needs action · Scheduled jobs · All launchd jobs · Backups · Administrative work · Git
 work · Claude sessions. All launchd jobs (D78) lists every plist in ~/Library/LaunchAgents,
@@ -33,9 +33,9 @@ Exit:   0 nothing needs action · 1 something needs action · 2 incomplete (a so
         named in the report) or bad usage · 3 refused (output directory inside a git repo)
 Env:    DEV_ROOT (~/dev) · DAILY_OUT (<DEV_ROOT>/audit-reports/daily) · DAILY_STATE_DIR
         (~/.cache/daily-report) · LAUNCHD_REGISTER · SKIPLIST_FILE · LAUNCHCTL (launchctl) ·
-        LAUNCH_AGENTS_DIR · AUDIT_LOG · CLEANUP_LOG · BACKUP_REPORT · RCDEV_LOG_DIR ·
+        LAUNCH_AGENTS_DIR · AUDIT_LOG · CLEANUP_LOG · CLEANUP_REPORTS · BACKUP_REPORT · RCDEV_LOG_DIR ·
         CLAUDE_PROJECTS · GIT (git) · OWNER (pieteradejong) · NOTIFY_BIN · WEEKLY_CHECK_BIN ·
-        NOW (ISO, for tests)
+        FLOWS_MAP (scripts/flows-map.py, run after each written report; "" skips it) · NOW (ISO, for tests)
 """
 
 import argparse
@@ -50,6 +50,7 @@ import sys
 import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 REPO = Path(__file__).resolve().parent.parent
 HOME = Path.home()
@@ -64,6 +65,7 @@ SYSTEM_LAUNCHD_DIRS = [Path(x) for x in (os.environ.get("LAUNCHD_SYSTEM_DIRS")
                                          or "/Library/LaunchAgents:/Library/LaunchDaemons").split(":") if x]
 AUDIT_LOG = Path(os.environ.get("AUDIT_LOG") or HOME / "Library/Logs/security-audit/security-audit.log")
 CLEANUP_LOG = Path(os.environ.get("CLEANUP_LOG") or HOME / ".weekly-disk-cleanup.log")
+CLEANUP_REPORTS = Path(os.environ.get("CLEANUP_REPORTS") or DEV_ROOT / "audit-reports" / "weekly-cleanup")
 BACKUP_REPORT = Path(os.environ.get("BACKUP_REPORT") or HOME / "docs/.backup/reports/latest.md")
 BACKUP_REGISTER = Path(os.environ.get("BACKUP_REGISTER") or REPO / "private" / "registers" / "backup-state.md")
 LATEST_DEPS_OUT = Path(os.environ.get("LATEST_DEPS_OUT") or DEV_ROOT / "audit-reports" / "latest-deps")
@@ -76,6 +78,7 @@ GIT = os.environ.get("GIT", "git")
 OWNER = os.environ.get("OWNER", "pieteradejong")
 NOTIFY = os.environ.get("NOTIFY_BIN") or str(REPO / "bin" / "notify-local")
 CHECK_BIN = os.environ.get("WEEKLY_CHECK_BIN") or str(REPO / "bin" / "weekly-cleanup-check")
+FLOWS_MAP = os.environ.get("FLOWS_MAP", str(REPO / "scripts" / "flows-map.py"))  # "" = don't run it
 PREFIX = "com.pieterdejong."
 MAX_DEPTH = 4
 PRUNE = {"node_modules", ".venv", "venv", "vendor", ".git", "__pycache__", "dist", "build", ".next"}
@@ -215,7 +218,10 @@ def launchd_inventory(lc_all, registered, seen):
             try:
                 with open(f, "rb") as fh:
                     pl = plistlib.load(fh)
-            except (OSError, plistlib.InvalidFileException, ValueError):
+            except (OSError, plistlib.InvalidFileException, ValueError, ExpatError):
+                # A comment holding `--` is invalid XML that plutil accepts; read the rest.
+                pl = {}
+            if not isinstance(pl, dict):  # an empty <plist/> or a top-level array
                 pl = {}
             label = str(pl.get("Label") or f.stem)
             args = pl.get("ProgramArguments") or []
@@ -264,10 +270,20 @@ def ev_cleanup():
     last = runs[-1]
     mb = sum(last["sections"].values()) / 1e6
     verdict = last["check"] or cleanup_check()  # runs from before the Self-check line: judge now
-    ev = {"ran": mtime(CLEANUP_LOG), "result": f"{mb:,.0f} MB reclaimed, Self-check {verdict or 'n/a'}"}
+    ev = {"ran": mtime(CLEANUP_LOG), "result": f"{mb:,.0f} MB reclaimed, Self-check {verdict or 'n/a'}"
+                                               + cleanup_report_note()}
     if verdict and verdict != "OK":
         ev["act"] = f"weekly cleanup Self-check: {verdict} — weekly-cleanup-check"
     return ev
+
+
+def cleanup_report_note():
+    """' · RAM <verdict> — `<newest weekly-cleanup report>`' (bin/write-report, D86); '' when there is none."""
+    reps = sorted(CLEANUP_REPORTS.glob("weekly-cleanup-*.md")) if CLEANUP_REPORTS.is_dir() else []
+    if not reps:
+        return ""
+    m = re.search(r"^- Memory \(after\): (.+)$", read(reps[-1]), re.MULTILINE)
+    return (f" · RAM {m.group(1).strip()}" if m else "") + f" — `{rel(reps[-1])}`"
 
 
 def cleanup_check():
@@ -392,7 +408,7 @@ def stdout_path(label):
         with open(AGENTS_DIR / f"{label}.plist", "rb") as fh:
             p = plistlib.load(fh)
         return Path(p["StandardOutPath"]) if p.get("StandardOutPath") else None
-    except (OSError, plistlib.InvalidFileException, KeyError, ValueError):
+    except (OSError, plistlib.InvalidFileException, KeyError, ValueError, ExpatError):
         return None
 
 
@@ -825,7 +841,7 @@ def render_md(d):
     c, a = d["counts"], d["admin"]
     L = [f"# Daily report — {d['date']}", "",
          (f"Window: {d['window']['since']} → {d['window']['until']}. Made by `dotfiles/scripts/daily-report.py` "
-         "(D70); read-only. Visualised by `maintenance-app`."), "", f"**{summary(d)}**", "", "## Needs action", ""]
+         "(D70); read-only. Visualised by the control room (`control-room`, Maintenance tab)."), "", f"**{summary(d)}**", "", "## Needs action", ""]
     L += [f"- {x}" for x in d["needs_action"]] or ["Nothing."]
     L += ["", "## Scheduled jobs", "", "| Job | Schedule | Status | Last run | Exit | Result |", "|---|---|---|---|---|---|"]
     for j in d["jobs"]:
@@ -933,6 +949,22 @@ def inside_git_repo(directory):
     return r.returncode == 0
 
 
+def refresh_flows_map():
+    """Regenerate the flows page (scripts/flows-map.py) after a report. Its failure is reported on
+    stderr and never changes this script's exit code."""
+    if not FLOWS_MAP or not Path(FLOWS_MAP).is_file():
+        return
+    try:
+        r = subprocess.run([sys.executable, FLOWS_MAP], capture_output=True, text=True, timeout=120, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"daily-report: flows-map did not run: {e}", file=sys.stderr)
+        return
+    if r.returncode != 0:
+        print(f"daily-report: flows-map exit {r.returncode}: {cut(r.stderr)}", file=sys.stderr)
+    else:
+        print(r.stdout.strip())
+
+
 def main(argv):
     p = argparse.ArgumentParser(description="Write the daily maintenance and work report (markdown + JSON).")
     p.add_argument("--out", type=Path, default=OUT)
@@ -969,6 +1001,7 @@ def main(argv):
         print(f"Daily report: {base}.md")
         if not args.no_notify and os.access(NOTIFY, os.X_OK):
             subprocess.run([NOTIFY, "Daily report", summary(data)], check=False, timeout=20)
+        refresh_flows_map()
     if args.summary:
         print(summary(data))
     if data["incomplete"]:

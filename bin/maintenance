@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+#
+# maintenance — how the Mac is doing right now, on one screen. Read-only.
+#
+# Usage: maintenance [--disk] [--plain]
+#
+#   (no args)   uptime and load, CPU use with the five busiest processes,
+#               memory (bin/mem-report), loaded Ollama models
+#               (llm-unload-idle.sh --dry-run, which unloads nothing), free
+#               disk, thermal state, and the scheduled jobs' one-line verdict
+#               (bin/maintenance-status). About 2 s.
+#   --disk      also the ten largest folders in the home folder (du; slow,
+#               minutes — the view prints a heartbeat meanwhile).
+#   --plain     the plain text, without the drawn view (same as MAINT_PRETTY=0).
+#
+# On a terminal the text is drawn by bin/maint-pretty: [n/N] headers, ✓ ⚠ ✗ ▷,
+# bars and a closing table (D93). NO_COLOR turns colour off; piped, it is plain.
+#
+# Privacy: it changes nothing, writes no log and no file, and sends nothing
+# anywhere. Processes are shown by executable name only, never arguments; no
+# network, user or serial details are read. Of maintenance-status only the
+# summary line is shown, since its finding lines name files and repos.
+#
+# Env:  MAINT_PRETTY      1 or 0: force the drawn view on or off
+#       MEM_REPORT_BIN    the RAM section (default: ./mem-report)
+#       STATUS_BIN        the scheduled-job verdict (default: ./maintenance-status)
+#       LLM_UNLOAD_BIN    the model lister (default: ../scripts/llm-unload-idle.sh)
+#
+# Exit: 0 always (it is a report), 2 bad usage.
+
+set -u
+
+DISK=false
+for arg in "$@"; do
+  case "$arg" in
+    --disk) DISK=true ;;
+    --plain) MAINT_PRETTY=0 ;;
+    -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    *) echo "usage: maintenance [--disk] [--plain]" >&2; exit 2 ;;
+  esac
+done
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MEM_REPORT_BIN="${MEM_REPORT_BIN:-$SCRIPT_DIR/mem-report}"
+STATUS_BIN="${STATUS_BIN:-$SCRIPT_DIR/maintenance-status}"
+LLM_UNLOAD_BIN="${LLM_UNLOAD_BIN:-$SCRIPT_DIR/../scripts/llm-unload-idle.sh}"
+
+# Terminal view (D93), decided before the pipe hides the terminal.
+PRETTY_BIN="${MAINT_PRETTY_BIN:-$SCRIPT_DIR/maint-pretty}"
+case "${MAINT_PRETTY:-}" in
+  1) PRETTY=true ;; 0) PRETTY=false ;;
+  *) if [ -t 1 ]; then PRETTY=true; else PRETTY=false; fi ;;
+esac
+[ -x "$PRETTY_BIN" ] || PRETTY=false
+if [ -n "${NO_COLOR:-}" ]; then PRETTY_COLOR=--no-color
+elif [ -n "${FORCE_COLOR:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ] || [ -t 1 ]; then PRETTY_COLOR=--color
+else PRETTY_COLOR=--no-color
+fi
+
+has() { command -v "$1" >/dev/null 2>&1; }
+
+report() {
+
+echo "=== Mac performance - $(date '+%a %d %b %H:%M') ==="
+
+echo "--- UPTIME & LOAD ---"
+if has uptime; then uptime | sed 's/^ *//; s/,* *[0-9]* users*,*//; s/,* *load averages*:.*//'; fi
+load="$(sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{ print $1, $2, $3 }')"
+cores="$(sysctl -n hw.ncpu 2>/dev/null)"
+if [ -n "$load" ] && [ -n "$cores" ]; then
+  echo "Load: $load ($cores cores)"
+else
+  echo "Load: skipped (sysctl unavailable)"
+fi
+
+echo "--- CPU ---"
+# Two samples one second apart: the first one top prints is since boot.
+cpu="$(top -l 2 -n 0 -s 1 2>/dev/null | grep '^CPU usage' | tail -1)"
+if [ -n "$cpu" ]; then
+  printf '%s\n' "$cpu" | awk '{
+    u = $3; s = $5; i = $7; gsub(/%/, "", u); gsub(/%/, "", s); gsub(/%/, "", i)
+    printf "CPU: %.0f%% used (user %.0f%%, sys %.0f%%)\n", 100 - i, u, s }'
+else
+  echo "CPU: skipped (top unavailable)"
+fi
+echo "Busiest processes (% of one core):"
+if has ps; then
+  # comm is the executable path; keep its last component only, as mem-report does.
+  ps -axo %cpu=,comm= 2>/dev/null | sort -rn | head -5 | awk '{
+    c = $1; $1 = ""; sub(/^ /, ""); n = split($0, p, "/")
+    printf "  %5.1f%%  %s\n", c, p[n] }'
+else
+  echo "  skipped (ps unavailable)"
+fi
+
+echo "--- Memory ---"
+if [ -x "$MEM_REPORT_BIN" ]; then
+  "$MEM_REPORT_BIN" 2>&1 | sed '1d'
+else
+  echo "mem-report not found, skipped"
+fi
+
+echo "--- LLM MODELS ---"
+if [ -x "$LLM_UNLOAD_BIN" ]; then
+  "$LLM_UNLOAD_BIN" --dry-run 2>&1 || true
+else
+  echo "llm-unload-idle.sh not found, skipped"
+fi
+
+echo "--- DISK ---"
+free="$(df -h "$HOME" 2>/dev/null | awk 'NR == 2 { print $4 }')"
+if [ -n "$free" ]; then echo "Free: $free"; else echo "Free: skipped (df unavailable)"; fi
+if $DISK; then
+  echo "Largest folders in your home folder (top 10):"
+  # Top-level names only. Folders that cannot be read are left out.
+  du -sk "$HOME"/* "$HOME"/.[!.]* 2>/dev/null | sort -rn | head -10 \
+    | awk -v home="$HOME/" '{ kb = $1; $1 = ""; sub(/^ /, ""); sub("^" home, "~/")
+        if (kb >= 1048576) printf "  %6.1f GB  %s\n", kb / 1048576, $0
+        else               printf "  %6.0f MB  %s\n", kb / 1024, $0 }'
+fi
+
+echo "--- THERMAL ---"
+if has pmset; then
+  # "No thermal warning level has been recorded" (and the like) means none.
+  therm="$(pmset -g therm 2>/dev/null | sed 's/^Note: //' | grep -v '^ *$')"
+  if [ -z "$therm" ]; then
+    echo "Thermal: skipped (pmset gave nothing)"
+  elif ! printf '%s\n' "$therm" | grep -qv 'No .* has been recorded'; then
+    echo "Thermal: normal"
+  else
+    printf '%s\n' "$therm" | grep -v 'No .* has been recorded' | head -3 | sed 's/^/Thermal: /'
+  fi
+else
+  echo "Thermal: skipped (pmset unavailable)"
+fi
+
+echo "--- SCHEDULED JOBS ---"
+if [ -x "$STATUS_BIN" ]; then
+  out="$(NO_COLOR=1 "$STATUS_BIN" 2>/dev/null)"
+  first="$(printf '%s\n' "$out" | head -1)"
+  n="$(printf '%s\n' "$out" | sed '1d' | grep -c '[✗⚠]')"
+  [ -n "$first" ] && printf '%s\n' "$first" | sed 's/^Maintenance: //' | awk -F ' · ' '{ for (i = 1; i <= NF; i++) print "  " $i }'
+  [ "$n" -gt 0 ] && echo "  $n finding(s) need action — run maintenance-status for details"
+else
+  echo "maintenance-status not found, skipped"
+fi
+
+}
+
+if $PRETTY; then
+  report 2>&1 | "$PRETTY_BIN" --steps-from "$SCRIPT_DIR/maintenance" "$PRETTY_COLOR"
+else
+  report
+fi
+exit 0

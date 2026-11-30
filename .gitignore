@@ -91,6 +91,7 @@ audit-reports/
 *.report.md
 findings-*.tsv
 audit-????-??-??.md
+audit-????-??-??-*.md
 
 # Security review write-ups: they quote the real host, account and email
 # verbatim, which is exactly what this public repo must not carry.

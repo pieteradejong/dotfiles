@@ -1,41 +1,37 @@
-#!/usr/bin/env python3
-"""maintenance-app.py — a local web app over the daily reports (D71). Started by bin/maintenance-app.
+"""maintenance-app.py — the Maintenance tab of the control room (D71, D100): the shared request
+handler, the shared nav and the pages over the daily reports. A module, not a command: the server
+is scripts/app/control-room.py, and notes-app reuses App (its own routes, its own port).
 
 Reads ~/dev/audit-reports/daily/daily-*.json (written by scripts/daily-report.py) and serves:
 
-  /                  today's tiles and Needs action, the job grid (jobs x last 30 days), the
+  /maintenance       today's tiles and Needs action, the job grid (jobs x last 30 days), the
                      backup targets (table + grid, D72),
                      administrative work and activity per day, the list of days
   /day/YYYY-MM-DD    one day's report, its markdown rendered (escape first, then a small subset)
   /day/YYYY-MM-DD.md that day's markdown, as text
   /live              "today so far": daily-report.py's collector run in memory; writes nothing
   /dashboard         the weekly audit dashboard (dashboard.html beside the reports)
+  /flows             the flows page (flows/flows.html beside the reports): flow map, Scripts graph,
+                     Run history (D89, D95); the daily report rebuilds it every morning
   /api/days, /api/day/YYYY-MM-DD   the same data as JSON
+  The two static pages get the control room's nav put in after <body>; the files are not changed.
 
 Local and read-only by construction (docs/policy/secure-development.md):
-  - binds 127.0.0.1 only; no POST, no handler writes anything;
-  - every request needs this run's random token: given once in the URL that is opened, then an
-    HttpOnly SameSite=Strict cookie. A missing or wrong token is 403;
+  - the server binds 127.0.0.1 only; no POST, no handler writes anything;
+  - every request needs the token: given once in the URL that is opened, then an HttpOnly
+    SameSite=Strict cookie (named by cfg["cookie"]). A missing or wrong token is 403;
   - a Host header other than 127.0.0.1:<port> or localhost:<port> is 403 (DNS rebinding);
   - a day is matched against ^\\d{4}-\\d{2}-\\d{2}$, so no path reaches outside the reports;
   - all report text is HTML-escaped (commit subjects and TODO lines are untrusted text);
   - CSP default-src 'none': the page loads nothing from anywhere, inline style and script only.
-
-Usage:  maintenance-app [--port N] [--no-open] [--reports DIR]
-        --port 0 (the default) picks a free port; the URL with the token is printed and opened.
-Exit:   0 on Ctrl-C · 2 usage error or the port is taken
 """
 
-import argparse
 import hmac
 import importlib.util
 import json
 import os
 import re
-import secrets
-import subprocess
-import sys
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -64,11 +60,11 @@ CSS = DASH.CSS + """
 .grid-wrap{overflow:auto;border:1px solid var(--line);border-radius:6px}
 table.jobs td.c{width:18px;height:18px;padding:0;border:1px solid var(--card)}
 table.jobs td.c a{display:block;width:100%;height:18px}
-table.jobs th.d{font-weight:400;color:var(--mut);font-size:10px;writing-mode:vertical-rl;transform:rotate(180deg)}
+table.jobs th.d{font-weight:400;color:var(--mut);font-size:12px;writing-mode:vertical-rl;transform:rotate(180deg)}
 .s-ok{background:var(--down)}.s-bad{background:var(--fail)}.s-idle{background:var(--line)}
 .s-pend{background:var(--warnbg)}.s-none{background:transparent}
 .pill{display:inline-block;border-radius:9px;padding:0 8px;font-size:12px;color:#fff}
-.act li{list-style:none;padding:3px 0}.act input{margin-right:8px}.act li.done{opacity:.45;text-decoration:line-through}
+ul.act{padding-left:0}.act li{list-style:none;padding:4px 0;border-bottom:1px solid var(--line)}.act li:last-child{border-bottom:0}.act label{display:flex;align-items:flex-start;gap:10px;min-height:44px;padding-top:8px;cursor:pointer;overflow-wrap:break-word}.act input{margin:2px 0 0;width:20px;height:20px;flex:0 0 auto}.act span{min-width:0}.act li.done{opacity:.45;text-decoration:line-through}
 .md table{margin:6px 0}.md td,.md th{text-align:left;vertical-align:top}.md code{font-size:12px}
 table.bk{width:100%}table.bk td,table.bk th{text-align:left;vertical-align:top;padding:4px 8px;font-size:13px}
 .days a{margin-right:10px}.live{float:right;font-size:13px}
@@ -83,6 +79,38 @@ document.querySelectorAll('.act input[data-k]').forEach(function(b){var k=b.data
   b.parentNode.classList.toggle('done',b.checked);try{localStorage.setItem(KEY,JSON.stringify(done));}catch(e){}});});
 })();
 """
+
+
+# --- the control room's nav, shared by every tab (D100) ----------------------------------------
+
+TABS = (("home", "/", "🏠 Home"), ("agents", "/agents", "🤖 Agents"), ("launchd", "/launchd", "🕒 Launchd"),
+        ("models", "/models", "🧠 Models"),
+        ("maintenance", "/maintenance", "🧰 Maintenance"), ("flows", "/flows", "🔀 Flows"))
+NAV_CSS = """
+nav.hub{position:static;display:flex;gap:4px;overflow-x:auto;-webkit-overflow-scrolling:touch;padding:4px 10px;
+ background:#1c1c1a;border:0;margin:0;scrollbar-width:none}
+nav.hub::-webkit-scrollbar{display:none}
+nav.hub a{flex:0 0 auto;display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:8px;
+ color:#ecece8;text-decoration:none;font:600 15px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;white-space:nowrap}
+nav.hub a:hover{background:#3a3a36;text-decoration:none}
+nav.hub a[aria-current=page]{background:#ecece8;color:#1c1c1a}
+nav.sub{position:static}
+"""
+
+
+def nav(active=""):
+    links = "".join(f'<a href="{href}"{" aria-current=page" if key == active else ""}>{text}</a>'
+                    for key, href, text in TABS)
+    return f'<nav class="hub" aria-label="Control room">{links}</nav>'
+
+
+def with_nav(data, active):
+    """A static page's bytes with the nav put in after <body ...>; unchanged when it has none."""
+    m = re.search(rb"<body[^>]*>", data, re.IGNORECASE)
+    if not m:
+        return data
+    add = f"<style>{NAV_CSS}</style>{nav(active)}".encode()
+    return data[:m.end()] + add + data[m.end():]
 
 
 # --- data -------------------------------------------------------------------------------------
@@ -112,9 +140,16 @@ def day_data(reports, day):
 
 # --- markdown (escape first, then a small subset) ---------------------------------------------
 
+def soft(escaped):
+    """Escaped text whose long tokens (labels, paths) may wrap after . / @, never mid-word."""
+    return re.sub(r"[^\s<>]{20,}", lambda m: re.sub(r"([./@])", r"\1<wbr>", m.group(0)), escaped)
+
+
 def inline(s):
-    s = esc(s)
-    s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+    s = soft(esc(s))
+    # CommonMark: a code span that starts and ends with a space loses one of each (` ⚠ ` is "⚠")
+    s = re.sub(r"`([^`]+)`", lambda m: "<code>" + (m.group(1)[1:-1] if len(m.group(1)) > 2 and m.group(1)[0] == " "
+                                                  and m.group(1)[-1] == " " and m.group(1).strip() else m.group(1)) + "</code>", s)
     return re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", s)
 
 
@@ -168,12 +203,12 @@ def render_markdown(text):
 # --- pages ------------------------------------------------------------------------------------
 
 def page(title, body):
-    nav = ('<nav><div><a href="/">Overview</a><a href="/live">Today so far</a>'
-           '<a href="/dashboard">Weekly audit dashboard</a></div></nav>')
+    sub = ('<nav class="sub"><div><a href="/maintenance">Overview</a><a href="/live">Today so far</a>'
+           '<a href="/dashboard">Weekly audit dashboard</a><a href="/flows">Flows, scripts &amp; runs</a></div></nav>')
     return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-            f"<title>{esc(title)}</title><style>{CSS}</style></head><body>"
-            f"<header><h1>{esc(title)}</h1></header>{nav}<main>{body}</main><script>{JS}</script></body></html>\n")
+            f"<title>{esc(title)} · Control room</title><style>{CSS}{NAV_CSS}</style></head><body>{nav('maintenance')}"
+            f"<header><h1>{esc(title)}</h1></header>{sub}<main>{body}</main><script>{JS}</script></body></html>\n")
 
 
 def tiles(d):
@@ -193,7 +228,7 @@ def needs_action(d):
     if not d["needs_action"]:
         return '<p class="mut">Nothing to act on.</p>'
     return '<ul class="act">' + "".join(
-        f'<li><label><input type="checkbox" data-k="{esc(d["date"] + ":" + a)}">{esc(a)}</label></li>'
+        f'<li><label><input type="checkbox" data-k="{esc(d["date"] + ":" + a)}"><span>{soft(esc(a))}</span></label></li>'
         for a in d["needs_action"]) + "</ul>"
 
 
@@ -318,11 +353,11 @@ class App(BaseHTTPRequestHandler):
             return self.send(403, "forbidden\n", "text/plain; charset=utf-8")
         cfg, path = self.server.cfg, url.path
         if "t" in query:  # take the token out of the address bar, keep it in a cookie
-            cookie = f"ma={cfg['token']}; HttpOnly; SameSite=Strict; Path=/"
+            cookie = f"{cfg.get('cookie', 'ma')}={cfg['token']}; HttpOnly; SameSite=Strict; Path=/"
             return self.send(303, "", extra=(("Location", path or "/"), ("Set-Cookie", cookie)))
         reports = cfg["reports"]
         try:
-            if path == "/":
+            if path == "/maintenance":
                 return self.send(200, overview(reports))
             if path == "/api/days":
                 body = [{"date": d["date"], "counts": d["counts"]} for d in days(reports)]
@@ -348,43 +383,12 @@ class App(BaseHTTPRequestHandler):
                 f = reports.parent / "dashboard.html"
                 if not f.is_file():
                     return self.send(404, "no dashboard.html yet (scripts/audit-dashboard.py)\n", "text/plain")
-                return self.send(200, f.read_bytes())
+                return self.send(200, with_nav(f.read_bytes(), "maintenance"))
+            if path == "/flows":  # the flows page: map, Scripts graph, Run history (D89, D95)
+                f = reports.parent / "flows" / "flows.html"
+                if not f.is_file():
+                    return self.send(404, "no flows.html yet (scripts/flows-map.py; bin/flows)\n", "text/plain")
+                return self.send(200, with_nav(f.read_bytes(), "flows"))
         except (OSError, ValueError, KeyError) as e:
             return self.send(500, f"error: {esc(type(e).__name__)}\n", "text/plain; charset=utf-8")
         return self.send(404, "not found\n", "text/plain; charset=utf-8")
-
-
-def main(argv):
-    rep = load("daily_report", "daily-report.py")
-    p = argparse.ArgumentParser(description="Local web app over the daily maintenance reports.")
-    p.add_argument("--port", type=int, default=0, help="0 (default): any free port")
-    p.add_argument("--no-open", action="store_true")
-    p.add_argument("--reports", type=Path, default=rep.OUT)
-    try:
-        args = p.parse_args(argv)
-    except SystemExit as e:
-        return 0 if e.code == 0 else 2
-    try:
-        srv = ThreadingHTTPServer(("127.0.0.1", args.port), App)
-    except OSError as e:
-        print(f"maintenance-app: cannot listen on 127.0.0.1:{args.port} ({e.strerror}); leave out --port", file=sys.stderr)
-        return 2
-    port = srv.server_address[1]
-    token = secrets.token_urlsafe(24)
-    srv.cfg = {"token": token, "reports": args.reports, "report_mod": rep,
-               "hosts": {f"127.0.0.1:{port}", f"localhost:{port}"}}
-    url = f"http://127.0.0.1:{port}/?t={token}"
-    print(f"maintenance-app: {url}  (Ctrl-C stops it)", flush=True)
-    if not args.no_open:
-        subprocess.run(["open", url], check=False)
-    try:
-        srv.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        srv.server_close()
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
