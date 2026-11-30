@@ -1,0 +1,332 @@
+#!/usr/bin/env bash
+#
+# deploy — take the repo you are in (or PATH) to GitHub, Vercel production and, when it is
+# listed, its padj page: the scripted form of docs/deploy-pipeline.md § 5 (decision D102).
+#
+#   deploy [PATH] [--dry-run] [--yes] [--no-padj]
+#   deploy -h | --help
+#
+#   --dry-run   run every read-only check, print the plan, change nothing
+#   --yes       the confirmation, given up front (the one prompt otherwise asked on a terminal);
+#               also lets an unconfigured Vercel project be set up with `vercel-project init`
+#   --no-padj   deploy, but do not refresh padj.vercel.app afterwards
+#
+# In order, stopping at the first refusal:
+#   1. the repo: a git repo on main with a clean tree, not on the skip list (skip:/fork:), its
+#      origin owned by $DEPLOY_OWNER, or no origin yet (then a PRIVATE GitHub repo is created:
+#      new repos start private, and going public is the go-public checklist, never this script)
+#   2. CI: .github/workflows has security.yml and a job named `tests` (the Deployment Checks)
+#   3. ./test.sh exits 0, where there is one
+#   4. the GitHub security sweep --check exits 0, and the newest security-audit report is at most
+#      7 days old with no new FAIL (the hard rule before any push)
+#   5. ship-preflight predicts no gate block
+#   6. vercel-project check (or, with --yes, init after its --dry-run)
+#   7. one confirmation, then: create the repo if needed, push main through the gate (never
+#      --no-verify); a HEAD already pushed but not live is rebuilt with `vercel redeploy`
+#   8. wait for tests, security / gitleaks, security / gate (and live, where the repo has it), then
+#      for the production URL to serve HEAD in <meta name="build-commit">
+#   9. padj: when the repo is public and its portfolio.md says `public: true`. A changed
+#      portfolio.md starts the sync-projects workflow (a PR to merge); otherwise padj's production
+#      deployment is rebuilt with the Vercel CLI login, so its project page shows the new deploy
+#
+# Never: --no-verify, `vercel promote` (a held build stays held), gh repo create --public, reading
+# .env files, a token on the command line. Uses gh's and vercel's own stored logins.
+#
+# Exit 0 deployed (or the dry run found nothing in the way) · 1 refused or a check failed ·
+#      2 usage error, a missing tool, or the skip list is missing.
+#
+# Env (all optional; the tests point them at stubs):
+#   DEPLOY_OWNER          GitHub owner                      default pieteradejong
+#   DEPLOY_SKIPLIST       mode:name:reason                  default $DOTFILES_DIR/private/audit/skiplist.conf
+#   DEPLOY_SWEEP          sweep script                      default $DOTFILES_DIR/scripts/github-security-sweep.sh
+#   DEPLOY_AUDIT_DIR      security-audit-*.md reports       default ~/dev/audit-reports
+#   DEPLOY_PREFLIGHT      ship's preflight                  default ~/dev/skills/ship/scripts/ship-preflight.sh
+#   DEPLOY_VERCEL_PROJECT vercel-project                    default bin/vercel-project next to this script
+#   DEPLOY_PADJ_REPO      the portfolio repo                default $DEPLOY_OWNER/astropieter
+#   DEPLOY_PADJ_URL       its production URL                default https://padj.vercel.app
+#   DEPLOY_WAIT_SECS      how long to wait for production   default 900
+#   DEPLOY_POLL_SECS      poll interval                     default 15
+#   DEPLOY_TODAY          YYYY-MM-DD, for the audit's age   default today
+#
+# bash 3.2 compatible.
+
+set -uo pipefail
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DOTFILES_DIR="${DOTFILES_DIR:-$HOME/dev/dotfiles}"
+OWNER="${DEPLOY_OWNER:-pieteradejong}"
+SKIPLIST="${DEPLOY_SKIPLIST:-$DOTFILES_DIR/private/audit/skiplist.conf}"
+SWEEP="${DEPLOY_SWEEP:-$DOTFILES_DIR/scripts/github-security-sweep.sh}"
+AUDIT_DIR="${DEPLOY_AUDIT_DIR:-$HOME/dev/audit-reports}"
+PREFLIGHT="${DEPLOY_PREFLIGHT:-$HOME/dev/skills/ship/scripts/ship-preflight.sh}"
+VERCEL_PROJECT="${DEPLOY_VERCEL_PROJECT:-$SELF_DIR/vercel-project}"
+PADJ_REPO="${DEPLOY_PADJ_REPO:-$OWNER/astropieter}"
+PADJ_URL="${DEPLOY_PADJ_URL:-https://padj.vercel.app}"
+WAIT_SECS="${DEPLOY_WAIT_SECS:-900}"
+POLL_SECS="${DEPLOY_POLL_SECS:-15}"
+TODAY="${DEPLOY_TODAY:-$(date +%Y-%m-%d)}"
+REQUIRED_CHECKS="tests|security / gitleaks|security / gate"
+
+usage() { awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; }
+die() { echo "deploy: $*" >&2; exit 2; }
+# What has already happened when a later step refuses: the closing line says so honestly.
+DONE="nothing was created, pushed or rebuilt"
+refuse() { echo "  ✗ $*"; echo "deploy: stopped; $DONE"; exit 1; }
+ok() { echo "  ✓ $*"; }
+say() { echo "  $*"; }
+
+DIR="."; DRY=0; YES=0; NO_PADJ=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --dry-run) DRY=1 ;;
+    --yes) YES=1 ;;
+    --no-padj) NO_PADJ=1 ;;
+    --public) echo "deploy: --public is not an option: new repos start private; going public is the go-public checklist (docs/policy/security-and-privacy.md §5)" >&2; exit 2 ;;
+    -*) echo "deploy: unknown option $1 (see --help)" >&2; exit 2 ;;
+    *) DIR="$1" ;;
+  esac
+  shift
+done
+
+for t in git gh jq curl; do command -v "$t" >/dev/null 2>&1 || die "$t is not on PATH"; done
+[ -d "$DIR" ] || die "not a directory: $DIR"
+cd "$DIR" || die "cannot cd to $DIR"
+[ -f "$SKIPLIST" ] || die "skip list not found: $SKIPLIST (without it a do-not-touch repo cannot be recognised)"
+
+TMPD="$(mktemp -d "${TMPDIR:-/tmp}/deploy.XXXXXX")"
+trap 'rm -rf "$TMPD"' EXIT
+
+# ── 1. The repo ──────────────────────────────────────────────────────────────
+echo "deploy: $(pwd)$( [ "$DRY" = 1 ] && echo ' (dry run)')"
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || refuse "not a git repository"
+TOP="$(git rev-parse --show-toplevel)"; cd "$TOP" || exit 2
+NAME="$(basename "$TOP")"
+while IFS= read -r line; do
+  case "$line" in ''|\#*) continue ;; esac
+  mode="${line%%:*}"; rest="${line#*:}"; rname="${rest%%:*}"
+  [ "$rname" = "$NAME" ] || continue
+  case "$mode" in skip|fork) refuse "$NAME is on the skip list as '$mode': do-not-touch, fork or upstream clone" ;; esac
+done < "$SKIPLIST"
+BRANCH="$(git symbolic-ref --short -q HEAD || true)"
+[ "$BRANCH" = main ] || refuse "on branch '${BRANCH:-detached HEAD}', not main: production deploys from main"
+[ -z "$(git status --porcelain)" ] || refuse "uncommitted changes: commit them first (the ship skill), then deploy"
+SHA="$(git rev-parse HEAD)"; SHORT="${SHA:0:7}"
+
+URL="$(git remote get-url origin 2>/dev/null || true)"
+NEW_REPO=0
+if [ -z "$URL" ]; then
+  NEW_REPO=1; SLUG="$OWNER/$NAME"; VIS=PRIVATE
+  say "no origin: would create github.com/$SLUG, PRIVATE"
+else
+  u="${URL%/}"; u="${u%.git}"
+  SLUG="$(printf '%s\n' "$u" | sed -nE 's#^.*github\.com[:/]+([^/]+)/([^/]+)$#\1/\2#p')"
+  [ -n "$SLUG" ] || refuse "origin is not a GitHub remote: $URL"
+  [ "${SLUG%%/*}" = "$OWNER" ] || refuse "origin is owned by ${SLUG%%/*}, not $OWNER: never reshape someone else's repo"
+  VIS="$(gh repo view "$SLUG" --json visibility --jq .visibility 2>/dev/null || true)"
+  [ -n "$VIS" ] || refuse "github.com/$SLUG not readable with gh (does it exist? gh auth status)"
+  ok "origin github.com/$SLUG ($VIS)"
+fi
+
+# ── 2. CI the Deployment Checks wait for ─────────────────────────────────────
+WF=.github/workflows
+[ -f "$WF/security.yml" ] || refuse "no $WF/security.yml (calls security-reusable.yml): add it with the ship or go-live skill"
+grep -qsE '^  tests:' "$WF"/*.yml "$WF"/*.yaml 2>/dev/null || refuse "no workflow job named 'tests' in $WF: Deployment Checks wait for it (go-live skill, step 3)"
+HAS_LIVE=0
+grep -qsE '^  live:' "$WF"/*.yml "$WF"/*.yaml 2>/dev/null && HAS_LIVE=1
+ok "CI: security.yml and a 'tests' job$( [ "$HAS_LIVE" = 1 ] && echo ', and a live job')"
+
+# ── 3. The repo's own tests ──────────────────────────────────────────────────
+if [ -x ./test.sh ]; then
+  if ./test.sh > "$TMPD/test.log" 2>&1; then ok "./test.sh exits 0"
+  else tail -15 "$TMPD/test.log" | sed 's/^/      | /'; refuse "./test.sh failed"; fi
+else
+  say "no ./test.sh (the repo standard asks for one)"
+fi
+
+# ── 4. The security sweep and the weekly audit ───────────────────────────────
+"$SWEEP" --check --quiet > "$TMPD/sweep.log" 2>&1 || { sed 's/^/      | /' "$TMPD/sweep.log" | tail -10; refuse "github-security-sweep.sh --check failed: run it without --check to see what is missing"; }
+ok "GitHub security sweep --check"
+REPORT="$(find "$AUDIT_DIR" -maxdepth 1 -name 'security-audit-????-??-??.md' 2>/dev/null | sort | tail -1)"
+[ -n "$REPORT" ] || refuse "no security-audit report in $AUDIT_DIR: run scripts/security-audit.sh"
+RDATE="$(basename "$REPORT" .md)"; RDATE="${RDATE#security-audit-}"
+days_between() { # <from> <to>, YYYY-MM-DD; BSD date first, GNU date second
+  local a b
+  a="$(date -j -f %Y-%m-%d "$1" +%s 2>/dev/null || date -d "$1" +%s)"
+  b="$(date -j -f %Y-%m-%d "$2" +%s 2>/dev/null || date -d "$2" +%s)"
+  echo $(( (b - a) / 86400 ))
+}
+AGE="$(days_between "$RDATE" "$TODAY")"
+[ "$AGE" -le 7 ] || refuse "newest security audit is $AGE days old ($RDATE): run scripts/security-audit.sh first"
+NEW_FAIL="$(awk '/^New:/ {n=1; next} /^[A-Z][a-z]+:$/ || /^## / {n=0} n && /^- FAIL:/' "$REPORT")"
+[ -z "$NEW_FAIL" ] || { printf '%s\n' "$NEW_FAIL" | sed 's/^/      | /'; refuse "the $RDATE audit has new FAIL(s): fix or report them before a push"; }
+ok "security audit $RDATE ($AGE days old), no new FAIL"
+
+# ── 5. What the gate would block ─────────────────────────────────────────────
+if [ "$NEW_REPO" = 0 ]; then
+  "$PREFLIGHT" . > "$TMPD/preflight.log" 2>&1
+  VERDICT="$(awk '/^VERDICT/ {v=1; next} v && NF {print $1; exit}' "$TMPD/preflight.log")"
+  case "$VERDICT" in
+    READY|CLEAN) ok "ship-preflight: $VERDICT" ;;
+    *) grep -E 'BLOCK|SKIP' "$TMPD/preflight.log" | sed 's/^/      | /'; refuse "ship-preflight: ${VERDICT:-no verdict} (fix the blocks; ship skill references/blocks.md)" ;;
+  esac
+else
+  say "ship-preflight runs after the repo is created, before the push"
+fi
+
+# ── 6. Vercel ────────────────────────────────────────────────────────────────
+VP_INIT=0; PROD_URL=""
+if [ "$NEW_REPO" = 1 ]; then
+  VP_INIT=1; say "vercel-project init runs after the repo is created"
+  [ "$YES" = 1 ] || [ "$DRY" = 1 ] || refuse "a new repo needs vercel-project init: rerun with --yes after reading this plan (--dry-run)"
+elif "$VERCEL_PROJECT" check > "$TMPD/vp.log" 2>&1; then
+  ok "vercel-project check"
+else
+  sed 's/^/      | /' "$TMPD/vp.log" | tail -8
+  "$VERCEL_PROJECT" init --dry-run > "$TMPD/vpi.log" 2>&1
+  say "vercel-project init would:"; sed 's/^/      | /' "$TMPD/vpi.log" | tail -15
+  VP_INIT=1
+  [ "$YES" = 1 ] || [ "$DRY" = 1 ] || refuse "the Vercel project needs setting up: rerun with --yes to run vercel-project init"
+fi
+PROD_URL="$(sed -nE 's/.*production: (https:[^ ]+).*/\1/p' "$TMPD/vp.log" 2>/dev/null | head -1)"
+
+# ── The plan ─────────────────────────────────────────────────────────────────
+UPSTREAM=0
+if [ "$NEW_REPO" = 0 ] && git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
+  git fetch -q origin main 2>/dev/null || true
+  UPSTREAM="$(git rev-list --count origin/main..HEAD 2>/dev/null || echo 0)"
+  REMOTE_SHA="$(git rev-parse origin/main)"
+else
+  UPSTREAM="$(git rev-list --count HEAD)"; REMOTE_SHA=""
+fi
+PADJ_PLAN="none"
+LISTED=0
+if [ -f portfolio.md ] && awk 'NR==1 && $0=="---" {f=1; next} f && $0=="---" {exit} f' portfolio.md | grep -qE '^public:[[:space:]]*true[[:space:]]*$'; then LISTED=1; fi
+if [ "$NO_PADJ" = 1 ]; then PADJ_PLAN="skipped (--no-padj)"
+elif [ "$SLUG" = "$PADJ_REPO" ]; then PADJ_PLAN="none: this is padj itself"
+elif [ "$VIS" != PUBLIC ]; then PADJ_PLAN="none: the repo is $VIS (padj lists public repos only)"
+elif [ "$LISTED" = 0 ]; then PADJ_PLAN="none: no portfolio.md with public: true"
+elif [ -n "$REMOTE_SHA" ] && git diff --quiet "$REMOTE_SHA" HEAD -- portfolio.md 2>/dev/null; then PADJ_PLAN="redeploy"
+else PADJ_PLAN="sync"; fi
+
+echo ""
+echo "  repo        github.com/$SLUG ($VIS)$( [ "$NEW_REPO" = 1 ] && echo ', to be created')"
+echo "  commit      $SHORT on main, $UPSTREAM commit(s) to push"
+echo "  vercel      $( [ "$VP_INIT" = 1 ] && echo 'vercel-project init, then ' )production ${PROD_URL:-(known after init)}"
+case "$PADJ_PLAN" in
+  redeploy) echo "  padj        rebuild $PADJ_URL so its project page shows $SHORT" ;;
+  sync)     echo "  padj        portfolio.md changed: start sync-projects in $PADJ_REPO (a PR to merge)" ;;
+  *)        echo "  padj        $PADJ_PLAN" ;;
+esac
+if [ "$DRY" = 1 ]; then echo "deploy: dry run, nothing changed"; exit 0; fi
+if [ "$YES" = 0 ]; then
+  [ -t 0 ] || refuse "not confirmed: rerun with --yes"
+  printf '  go ahead? [y/N] '; read -r a; case "$a" in y|Y|yes) ;; *) refuse "not confirmed" ;; esac
+fi
+
+# ── 7. Create, push, or rebuild ──────────────────────────────────────────────
+if [ "$NEW_REPO" = 1 ]; then
+  gh repo create "$SLUG" --private --source . --remote origin > "$TMPD/create.log" 2>&1 \
+    || { sed 's/^/      | /' "$TMPD/create.log"; refuse "gh repo create failed"; }
+  ok "created github.com/$SLUG (PRIVATE)"; DONE="github.com/$SLUG was created (PRIVATE), nothing pushed"
+  "$PREFLIGHT" . > "$TMPD/preflight.log" 2>&1
+  VERDICT="$(awk '/^VERDICT/ {v=1; next} v && NF {print $1; exit}' "$TMPD/preflight.log")"
+  case "$VERDICT" in READY|CLEAN) ok "ship-preflight: $VERDICT" ;;
+    *) grep -E 'BLOCK|SKIP' "$TMPD/preflight.log" | sed 's/^/      | /'; refuse "ship-preflight: ${VERDICT:-no verdict}; the repo exists, nothing is pushed" ;; esac
+fi
+if [ "$VP_INIT" = 1 ]; then
+  "$VERCEL_PROJECT" init > "$TMPD/vpi.log" 2>&1 || { sed 's/^/      | /' "$TMPD/vpi.log" | tail -10; refuse "vercel-project init failed"; }
+  "$VERCEL_PROJECT" check > "$TMPD/vp.log" 2>&1 || { sed 's/^/      | /' "$TMPD/vp.log" | tail -10; refuse "vercel-project check still reports drift after init"; }
+  PROD_URL="$(sed -nE 's/.*production: (https:[^ ]+).*/\1/p' "$TMPD/vp.log" | head -1)"
+  ok "vercel-project init, check clean"
+fi
+[ -n "$PROD_URL" ] || refuse "vercel-project check printed no production URL"
+
+# deployment_of <slug> <sha>: "<environment_url>" of that commit's newest production deployment.
+deployment_url_of() {
+  local id
+  id="$(gh api "repos/$1/deployments?sha=$2&per_page=20" --jq '[.[] | select(.environment == "Production" or (.environment | test("^Production [–-] ")))][0].id // empty' 2>/dev/null)"
+  [ -n "$id" ] || return 1
+  gh api "repos/$1/deployments/$id/statuses?per_page=10" --jq '[.[] | select(.environment_url != null and .environment_url != "")][0].environment_url // empty' 2>/dev/null | grep .
+}
+served_sha() { curl -s --max-time 15 "$1" | sed -nE 's/.*<meta name="build-commit" content="([0-9a-f]{7,40})".*/\1/p' | head -1; }
+
+if [ "$UPSTREAM" -gt 0 ]; then
+  if [ "$NEW_REPO" = 1 ]; then git push -u origin main; else git push origin main; fi \
+    || refuse "git push failed (a gate block is fixed in the repo, never bypassed)"
+  ok "pushed $SHORT to main"; DONE="$SHORT was pushed to main"
+elif [ "$(served_sha "$PROD_URL")" = "$SHA" ]; then
+  ok "$SHORT is already pushed and live at $PROD_URL"
+else
+  DURL="$(deployment_url_of "$SLUG" "$SHA" || true)"
+  [ -n "$DURL" ] || refuse "$SHORT is pushed but has no Vercel production deployment to rebuild: push a new commit"
+  vercel redeploy "$DURL" --target production > "$TMPD/redeploy.log" 2>&1 \
+    || { tail -8 "$TMPD/redeploy.log" | sed 's/^/      | /'; refuse "vercel redeploy failed"; }
+  ok "rebuilt $SHORT's deployment (vercel redeploy)"; DONE="$SHORT's deployment was rebuilt"
+fi
+
+# ── 8. Wait for the checks, then for production to serve HEAD ────────────────
+# check_state <name regex>: passing / failing / pending over every run of those names on SHA.
+# One commit can carry several runs of a name (push and deployment_status events): any success
+# passes, and it fails only once every run has completed without one.
+check_state() {
+  jq -r --arg re "^($1)\$" '
+    [.check_runs[] | select(.name | test($re))] as $r
+    | if ($r | map(select(.conclusion == "success")) | length) > 0 then "passing"
+      elif ($r | length) > 0 and ($r | all(.status == "completed"))
+           and ($r | map(select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled" or .conclusion == "startup_failure" or .conclusion == "action_required")) | length) > 0 then "failing"
+      else "pending" end' "$TMPD/runs.json"
+}
+deadline=$(( $(date +%s) + WAIT_SECS ))
+NAMES="tests|security / gitleaks|security / gate"
+[ "$HAS_LIVE" = 1 ] && NAMES="$NAMES|live|live / live"
+say "waiting for $REQUIRED_CHECKS$( [ "$HAS_LIVE" = 1 ] && echo ', live'), then $PROD_URL to serve $SHORT (up to ${WAIT_SECS}s)"
+LIVE_OK=0; SERVED=""
+while :; do
+  gh api "repos/$SLUG/commits/$SHA/check-runs?per_page=100" > "$TMPD/runs.json" 2>/dev/null || echo '{"check_runs":[]}' > "$TMPD/runs.json"
+  pending=0
+  for name in "tests" "security / gitleaks" "security / gate"; do
+    st="$(check_state "$name")"
+    [ "$st" = failing ] && refuse "check '$name' failed on $SHORT: production keeps the previous deployment (gh run list --commit $SHA)"
+    [ "$st" = passing ] || pending=1
+  done
+  if [ "$pending" = 0 ]; then
+    SERVED="$(served_sha "$PROD_URL")"
+    if [ "$SERVED" = "$SHA" ]; then
+      if [ "$HAS_LIVE" = 0 ]; then LIVE_OK=1; break; fi
+      st="$(check_state "live|live / live")"
+      [ "$st" = failing ] && refuse "the live check failed on $SHORT: production serves it and it is broken (vercel rollback)"
+      [ "$st" = passing ] && { LIVE_OK=1; break; }
+    fi
+  fi
+  [ "$(date +%s)" -lt "$deadline" ] || refuse "timed out after ${WAIT_SECS}s: checks pending=$pending, $PROD_URL serves ${SERVED:-no build-commit}"
+  sleep "$POLL_SECS"
+done
+ok "checks green, $PROD_URL serves $SHORT$( [ "$HAS_LIVE" = 1 ] && [ "$LIVE_OK" = 1 ] && echo ', live check green')"
+
+# ── 9. padj ──────────────────────────────────────────────────────────────────
+case "$PADJ_PLAN" in
+  sync)
+    gh workflow run sync-projects.yml -R "$PADJ_REPO" > "$TMPD/sync.log" 2>&1 \
+      || { sed 's/^/      | /' "$TMPD/sync.log"; refuse "could not start sync-projects in $PADJ_REPO"; }
+    ok "started sync-projects in $PADJ_REPO: merge its sync/projects PR to publish the page" ;;
+  redeploy)
+    PSHA="$(served_sha "$PADJ_URL")"
+    [ -n "$PSHA" ] || refuse "$PADJ_URL serves no build-commit: cannot tell which deployment to rebuild"
+    PDURL="$(deployment_url_of "$PADJ_REPO" "$PSHA" || true)"
+    [ -n "$PDURL" ] || refuse "no production deployment of $PADJ_REPO@${PSHA:0:7} to rebuild"
+    vercel redeploy "$PDURL" --target production > "$TMPD/padj.log" 2>&1 \
+      || { tail -8 "$TMPD/padj.log" | sed 's/^/      | /'; refuse "vercel redeploy of padj failed"; }
+    DONE="$DONE, and padj was rebuilt"
+    SLUGPAGE="$(echo "$NAME" | tr '[:upper:]' '[:lower:]')"
+    pdead=$(( $(date +%s) + WAIT_SECS ))
+    until curl -s --max-time 15 "$PADJ_URL/projects/$SLUGPAGE/" | grep -q ">$SHORT</code>"; do
+      [ "$(date +%s)" -lt "$pdead" ] || refuse "padj rebuilt, but $PADJ_URL/projects/$SLUGPAGE/ does not show $SHORT after ${WAIT_SECS}s"
+      sleep "$POLL_SECS"
+    done
+    ok "$PADJ_URL/projects/$SLUGPAGE/ shows $SHORT" ;;
+  *) say "padj: $PADJ_PLAN" ;;
+esac
+
+echo "deploy: $PROD_URL serves $SLUG@$SHORT"
+exit 0

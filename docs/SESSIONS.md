@@ -4,6 +4,88 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-11-30 — Deploy canary set up; first run blocked by a new audit FAIL (D103)
+
+**Asked:** commit and push everything, create the repo, create the Vercel project and run the
+canary.
+
+- **Pushed:** `feat/deploy-project` to its own remote branch. It is not on `main`, and its
+  upstream was wrongly `origin/main`. `github-security-sweep.sh --check` exited 0 first.
+- **Canary setup:** the private repo `pieteradejong/deploy-canary` (Dependabot alerts turned on;
+  the sweep is clean again), and its first commit through the gate. That commit went over SSH,
+  because the `gh` token has no `workflow` scope. Then `vercel-project init --name
+  deploy-canary-padj`, with `check` all ✓.
+- **Audit:** a full `security-audit.sh` was run because the 2026-11-29 report labelled 5 old
+  gitleaks FAILs as new. The 2026-11-30 report has them as unchanged, but it has 2 new FAILs:
+  - the new canary repo's Dependabot alerts, now fixed;
+  - llm-compiler's Gitleaks CI, red that day. That is another repo's finding, left for Pieter.
+- **Canary dry run:** `blocked` (exit 2) on that FAIL, as designed; nothing was worked around.
+  It also found two report bugs, both fixed:
+  - shifted columns on skipped rows;
+  - blocked rows that lacked `deploy`'s reason.
+- **Tests:** `./test.sh deploycanary` (40/0), plus `shellcheck`, `coverage` and `bin`, all pass. A
+  mutation that reverts the column fix fails exactly the new case.
+- **Records:** D103 `Verified:` and a decision on the `workflow` scope; CHANGELOG § Fixed;
+  `docs/maintenance.md` setup steps; TODO (the first real run, and the audit-diff mislabel).
+- **Open:**
+  - the first real canary run, which waits on the llm-compiler FAIL;
+  - installing the plist;
+  - phase B (daily report and flows);
+  - merging into `daily-report`.
+
+## 2026-11-28 — Deploy canary (D103)
+
+**Asked:** a canary test for `deploy`. Pieter chose a run that proves a good commit and a held
+bad one, run weekly and unattended, shown with the maintenance tools, on a private repo.
+
+- **Built:**
+  - `canary/deploy-site/`: a static page whose `test.sh` is red only on CI;
+  - `scripts/deploy-canary.sh`: good, bad and fix phases, each a real `deploy --yes --no-padj`,
+    with the verdicts green, held, red and blocked;
+  - `scripts/test-deploy-canary.sh`: the new `./test.sh deploycanary` suite;
+  - `macos/com.pieterdejong.deploycanary.plist`: Sundays 12:00, written but not installed.
+- **Changed from the plan:**
+  - The clone is persistent, not fresh each run: the gitignored `.vercel/project.json` links it
+    to the Vercel project.
+  - The Vercel project is `deploy-canary-padj`, because `deploy-canary.vercel.app` already answers.
+  - It is its own suite, `deploycanary`, because the coverage rule wants one test per
+    `run_suite` line.
+- **Verified:** 38/38 cases pass. All 7 mutations are caught. `deploycanary` and `coverage`
+  pass. shellcheck, actionlint and `plutil -lint` are clean.
+- **Open (`TODO.md`):**
+  - the daily report and flows entries, after the merge;
+  - creating the repo and the Vercel project, then the first real run;
+  - installing the plist, then the first Sunday run.
+  Nothing was pushed or created on GitHub or Vercel.
+
+## 2026-11-27 — `deploy`: one command to GitHub and Vercel (D102)
+
+**Asked:** a single `deploy` script that takes an app to both GitHub and Vercel.
+
+- **Found:** a full draft, `deploy-project`, from 2026-11-19. It was never committed: it sat as
+  uncommitted work on `feat/deploy-project` in the worktree `dotfiles-wt-deploy-project`. Its
+  number D81 had since gone to notes-app, and the `go-live` skill pointed at it although it wasn't
+  on PATH.
+- **Done:**
+  - The draft was saved as a WIP commit and rebased onto `daily-report` (`8a61587`). The
+    conflicts were all append-only, and both sides were kept.
+  - It was renamed `bin/deploy` (Pieter's choice), kept private-only for repo creation, and
+    renumbered D102.
+  - The `go-live` skill in `~/dev/skills` now names `deploy` and D102.
+- **From the 2026-11-19 draft session:**
+  - The first fixtures were placeholder workflows, which this machine's gate refused to commit.
+    They are now real-shaped and committed through the gate; nothing was bypassed.
+  - The refusal line now says what already happened, rather than "nothing was pushed" after a
+    push.
+- **Verified:**
+  - `bash scripts/test-bin.sh` → 241 passed, 0 failed, 50 of them `deploy` cases.
+  - Mutation (skip list ignored, on a scratch copy) → 4 failures.
+  - `shellcheck bin/deploy` is clean.
+  - `./test.sh coverage`, `shellcheck` and `logs` pass. `./test.sh docs` fails only its three
+    "synced" checks, because this branch's `claude/*.md` (unchanged here) lag the live copies.
+- **Open (`TODO.md`):** merge into `daily-report` once that checkout's uncommitted work is
+  committed, then the first real `deploy --yes`. Nothing was pushed.
+
 ## 2026-11-27 — Control room: a Models tab for local models (D101)
 
 - Why: Pieter asked for a section to list the installed and running models.

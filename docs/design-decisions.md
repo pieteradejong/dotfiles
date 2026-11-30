@@ -4037,3 +4037,219 @@ Home or Models load. A down Ollama costs nothing, because the connection is refu
   `/`, `/launchd` and `/maintenance` answer 200 with the cookie and 403 without it. It listens on
   127.0.0.1 only. `/api/summary` reports 5 installed, 0 in memory, 1 lineup gap and 9 HF repos.
 - NOT YET: a model seen live in "In memory" and gone after 5 min (`TODO.md`).
+
+## D102 — `deploy`: one command from a local repo to GitHub, Vercel production and the portfolio page · 2026-11-19, committed 2026-11-27
+
+**Problem.** Pieter wants to deploy any project, or its latest commit, quickly: to a GitHub repo
+(private or public), from there to Vercel, and onto its padj page with the latest deploy
+highlighted. The path existed only as a checklist: deploy-pipeline.md § 5 and the `go-live` skill
+run `vercel-project`, `ship` and a manual wait in turn. padj shows a satellite's status only as of
+padj's last build (astropieter DECISIONS #28, #30).
+
+**Decision.** `bin/deploy [PATH] [--dry-run] [--yes] [--no-padj]` runs the checklist and
+stops at the first refusal. Every check that is read-only runs before the one confirmation.
+- **Before anything leaves:**
+  - main, a clean tree, and not on the skip list (`skip:`/`fork:`; missing list → exit 2);
+  - an origin owned by `pieteradejong`, or none;
+  - `security.yml` and a `tests` job;
+  - `./test.sh`;
+  - `github-security-sweep.sh --check`;
+  - the newest security audit at most 7 days old with no `- FAIL:` under `New:`;
+  - `ship-preflight` READY or CLEAN;
+  - `vercel-project check`.
+- **No origin:** `gh repo create … --private` only. `--public` is refused at parse time. Going
+  public stays the go-public checklist.
+- **Vercel drift:** shows `vercel-project init --dry-run`, and runs `init` only with `--yes`.
+- **Push:** through the gate, never with the hook-skipping flag. A HEAD that is already pushed but
+  not live gets its own deployment rebuilt with `vercel redeploy`. It never runs `vercel promote`:
+  a held build stays held.
+- **Wait:** for `tests`, `security / gitleaks`, `security / gate` and, where the repo has one, the
+  live check (`live` or `live / live`), then for the production URL's `build-commit` meta to equal
+  HEAD.
+  - One commit can carry a skipped and a successful run of the same name (push and
+    `deployment_status` events). Any success passes, and a check fails only once every run has
+    completed without one.
+- **padj:** only for a public repo whose `portfolio.md` says `public: true`.
+  - A changed `portfolio.md` starts `sync-projects` (a PR to merge, astropieter #29).
+  - Otherwise padj's served deployment is rebuilt with `vercel redeploy` through the CLI login,
+    and the command waits until `/projects/<slug>/` shows the new short SHA.
+- **Reuse:** `vercel-project`, `github-security-sweep.sh` and the `ship` skill's preflight are
+  called, not copied. Every one of them, and the audit directory, can be pointed at stubs through
+  `DEPLOY_*` variables.
+- **Name and history.** It was written on 2026-11-19 as `deploy-project` (draft number D81), but
+  never committed. Meanwhile D81 went to notes-app, and the `go-live` skill pointed at a command
+  that wasn't on PATH. On 2026-11-27 Pieter chose the name `deploy` (nothing else on PATH has it)
+  and kept repo creation private-only. The command was then rebased onto `daily-report` and
+  committed as D102.
+
+**Rejected.**
+- *Keeping the name `deploy-project`*: Pieter asked for `deploy`, and the old name was never on
+  PATH, so nothing depends on it.
+- *`deploy` as an alias beside `deploy-project`*: two names for one command, both to keep in the
+  docs and the tests.
+- *A scheduled padj rebuild* (cron in Actions through a deploy hook): a long-lived hook URL as a
+  secret, and status is still hours stale.
+- *Each satellite's live job calling padj's deploy hook*: the same secret in every repo, which
+  astropieter #20 rejected.
+- *`gh repo create --public` behind a flag*: new repos start private, and publishing has its own
+  checklist.
+- *Promoting a held build*: Deployment Checks exist to hold it.
+- *Copying the preflight's gate rules*: two copies drift. The skill's script is the one source.
+
+**Cost.** The confirmation is the only step between a dry run and a push, and `--yes` skips it.
+That is the point of a quick deploy, and the dry run prints the same plan. The command needs the
+`ship` skill installed at `~/dev/skills` (`DEPLOY_PREFLIGHT` to move it) and the private skip list.
+
+**Verified: PARTIAL.** 2026-11-19:
+- `bash scripts/test-bin.sh` → 241 passed, 0 failed. Of those, 50 cases cover `deploy`
+  against stub `gh`, `vercel`, `curl`, `vercel-project`, sweep and preflight, and a `git` wrapper
+  that logs only push and fetch. The fixture repos are committed through this machine's real gate.
+  The cases cover:
+  - every refusal, each asserting that nothing outward ran;
+  - the full run, with ordering;
+  - the private, `--no-padj`, `public: false` and changed-`portfolio.md` paths;
+  - the already-live and pushed-but-not-live paths;
+  - a red check, a red live check, a timeout, a held alias, and a padj page that never updates;
+  - a new repo;
+  - static checks: no hook-skipping flag, `vercel promote`, `--public`, `.env` read or token.
+- Mutations were caught:
+  - skip list ignored → 4 failed;
+  - a red check ignored → `red gate check` failed;
+  - always refusing → 5+ failed.
+- shellcheck clean at default severity (`SHELLCHECK_FILES`); `./test.sh coverage` passes.
+- 2026-11-27, after the rename and the rebase onto `daily-report`:
+  - `bash scripts/test-bin.sh` → 241 passed, 0 failed (50 `deploy` cases).
+  - Skip list ignored, on a scratch copy → 4 failed.
+  - `shellcheck bin/deploy` is clean, and `./test.sh coverage`, `shellcheck` and `logs` pass.
+  - A real read-only run, `deploy --dry-run ~/dev/projects/games` (cnc-web, PUBLIC) → rc 0. All 7
+    checks passed, including the live sweep and the 2026-11-24 audit, whose 5 new items are all
+    WARN. The plan was 0 commits to push and a padj rebuild.
+- **NOT YET:** a real `deploy --yes`, which pushes or rebuilds production and so waits for Pieter
+  (`TODO.md`).
+
+## D103 — A weekly deploy canary proves `deploy` both ways on a private throwaway site · 2026-11-28
+
+**Problem.** `deploy` (D102) passed 50 stub cases and one real dry run, but had never pushed
+anything. Its central promise was untested anywhere real: a commit that is red in CI never
+reaches production. Vercel's Deployment Checks are meant to hold it. Pieter asked for a canary.
+He chose (2026-11-28):
+- a run that proves a good commit **and** a held bad one;
+- a **weekly, unattended** run, shown with the other maintenance tools;
+- a **private** canary repo.
+
+**Decision.**
+- **The site.** The source is `canary/deploy-site/` in this repo, copied into the canary repo on
+  every run.
+  - `build.sh` writes one static page with the `build-commit` meta. It has no dependencies.
+  - `test.sh` fails when `canary.txt` says `mode=fail` **and** `$CI` is set. So `deploy`'s local
+    `./test.sh` passes, the commit is pushed through the gate, and only GitHub's `tests` job goes
+    red. That is a real red check, reached without skipping anything.
+  - CI has `tests`, `security` and `live`, pinned, in the same shape as every deployed repo.
+- **The repo.** `pieteradejong/deploy-canary` is fixed in the script, not taken from the
+  environment, and is used only while `gh` says it is PRIVATE. The Vercel project is
+  `deploy-canary-padj`, because `deploy-canary.vercel.app` already belongs to someone else
+  (checked 2026-11-28: it returns 200).
+- **`scripts/deploy-canary.sh`, three phases**, each a real commit taken by
+  `deploy --yes --no-padj`:
+  - `good`: production serves it → `green`;
+  - `bad`: `deploy` refuses on `tests`, a Vercel deployment of the commit appears, and
+    production keeps the good commit for `CANARY_SETTLE` (300 s) → `held`;
+  - `fix`: as good → `green`.
+- **Verdicts.**
+  - `blocked`: `deploy` refused before pushing anything (a stale audit, a new FAIL, a red sweep, a
+    missing login). The later phases don't run, and the exit code is 2.
+  - `red`: the pipeline did the wrong thing, exit 1.
+  - After a bad phase that pushed, held or red, `fix` always runs, so main never stays red.
+- **The clone.** It is persistent, at `~/Library/Caches/deploy-canary/deploy-canary`, because the
+  gitignored `.vercel/project.json` links it to the project. It is reset to `origin/main` each
+  run, but only after its origin is checked. It clones over HTTPS with only `gh`'s credential
+  helper, because launchd has no SSH agent.
+- **Other safeguards.** A lock directory stops overlapping runs. `CI` is unset for `deploy`.
+  Pushes happen only inside `deploy`, through the gate. The report is
+  `~/dev/audit-reports/deploy-canary/deploy-canary-YYYY-MM-DD.{md,tsv}`, mode 600, and output
+  inside a git repo is refused (exit 3).
+- **Schedule.** `macos/com.pieterdejong.deploycanary.plist` runs Sundays at 12:00, two hours after
+  the 10:00 audit that `deploy` requires to be at most 7 days old. It adds 3 deployments a week,
+  against Hobby's 100 a day.
+- **Standing OK.** Pieter's "weekly unattended" is the standing OK for these pushes. It covers
+  `pieteradejong/deploy-canary` and no other repo.
+- **Shown with the maintenance tools,** after the merge: `ev_deploycanary` in the daily report,
+  whose jobs the control room shows; a `deploy-canary` flow in `private/registers/flows.json`
+  (D95); and the launchd register row (D69). `maintenance-status` already flags any failed
+  `com.pieterdejong.*` job.
+
+**Rejected.**
+- *A good-commit-only canary*: it never shows that a red commit is held, which is the property
+  that matters.
+- *Canarying a real project* (cnc-web): every week it would push to a site people use, and the
+  bad phase would need a red commit on its main.
+- *A public or listed canary repo*: new repos start private, and a listed one would put a canary
+  page on the portfolio. The padj step stays covered by stubs.
+- *SSH push under launchd*: there is no agent there. HTTPS with `gh`'s login, set on this one
+  clone, needs no key on disk.
+- *A `deploy` flag to skip `./test.sh`* so the bad commit gets pushed: it would add a way around a
+  check to the command everyone runs. A test that fails only on CI reaches the same hold with
+  nothing skipped.
+- *A fresh clone each run*: it would lose the gitignored Vercel link.
+- *Both canaries in one `test.sh` suite*: the coverage rule finds each test on its own
+  `run_suite` line, so it gets its own suite, `deploycanary`.
+
+**Cost.**
+- Three commits a week in a private repo, and about 15 minutes of a Sunday's runner and Vercel
+  build time.
+- The settle window takes 5 minutes of every run.
+- If Vercel never reports the held build as a GitHub deployment, the bad phase reads `red`
+  ("the hold was not exercised") until the check is adjusted. That is a risk to check on the
+  first real run.
+
+**Verified: PARTIAL.** 2026-11-28:
+- `bash scripts/test-deploy-canary.sh` → 38 passed, 0 failed. It runs through the real gate to a
+  local stand-in remote, with the real site source and stub `deploy`, `gh` and `curl`. The cases
+  cover:
+  - all three phases green/held/green;
+  - a first run on an empty repo;
+  - red when production moves to the bad commit, when no build appears, when deploy exits 0 on
+    the red commit, on a refusal after the push, and when production serves a different commit;
+  - blocked and not red, with nothing pushed and the clone reset;
+  - a dry run that pushes nothing;
+  - refusals: PUBLIC, unreachable, a foreign clone left alone, a held lock, output inside a git
+    repo;
+  - static checks: no push, hook skip or promote in the script, and the repo not overridable.
+- Each of 7 mutations made the suite fail:
+  - moved counted as held;
+  - PUBLIC allowed;
+  - blocked as red;
+  - fix skipped after held;
+  - reports at 644;
+  - dry run uses `--yes`;
+  - `CI` not unset.
+- `./test.sh deploycanary` and `coverage` pass. `shellcheck` is clean, and so are actionlint on
+  the site's workflows and `plutil -lint` on the plist. The site's own `test.sh` passes with
+  `mode=pass`, and with `mode=fail` it passes locally and fails under `CI=true`.
+- 2026-11-30, setup:
+  - `gh repo create pieteradejong/deploy-canary --private` → PRIVATE. Dependabot alerts were
+    turned on for it alone (`gh api -X PUT …/vulnerability-alerts`), and
+    `github-security-sweep.sh --check` exits 0 again.
+  - The first commit (`7b51551`) went through the gate. Over HTTPS, GitHub refused it: the `gh`
+    login has no `workflow` scope, and that scope is needed to push `.github/workflows/`. It was
+    pushed once over SSH from the interactive session.
+  - `vercel-project init --name deploy-canary-padj`, then `check`: all 7 items ✓.
+  - A real `deploy-canary.sh --dry-run` → exit 2, `blocked`: "deploy refused: the 2026-11-30 audit
+    has new FAIL(s)". The new FAIL was llm-compiler's Gitleaks CI, which turned red that day in
+    another repo. The refusal is correct, and it was not worked around.
+  - That dry run found two report bugs, both fixed and tested (40 passed):
+    - a skipped row's empty commit shifted its columns, because `read` with `IFS=tab` merges
+      empty fields;
+    - a blocked row showed `deploy`'s closing line instead of its `✗` reason.
+    Reverting the first fix fails exactly the new case.
+- **The `workflow` scope, decided 2026-11-30.** Weekly runs change only `canary.txt`, which HTTPS
+  can push. A change to `canary/deploy-site/.github/workflows/` is pushed to the canary repo by
+  hand over SSH before the next run. Otherwise that run stops at the push.
+  Rejected: adding `workflow` to the `gh` token, because every tool that uses `gh` would then
+  carry it, for a file that changes about once a year.
+- **NOT YET:**
+  - the first real run, which is blocked until the llm-compiler FAIL is fixed or reported and the
+    audit's "new" list is clear (it also settles D102's NOT YET);
+  - installing the plist;
+  - the daily report, flows and register entries after the merge;
+  - the first Sunday run (`TODO.md`).

@@ -16,6 +16,7 @@ Replaces the old `weekly-cleanup.md` and `mac-maintenance.md`.
 | [New open-weight releases](#new-open-weight-releases-hugging-face) | `scripts/hf-models.sh` | section 9 of each audit (check only), `--quick` included | `scripts/hf-models.sh` | read-only always; never downloads | `~/dev/audit-reports/hf-models-YYYY-MM-DD.md` | `./test.sh hfmodels`, `shellcheck` | — | D90 |
 | [CI status](#ci-status) | `scripts/ci-status.py` | section 11 of each audit, `--quick` included | `scripts/ci-status.py --only REPO` | read-only always (`gh api` GETs) | `~/dev/audit-reports/ci-status/ci-status-YYYY-MM-DD.{md,tsv}` · the daily report's `## CI` | `./test.sh cistatus`, `ruff` | — | D79 |
 | [Template canary](#template-canary) | `scripts/template-canary.sh` | by hand, after a template change | `scripts/template-canary.sh --dry-run` | `--dry-run` pushes nothing; otherwise pushes `canary/*` branches to the private canary repo only | `~/dev/audit-reports/template-canary/template-canary-YYYY-MM-DD.{md,tsv}` | `./test.sh canary` | — | D79 |
+| [Deploy canary](#deploy-canary) | `scripts/deploy-canary.sh` | Sundays 12:00 · **not installed yet** | `scripts/deploy-canary.sh --dry-run` | `--dry-run` pushes nothing; otherwise `deploy --yes` pushes 3 commits to the private canary repo only | `~/dev/audit-reports/deploy-canary/deploy-canary-YYYY-MM-DD.{md,tsv}` · `~/Library/Logs/deploy-canary/launchd.out` | `./test.sh deploycanary` | `macos/com.pieterdejong.deploycanary.plist` | D102, D103 |
 | [Daily report](#daily-report-and-web-app) | `scripts/daily-report.py` | daily 07:00 | `scripts/daily-report.py --stdout` | `--stdout`/`--json` write nothing | `~/dev/audit-reports/daily/daily-YYYY-MM-DD.{md,json}` · [notification and status line](#reports) · Drive via the nightly `dev` backup | `./test.sh daily`, `ruff` | `macos/com.pieterdejong.dailyreport.plist` | D70 |
 | [Control room: Maintenance tab](#daily-report-and-web-app) | `scripts/maintenance-app.py` (a module of the control room) | always on, in the control room | `maintenance-app` (opens the tab) | read-only always; `127.0.0.1:8750`, token in `~/.config/control-room/token` (600) | the control room's Maintenance tab; `/flows` serves the flows page | `./test.sh app`, `ruff` | — | D71, D95, D100 |
 | [Flows page](#flows-page) | `bin/flows` → `scripts/flows-map.py` (+ `scripts/flows-views.py`) | after each daily report, and on demand | `flows` | `--stdout`/`--json` write nothing | `~/dev/audit-reports/flows/flows.html` | `./test.sh flows`, `./test.sh views`, `ruff` | — (run by the daily report) | D89, D95 |
@@ -191,6 +192,52 @@ A red row means that template's CI would fail in the next new project. Fix the t
 `./test.sh`, then rerun the canary for it. `commit blocked:` means the gate refused the copy, and
 `cannot add a canary/** push trigger` means the workflow's filter isn't in the `[main]` form. It runs by
 hand for now. Making it a weekly audit step waits on the repo being created (`TODO.md`).
+
+### Deploy canary
+
+`bin/deploy` ([deploy-pipeline.md](deploy-pipeline.md) § 5) is tested against stubs.
+[`scripts/deploy-canary.sh`](../scripts/deploy-canary.sh) runs it for real every week on a throwaway
+site, the private repo `pieteradejong/deploy-canary` with Vercel project `deploy-canary-padj`. The
+site's source is [`canary/deploy-site/`](../canary/deploy-site/). One run is three real commits,
+each taken by `deploy --yes --no-padj`:
+
+1. **good** (`mode=pass`): production serves it → `green`;
+2. **bad** (`mode=fail`): the site's `test.sh` fails only where `$CI` is set, so `deploy` pushes it
+   and then sees `tests` go red. Vercel builds it, and production keeps the good commit for 5
+   minutes → `held`;
+3. **fix** (`mode=pass`): as good → `green`. It always runs after a bad commit was pushed, so main
+   never stays red.
+
+The report is `~/dev/audit-reports/deploy-canary/deploy-canary-YYYY-MM-DD.{md,tsv}` (mode 600),
+headed by one state line, for example `green — good green · bad held · fix green`.
+- **Exit 1, `red`:** the pipeline did the wrong thing. Production took the red commit, no build
+  of it appeared, or a good commit didn't go live.
+- **Exit 2, `blocked`:** one of `deploy`'s own preconditions refused before anything was pushed.
+  That is usually a stale audit, a new FAIL, a red sweep or a missing `gh`/`vercel` login. Fix
+  the precondition, then rerun.
+
+```zsh
+~/dev/dotfiles/scripts/deploy-canary.sh --dry-run    # commit the good phase in the clone, deploy --dry-run; push nothing
+~/dev/dotfiles/scripts/deploy-canary.sh              # the full run (3 pushes to the canary repo)
+launchctl kickstart gui/$(id -u)/com.pieterdejong.deploycanary   # once installed
+```
+
+The clone lives at `~/Library/Caches/deploy-canary/deploy-canary`, and its gitignored `.vercel/`
+links it to the Vercel project. It is reset to `origin/main` on every run, after its origin is
+checked. A stale `run.lock` beside it, left after a crash, is removed by hand. It runs at 12:00,
+two hours after the Sunday audit, because `deploy` needs an audit at most 7 days old.
+
+**First-time setup**, steps 1–3 done 2026-11-30, each step confirmed with Pieter, in `TODO.md`:
+1. `gh repo create pieteradejong/deploy-canary --private`;
+2. clone it into the path above over HTTPS, copy `canary/deploy-site/` in, and push the first
+   commit through the gate (`vercel-project init` needs the site's `.gitignore` in place).
+   Push this one over SSH: the `gh` login has no `workflow` scope, and HTTPS can't push
+   `.github/workflows/`. Do the same by hand whenever the site's workflows change (D103).
+3. `vercel-project init --name deploy-canary-padj` there;
+4. the first `deploy-canary.sh` by hand;
+5. install the plist, and add the launchd register row.
+
+Why: [D103](design-decisions.md#d103--a-weekly-deploy-canary-proves-deploy-both-ways-on-a-private-throwaway-site--2026-11-28).
 
 ### Install / operate
 
@@ -938,6 +985,7 @@ the rejected alternatives and the `Verified:` line.
 - [D100](design-decisions.md#d100--control-room-agents-app-and-maintenance-app-merged-into-one-local-app-notes-app-stays-separate--2026-11-27) — `control-room`: agents, launchd and maintenance in one local app.
 - [D76](design-decisions.md#d76--every-own-project-is-tested-weekly-against-latest-stable-in-a-throwaway-clone-the-pins-stay-put--2026-11-16) — every own project tested weekly against latest stable in a throwaway clone; the pins stay put.
 - [D78](design-decisions.md#d78--expo-follows-latest-stable-and-is-applied-unattended-the-daily-report-lists-every-launchd-job--2026-11-16) — Expo follows npm latest, SDK majors included, and a passing bump is written into a clean checkout, uncommitted; the daily report lists every launchd job on the Mac.
+- [D103](design-decisions.md#d103--a-weekly-deploy-canary-proves-deploy-both-ways-on-a-private-throwaway-site--2026-11-28) — a weekly deploy canary proves `deploy` both ways (good green, bad held, fix green) on a private throwaway site.
 
 ## Open items
 

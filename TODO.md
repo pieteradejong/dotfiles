@@ -54,6 +54,36 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
 - [ ] D81, 2026-11-19: after the next reboot or login, check that `com.pieterdejong.notesapp` came
       back up (`launchctl print gui/$(id -u)/com.pieterdejong.notesapp | grep state`) and that the
       bookmark still works with the same token. Record it in D81's `Verified:`.
+- [ ] D102, 2026-11-27: merge `feat/deploy-project` (worktree `dotfiles-wt-deploy-project`,
+      rebased onto `daily-report` `8a61587`) into `daily-report`, once `~/dev/dotfiles`' uncommitted
+      work (D93–D101) is committed. Both append to `design-decisions.md`, `CHANGELOG.md`,
+      `SESSIONS.md`, `TODO.md` and `test.sh`, so keep both sides. Until then `deploy` isn't on PATH.
+- [ ] D102, 2026-11-27: first real `deploy` run. Since 2026-11-28 the deploy canary's first run
+      (D103, below) is that run: it pushes and goes live on its own repo, never on a real
+      project. Record it in D102's `Verified:` too. The padj step stays stub-only, because the
+      canary repo is private.
+- [ ] D103, 2026-11-28, after the merge above: add `ev_deploycanary` to `scripts/daily-report.py`
+      `sources`, with cases in `scripts/test-daily-report.py` (green, red, blocked, no report yet);
+      add a `deploy-canary` flow to `private/registers/flows.json` (schedule `sun` `12:00`,
+      launchd check `ok_exit [0]`, `newest` report glob); then `./test.sh daily views flows`.
+- [x] D103, 2026-11-28, done 2026-11-30: `gh repo create pieteradejong/deploy-canary --private`,
+      the clone, the first commit through the gate (pushed over SSH: the `gh` token has no `workflow`
+      scope), `vercel-project init --name deploy-canary-padj`, and `check` exits 0.
+- [ ] D103, 2026-11-30: the first `scripts/deploy-canary.sh` by hand. On 2026-11-30 it was
+      `blocked`: the 2026-11-30 audit has a new FAIL, llm-compiler's Gitleaks CI red that day.
+      That FAIL is Pieter's to look at (do-not-touch rules apply to llm-compiler's vault file).
+      Run it once the audit's "new" list has no FAIL. Expect `good green · bad held · fix green`, and
+      check that the bad phase's hold detection matches how Vercel reports a held build. Record
+      it in D103's `Verified:`.
+- [ ] 2026-11-30, `scripts/security-audit.sh` § Since last run: the 2026-11-29 report listed 5
+      gitleaks FAILs as new (chatbox, chatterbox, chatterbox-server, databases, web-historian),
+      though all 5 are in the 2026-11-24 report. The 2026-11-30 report has them as unchanged.
+      Find why the diff missed them (41 new, 24 resolved hints at a changed finding key). It
+      matters because `deploy` refuses on any "new" FAIL.
+- [ ] D103, 2026-11-28, after that run is green: install `macos/com.pieterdejong.deploycanary.plist`
+      (`launchctl bootstrap`), add its launchd register row and a § Changes line (D69), and check
+      the first Sunday 12:00 run: the report, the daily report row, and the control room.
+
 - [ ] D70, 2026-11-14: check the first scheduled 07:00 run of `com.pieterdejong.dailyreport` (Sun
       2026-11-15): `~/dev/audit-reports/daily/daily-2026-11-15.md` exists, its window starts at the
       2026-11-14 run, Administrative work is a real diff (no baseline note), the notification

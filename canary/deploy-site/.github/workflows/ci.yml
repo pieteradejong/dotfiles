@@ -1,0 +1,36 @@
+# The deploy canary's CI (dotfiles D103), the same two halves as every deployed repo
+# (dotfiles docs/deploy-pipeline.md):
+#
+#   tests  on push and pull request: ./test.sh. Vercel's Deployment Checks hold production
+#          until this job and security.yml's two jobs are green, so keep the job name. A
+#          commit with mode=fail in canary.txt is red here on purpose.
+#   live   after Vercel reports a production deployment: production serves that commit
+#          (<meta name="build-commit">, written by build.sh).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  deployment_status:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./test.sh
+
+  live:
+    uses: pieteradejong/dotfiles/.github/workflows/vercel-live-reusable.yml@main
+    with:
+      site_url: https://deploy-canary-padj.vercel.app
+      project: deploy-canary-padj
