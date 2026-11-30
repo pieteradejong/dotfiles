@@ -54,10 +54,14 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
 - [ ] D81, 2026-11-19: after the next reboot or login, check that `com.pieterdejong.notesapp` came
       back up (`launchctl print gui/$(id -u)/com.pieterdejong.notesapp | grep state`) and that the
       bookmark still works with the same token. Record it in D81's `Verified:`.
-- [ ] D102, 2026-11-27: merge `feat/deploy-project` (worktree `dotfiles-wt-deploy-project`,
+- [x] D102, 2026-11-27, done 2026-11-30 (`2fcc165`): merge `feat/deploy-project` (worktree `dotfiles-wt-deploy-project`,
       rebased onto `daily-report` `8a61587`) into `daily-report`, once `~/dev/dotfiles`' uncommitted
       work (D93–D101) is committed. Both append to `design-decisions.md`, `CHANGELOG.md`,
       `SESSIONS.md`, `TODO.md` and `test.sh`, so keep both sides. Until then `deploy` isn't on PATH.
+- [ ] 2026-11-30: `./test.sh docs` fails 2 "synced" checks. The live `~/.claude/CLAUDE.md` has
+      § File identity (`same`, D97, on the unmerged branch `same-bytes`), and the live
+      `~/dev/templates/CLAUDE.md` has the template-repos text (branch `template-repos`). Merge those
+      branches into `daily-report`; that clears both checks.
 - [ ] D102, 2026-11-27: first real `deploy` run. Since 2026-11-28 the deploy canary's first run
       (D103, below) is that run: it pushes and goes live on its own repo, never on a real
       project. Record it in D102's `Verified:` too. The padj step stays stub-only, because the

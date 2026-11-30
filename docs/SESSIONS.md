@@ -4,6 +4,28 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-11-30 — Uncommitted work committed, `feat/deploy-project` merged, mobile test gap closed
+
+**Asked:** commit everything still uncommitted, merge the branch, and make sure `test.sh` is thorough.
+
+- **Committed:**
+  - the other sessions' D93–D96 and D98–D101 work from 2026-11-24 to 11-27, untouched since
+    2026-11-27 16:31 (`345c402`);
+  - the mobile test fix (`de8bb40`);
+  - the merge of `feat/deploy-project` (`2fcc165`), with conflicts only in append-only files and
+    both sides kept.
+- **Test gap closed:** `scripts/test-mobile-vetting.sh` passed "nothing flagged" for good.html and
+  edge.html even when the audit wrote no report. The pinned Playwright 1.63.0 needed WebKit 2359,
+  which wasn't installed; it is now, through the pinned CLI. A new `clean` helper requires
+  `report.json` to exist. With no browsers, both checks now fail.
+- **Tests:** full `./test.sh` before the commits and again on the merged tree. On the merged tree,
+  33 suites pass and `restore` is skipped (it needs `--docker`). `docs` fails only its 2 "synced"
+  checks, which come from the unmerged branches `same-bytes` and `template-repos` (`TODO.md`).
+- **Open:**
+  - the first real canary run, which waits on the llm-compiler FAIL;
+  - installing the plist after it is green;
+  - merging `same-bytes` and `template-repos`.
+
 ## 2026-11-30 — Deploy canary set up; first run blocked by a new audit FAIL (D103)
 
 **Asked:** commit and push everything, create the repo, create the Vercel project and run the
