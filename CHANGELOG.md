@@ -152,6 +152,7 @@ History before this file: `git log`.
 - `bin/mail-report` and `scripts/test-mail-report.py`, moved to `archive/`, and the `mail` suite in `test.sh`. The two maintenance jobs no longer mail: the Gmail Keychain item was never created, so every run since 2026-10-18 logged `report not mailed (exit 3)`. The twittertools follower review mailed only when it found `mail-report`, so it now just logs. `docs/maintenance.md` § Email reports is now § Reports; `docs/reinstall-commands.md` drops the Keychain item (D60).
 
 ### Fixed
+- `scripts/test-mobile-vetting.sh`: "good.html / edge.html: nothing flagged" no longer passes when the audit wrote no report (for example, when the pinned Playwright's WebKit build is missing): a new `clean` helper requires `report.json` to exist. Before, a missing browser failed 54 checks but passed those two.
 - `daily-report.py` no longer crashes on an empty `<plist/>` in a launchd folder (found by D100's tests).
 - `flows-views.py`: a trailing shell comment (`x=1  # see dev-audit.sh`) no longer counts as a call edge in the Scripts graph.
 - Maintenance pages: a code span written with padding (`` ` ⚠ ` ``) loses one space on each side, as in CommonMark.

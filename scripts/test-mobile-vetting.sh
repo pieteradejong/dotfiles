@@ -167,19 +167,21 @@ until curl -sf -o /dev/null "http://127.0.0.1:$PORT/good.html"; do
 done
 B="http://127.0.0.1:$PORT"
 ids() { jq -r '[.results[].findings[] | select(.level != "INFO") | .check] | unique | .[]' "$1/report.json"; }
+# clean <out>: the audit wrote its report AND flagged nothing. A missing report is never "clean".
+clean() { test -f "$1/report.json" && test -z "$(ids "$1")"; }
 
 echo "audit"
 node "$AUDIT" "$B/good.html" --out "$T/good" --no-throttle >"$T/good.log" 2>&1; rc=$?
 expect_rc "good.html passes on every device" 0 "$rc"
 [ "$rc" = 0 ] || sed 's/^/       /' "$T/good.log" | head -40
-check "good.html: nothing flagged, not even a WARN" test -z "$(ids "$T/good")"
+check "good.html: nothing flagged, not even a WARN" clean "$T/good"
 check "good.html: five devices, one screenshot each" test "$(find "$T/good/screenshots" -name '*.png' | wc -l | tr -d ' ')" = 5
 check "good.html: report.md says no FAIL" grep -q '^\*\*0 FAIL · 0 WARN\*\*' "$T/good/report.md"
 
 node "$AUDIT" "$B/edge.html" --out "$T/edge" --no-throttle >"$T/edge.log" 2>&1; rc=$?
 expect_rc "edge.html passes" 0 "$rc"
 flagged="$(ids "$T/edge" | tr '\n' ' ')"
-check "edge.html: nothing flagged${flagged:+ (got: $flagged)}" test -z "$flagged"
+check "edge.html: nothing flagged${flagged:+ (got: $flagged)}" clean "$T/edge"
 for id in hover-only tap-target tap-target-small small-text word-split body-scroller safe-area js-errors h-overflow media-width 100vh; do
   ids "$T/edge" | grep -qxF "$id" && bad "edge.html is wrongly flagged $id"
 done
