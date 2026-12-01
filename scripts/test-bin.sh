@@ -898,6 +898,13 @@ vp check; rc=$?
 [ "$rc" = 0 ] && grep -q 'production: https://cnc-web.vercel.app' "$OUT" \
   && pass "check: compliant project, exit 0" || fail "check: compliant project, exit 0 (rc=$rc)"
 
+jq 'del(.targets)' "$T/vp-ok-project.json" > "$T/vp-project.json"
+vp check; rc=$?
+[ "$rc" = 0 ] && grep -q 'production: https://cnc-web.vercel.app (no production deployment yet)' "$OUT" \
+  && pass "check: a project never deployed to production still names its production URL (<name>.vercel.app)" \
+  || fail "check: no production alias yet (rc=$rc): $(grep production: "$OUT")"
+cp "$T/vp-ok-project.json" "$T/vp-project.json"
+
 sed 's/"createDeployments":"enabled"/"createDeployments":"disabled"/' "$T/vp-project.json" > "$T/vp-p2" && mv "$T/vp-p2" "$T/vp-project.json"
 vp check; rc=$?
 [ "$rc" = 1 ] && grep -q '✗ gitProviderOptions.createDeployments' "$OUT" \

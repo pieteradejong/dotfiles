@@ -133,7 +133,11 @@ run_check() {
 $(wanted_checks)
 EOF
   v="$(echo "$p" | jq -r '.targets.production.alias[0] // empty')"
-  [ -n "$v" ] && say "  production: https://$v"
+  # No production alias yet (the project has never deployed to production): the first
+  # production deployment gets <name>.vercel.app, which init made sure is free. Without this,
+  # `deploy` could never make a new project's first deployment.
+  if [ -n "$v" ]; then say "  production: https://$v"
+  else say "  production: https://$NAME.vercel.app (no production deployment yet)"; fi
   return $drift
 }
 
