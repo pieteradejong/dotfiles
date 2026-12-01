@@ -132,14 +132,17 @@ run_check() {
   done <<EOF
 $(wanted_checks)
 EOF
-  # The public alias: <name>.vercel.app when listed, else one that isn't team-scoped
-  # (*-projects.vercel.app sits behind the Vercel login). The list's order is not stable.
+  # The public URL production answers on. targets.production is the NEWEST production
+  # deployment, which may be one the Deployment Checks hold: its aliases are then only the
+  # team-scoped *-projects.vercel.app ones, behind the Vercel login. So: <name>.vercel.app when
+  # listed, else a listed alias that isn't team-scoped (a custom domain), else <name>.vercel.app,
+  # Vercel's own production domain for the project, which init made sure is ours.
   v="$(echo "$p" | jq -r --arg n "$NAME.vercel.app" '(.targets.production.alias // []) as $a
-    | if ($a | index($n)) then $n else ([$a[] | select(test("-projects\\.vercel\\.app$") | not)][0] // $a[0] // empty) end')"
+    | if ($a | index($n)) then $n else ([$a[] | select(test("-projects\\.vercel\\.app$") | not)][0] // $n) end')"
   # No production alias yet (the project has never deployed to production): the first
   # production deployment gets <name>.vercel.app, which init made sure is free. Without this,
   # `deploy` could never make a new project's first deployment.
-  if [ -n "$v" ]; then say "  production: https://$v"
+  if echo "$p" | jq -e '.targets.production' >/dev/null 2>&1; then say "  production: https://$v"
   else say "  production: https://$NAME.vercel.app (no production deployment yet)"; fi
   return $drift
 }
