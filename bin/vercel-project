@@ -132,7 +132,10 @@ run_check() {
   done <<EOF
 $(wanted_checks)
 EOF
-  v="$(echo "$p" | jq -r '.targets.production.alias[0] // empty')"
+  # The public alias: <name>.vercel.app when listed, else one that isn't team-scoped
+  # (*-projects.vercel.app sits behind the Vercel login). The list's order is not stable.
+  v="$(echo "$p" | jq -r --arg n "$NAME.vercel.app" '(.targets.production.alias // []) as $a
+    | if ($a | index($n)) then $n else ([$a[] | select(test("-projects\\.vercel\\.app$") | not)][0] // $a[0] // empty) end')"
   # No production alias yet (the project has never deployed to production): the first
   # production deployment gets <name>.vercel.app, which init made sure is free. Without this,
   # `deploy` could never make a new project's first deployment.

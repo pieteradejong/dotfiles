@@ -204,6 +204,8 @@ fresh; echo tests-red > "$T/behave/bad"; echo 0 > "$T/deps"; run
 fresh; echo late > "$T/behave/bad"; run
 [ "$RC" = 1 ] && [ "$(verdict bad)" = red ] && grep -q 'not on the tests check' "$TSV" && [ "$(verdict fix)" = green ] \
   && pass "a refusal on something other than tests, after the push, is red; the fix runs" || fail "late rc=$RC bad=$(verdict bad)"
+grep -q 'not on the tests check: timed out after 900s' "$TSV" \
+  && pass "a red row names deploy's ✗ reason, not its closing 'stopped' line" || fail "red reason: $(grep '^bad' "$TSV")"
 
 fresh; echo lie > "$T/behave/good"; run
 [ "$RC" = 1 ] && [ "$(verdict good)" = red ] && [ "$(verdict bad)" = skipped ] && [ "$(deploys)" = 1 ] \

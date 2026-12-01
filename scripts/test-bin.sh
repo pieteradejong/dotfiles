@@ -898,6 +898,16 @@ vp check; rc=$?
 [ "$rc" = 0 ] && grep -q 'production: https://cnc-web.vercel.app' "$OUT" \
   && pass "check: compliant project, exit 0" || fail "check: compliant project, exit 0 (rc=$rc)"
 
+jq '.targets.production.alias = ["cnc-web-team-projects.vercel.app","cnc-web.vercel.app"]' "$T/vp-ok-project.json" > "$T/vp-project.json"
+vp check; rc=$?
+[ "$rc" = 0 ] && grep -q 'production: https://cnc-web.vercel.app$' "$OUT" \
+  && pass "check: the public <name>.vercel.app wins over a team-scoped alias listed first" \
+  || fail "check: alias order (rc=$rc): $(grep production: "$OUT")"
+jq '.targets.production.alias = ["cnc-web-team-projects.vercel.app","shop.example.org"]' "$T/vp-ok-project.json" > "$T/vp-project.json"
+vp check
+grep -q 'production: https://shop.example.org$' "$OUT" \
+  && pass "check: with no <name>.vercel.app, an alias that is not *-projects.vercel.app is named" \
+  || fail "check: non-team alias: $(grep production: "$OUT")"
 jq 'del(.targets)' "$T/vp-ok-project.json" > "$T/vp-project.json"
 vp check; rc=$?
 [ "$rc" = 0 ] && grep -q 'production: https://cnc-web.vercel.app (no production deployment yet)' "$OUT" \

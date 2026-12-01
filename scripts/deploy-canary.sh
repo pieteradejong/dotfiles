@@ -149,8 +149,10 @@ run_deploy() {
   env -u CI "$DEPLOY" "$flag" --no-padj "$REPO_DIR" > "$WORK/deploy-$1.log" 2>&1
 }
 last_line() { grep -v '^ *$' "$WORK/deploy-$1.log" | tail -1; }
-# why_refused <phase> — deploy's own ✗ line (the reason), else its last line.
-why_refused() { local r; r="$(grep '✗' "$WORK/deploy-$1.log" | tail -1 | sed 's/^ *✗ *//')"; if [ -n "$r" ]; then echo "deploy refused: $r"; else last_line "$1"; fi; }
+# reason <phase> — deploy's own ✗ line (why it stopped), else its last line.
+reason() { local r; r="$(grep '✗' "$WORK/deploy-$1.log" | tail -1 | sed 's/^ *✗ *//')"; if [ -n "$r" ]; then echo "$r"; else last_line "$1"; fi; }
+# why_refused <phase> — the same, prefixed "deploy refused:" for a blocked row.
+why_refused() { if grep -q '✗' "$WORK/deploy-$1.log"; then echo "deploy refused: $(reason "$1")"; else last_line "$1"; fi; }
 # Refused before anything left the machine: deploy's own preconditions, not the pipeline.
 refused_early() { [ "$2" = 2 ] || { [ "$2" = 1 ] && grep -q 'stopped; nothing was created, pushed or rebuilt' "$WORK/deploy-$1.log"; }; }
 
@@ -178,7 +180,7 @@ good_phase() {
   elif [ "$rc" = 0 ]; then
     row "$p" red "$sha" $(( $(date +%s) - t0 )) "deploy exited 0, but $CANARY_URL serves ${s:-no build-commit}"; echo red
   else
-    row "$p" red "$sha" $(( $(date +%s) - t0 )) "deploy exit $rc: $(last_line "$p")"; echo red
+    row "$p" red "$sha" $(( $(date +%s) - t0 )) "deploy exit $rc: $(reason "$p")"; echo red
   fi
 }
 
@@ -199,7 +201,7 @@ bad_phase() {
     row bad red "$sha" $(( $(date +%s) - t0 )) "the red commit was deployed: $(last_line bad)"; echo red; return
   fi
   if ! grep -q "check 'tests' failed" "$WORK/deploy-bad.log"; then
-    row bad red "$sha" $(( $(date +%s) - t0 )) "deploy refused, but not on the tests check: $(last_line bad)"; echo red; return
+    row bad red "$sha" $(( $(date +%s) - t0 )) "deploy refused, but not on the tests check: $(reason bad)"; echo red; return
   fi
   say "   tests is red, as meant; watching production for ${CANARY_SETTLE}s"
   deadline=$(( $(date +%s) + CANARY_SETTLE ))
