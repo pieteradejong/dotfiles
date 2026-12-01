@@ -4124,8 +4124,29 @@ That is the point of a quick deploy, and the dry run prints the same plan. The c
   - A real read-only run, `deploy --dry-run ~/dev/projects/games` (cnc-web, PUBLIC) → rc 0. All 7
     checks passed, including the live sweep and the 2026-11-24 audit, whose 5 new items are all
     WARN. The plan was 0 commits to push and a padj rebuild.
-- **NOT YET:** a real `deploy --yes`, which pushes or rebuilds production and so waits for Pieter
-  (`TODO.md`).
+- 2026-11-30, real runs, through the deploy canary (D103) on the private `deploy-canary`:
+  - Four `deploy --yes --no-padj` runs found three bugs that the stubs could not show. All were
+    in what `vercel-project check` named as the production URL:
+    - Run 1: no URL before a project's first production deployment, so `deploy` refused every
+      new project (`309af05`).
+    - Run 2: the first alias in Vercel's list, whose order isn't stable. It was the team-scoped
+      one, behind the Vercel login, so the build-commit tag could not be read and the run timed
+      out after 900 s (`e553d1b`).
+    - Run 3: after a held deployment, `targets.production` lists only that build's team-scoped
+      aliases (`33b70c2`).
+  - Run 4 → `good green · bad held · fix green`, exit 0. `deploy` pushed, waited for the
+    Deployment Checks and saw production serve each good commit. It refused the CI-red one with
+    "check 'tests' failed", and production kept the previous commit for 300 s.
+  - `bash scripts/test-bin.sh` → 303 passed, 0 failed (4 new cases, each failing against the
+    code before its fix).
+- **The production URL, decided 2026-11-30.** `<name>.vercel.app` when Vercel lists it, else a
+  listed alias that isn't team-scoped (a custom domain), else `<name>.vercel.app` anyway: Vercel
+  gives every project that domain, and `init` refuses a name whose domain someone else has.
+  Rejected: the first alias in the list, which is unstable and can be login-protected. Also
+  rejected: asking Vercel's domains API on every check, which is one more call and one more
+  stub, to get the same answer.
+- **NOT YET:** the padj step on a real run. The canary repo is private, so its runs use
+  `--no-padj`; the step stays covered by stubs (`TODO.md`).
 
 ## D103 — A weekly deploy canary proves `deploy` both ways on a private throwaway site · 2026-11-28
 
@@ -4247,9 +4268,21 @@ He chose (2026-11-28):
   hand over SSH before the next run. Otherwise that run stops at the push.
   Rejected: adding `workflow` to the `gh` token, because every tool that uses `gh` would then
   carry it, for a file that changes about once a year.
+- 2026-11-30, real runs:
+  - The llm-compiler FAIL was a flaky workflow, fixed in that repo (its decision #1). A full
+    audit then had no new FAIL.
+  - Runs 1–3 were `blocked`, then `red` on the fix phase twice; all three were `deploy`
+    production-URL bugs (D102). The bad phase was `held` in both runs that reached it.
+  - Run 4 → **`good green · bad held · fix green`**, exit 0. Report:
+    `~/dev/audit-reports/deploy-canary/deploy-canary-2026-11-30.md`. The hold works the way the
+    script reads it: CI `tests` red, a Vercel build of the red commit, production unchanged for
+    the 300 s settle window. The open risk under Cost does not occur.
+  - `bash scripts/test-deploy-canary.sh` → 41 passed, 0 failed. A red row now gives `deploy`'s
+    `✗` reason.
+  - `com.pieterdejong.deploycanary` installed (Pieter's OK, after the green run):
+    `launchctl bootstrap` exited 0, `launchctl print` shows Weekday 0 12:00, the installed copy
+    is byte-identical to `macos/`, and the launchd register has its row and a Changes line.
+    `dotaudit --only launchd` reports nothing on it.
 - **NOT YET:**
-  - the first real run, which is blocked until the llm-compiler FAIL is fixed or reported and the
-    audit's "new" list is clear (it also settles D102's NOT YET);
-  - installing the plist;
-  - the daily report, flows and register entries after the merge;
-  - the first Sunday run (`TODO.md`).
+  - the daily report and flows entries (phase B);
+  - the first Sunday 12:00 run under launchd, on 2026-12-06 (`TODO.md`).

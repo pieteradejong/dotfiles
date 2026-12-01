@@ -4,6 +4,33 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-11-30 — First real canary runs: three `deploy` bugs fixed, run 4 all green, agent installed (D102, D103)
+
+**Asked:** run the canary once the audit is clear, then install the weekly job. Progress was
+reported as bars throughout.
+
+- **Audit:** a full `security-audit.sh` (17:47–19:03): 5 FAIL, none of them new.
+- **Canary runs**, against `deploy-canary-padj.vercel.app`:
+  - Run 1, `blocked`: `vercel-project check` named no production URL before the first
+    production deployment → `309af05`.
+  - Run 2: good green, bad held, fix red. The check named the team-scoped alias (behind the
+    login), because the alias list isn't in a stable order → `e553d1b`. The same commit makes a
+    red row give `deploy`'s `✗` reason.
+  - Run 3: good green, bad held, fix red. After a held deployment, `targets.production` has only
+    team-scoped aliases → `33b70c2`, falling back to `<name>.vercel.app`.
+  - Run 4: **good green · bad held · fix green**, exit 0.
+- **Tests:** `test-bin` 303/0 and `test-deploy-canary` 41/0. Each new case fails against the code
+  before its fix. `shellcheck` and `coverage` pass.
+- **Installed:** `com.pieterdejong.deploycanary` (Sundays 12:00). `launchctl bootstrap` exited 0,
+  the installed copy is byte-identical to the repo's, and the private launchd register has its
+  row and a Changes line. `dotaudit --only launchd` reports nothing on it.
+- **Records:** D102 and D103 `Verified:` (with the production-URL decision); CHANGELOG § Fixed;
+  `docs/maintenance.md`; TODO.
+- **Open (`TODO.md`):**
+  - the first Sunday run (2026-12-06);
+  - phase B (daily report and flows);
+  - D102's padj step on a real run.
+
 ## 2026-11-30 — The canary's blocker cleared: llm-compiler's flaky Gitleaks workflow (D103)
 
 **Asked:** how to fix the llm-compiler Gitleaks FAIL that blocked the canary, then fix it.

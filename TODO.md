@@ -62,7 +62,7 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
       § File identity (`same`, D97, on the unmerged branch `same-bytes`), and the live
       `~/dev/templates/CLAUDE.md` has the template-repos text (branch `template-repos`). Merge those
       branches into `daily-report`; that clears both checks.
-- [ ] D102, 2026-11-27: first real `deploy` run. Since 2026-11-28 the deploy canary's first run
+- [x] D102, 2026-11-27, done 2026-11-30 (canary run 4 green, after 3 fixes to the production URL): first real `deploy` run. Since 2026-11-28 the deploy canary's first run
       (D103, below) is that run: it pushes and goes live on its own repo, never on a real
       project. Record it in D102's `Verified:` too. The padj step stays stub-only, because the
       canary repo is private.
@@ -73,7 +73,7 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
 - [x] D103, 2026-11-28, done 2026-11-30: `gh repo create pieteradejong/deploy-canary --private`,
       the clone, the first commit through the gate (pushed over SSH: the `gh` token has no `workflow`
       scope), `vercel-project init --name deploy-canary-padj`, and `check` exits 0.
-- [ ] D103, 2026-11-30: the first `scripts/deploy-canary.sh` by hand. On 2026-11-30 it was
+- [x] D103, 2026-11-30, done 2026-11-30 (run 4: good green · bad held · fix green, exit 0): the first `scripts/deploy-canary.sh` by hand. On 2026-11-30 it was
       `blocked`: the 2026-11-30 audit has a new FAIL, llm-compiler's Gitleaks CI red that day.
       That FAIL was not a leak. llm-compiler's tag-pinned `gitleaks.yml` hit GitHub's API rate
       limit before scanning. It was fixed in llm-compiler on 2026-11-30 (`8ad4bfb`, its
@@ -91,9 +91,12 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
       limits and reads as "CI red" in the audit (llm-compiler's decision #1). Find them with
       `grep -l gitleaks-action ~/dev/projects/*/.github/workflows/*`, skipping forks and
       do-not-touch repos, and remove each duplicate, one repo at a time with Pieter's OK.
-- [ ] D103, 2026-11-28, after that run is green: install `macos/com.pieterdejong.deploycanary.plist`
-      (`launchctl bootstrap`), add its launchd register row and a § Changes line (D69), and check
-      the first Sunday 12:00 run: the report, the daily report row, and the control room.
+- [x] D103, 2026-11-28, done 2026-11-30: install `macos/com.pieterdejong.deploycanary.plist`
+      (`launchctl bootstrap`), and add its launchd register row and a § Changes line (D69).
+- [ ] D103, 2026-11-30: check the first Sunday 12:00 run under launchd, on 2026-12-06: the report in
+      `~/dev/audit-reports/deploy-canary/`, `~/Library/Logs/deploy-canary/launchd.out` (the
+      `gh` keychain login from a launch agent), and, after phase B, the daily report row and the
+      control room.
 
 - [ ] D70, 2026-11-14: check the first scheduled 07:00 run of `com.pieterdejong.dailyreport` (Sun
       2026-11-15): `~/dev/audit-reports/daily/daily-2026-11-15.md` exists, its window starts at the
