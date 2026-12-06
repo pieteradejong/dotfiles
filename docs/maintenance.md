@@ -701,34 +701,56 @@ items are in [`mac-overheating.md`](mac-overheating.md) and [`TODO.md`](../TODO.
 
 ## Quick look: `maintenance`
 
-`maintenance` (in `bin/`, so on PATH) shows how the Mac is doing right now, in about 2 s.
-It changes nothing and writes no log or file:
+`maintenance` (in `bin/`, so on PATH) shows how the Mac is doing right now, in a few seconds.
+It changes nothing and writes no log or file. It opens with **DO NOW**: up to five things that
+would make the Mac faster right away, the biggest gain first, each with a command to copy
+([D105](design-decisions.md#d105--maintenance-opens-with-do-now-advice-it-prints-commands-and-runs-none--2026-12-03)):
 
 ```
-▶ Mac performance · Fri 27 Nov 05:58
-▶ [1/7] UPTIME & LOAD
+▶ Mac performance · Thu 03 Dec 01:01
+▶ [1/8] ⚡ DO NOW
+  ⚠ Chrome holds 9.4 GB in 98 processes — close tabs or windows, or quit it:
+      $ osascript -e 'quit app "Chrome"'
+  ⚠ Swap 7.6 GB, compressed 26% of RAM, up 13 days — restart when convenient to clear it (Apple menu > Restart; tick Reopen windows)
+▶ [2/8] UPTIME & LOAD
   Load        ✓ 4.57  █████████░░░░░░░░░░░  45% of the cores
-▶ [2/7] CPU
+▶ [3/8] CPU
   CPU         ✓ 36%  ███████░░░░░░░░░░░░░  (user 27%, sys 9%)
      99.7%  ████████████████████  Google Chrome Helper
-▶ [3/7] 🧠 Memory
+▶ [4/8] 🧠 Memory
   Pressure    ✓ normal  ███████░░░░░░░░░░░░░  35% used
   …
-▶ [7/7] 🧪 SCHEDULED JOBS
+▶ [8/8] 🧪 SCHEDULED JOBS
   ⚠ audit 2d ago: 10 FAIL (5 new)
   5 finding(s) need action — run maintenance-status for details
 ▶ Summary
-  ✓ 6   ⚠ 1   ▷ 0   ✗ 0 · 5s
+  ✓ 6   ⚠ 2   ▷ 0   ✗ 0 · 5s
 ```
 
 - **Thresholds**, set at the top of `bin/maint-pretty`:
+- **What DO NOW looks for.** The thresholds are at the top of `bin/maintenance`. Lines are ranked
+  by roughly how much memory the action frees. Low disk and memory pressure go first.
+
+  | Trigger | Advice |
+  |---|---|
+  | One app holds ≥ 3 GB across all its processes (≥ 1.5 GB, and ✗, while memory pressure is warn or critical). A browser's helpers count toward the browser. | Close tabs or windows, or `osascript -e 'quit app "…"'` (a normal quit, never `kill`) |
+  | Ollama holds models in memory | `llm-unload-idle.sh` (`--force` once a connected client is done) |
+  | Colima is running with no container | `colima stop` |
+  | Swap ≥ 4 GB (✗ from 8 GB), or compressed memory ≥ 25% of RAM | Up ≥ 7 days: restart when convenient. Otherwise: quit the biggest app. Swap drains only as apps quit or the Mac restarts. |
+  | A process outside the OS folders at ≥ 80% of one core | Name it. A browser `Helper (…)` is one busy tab; `mds`/`mdworker` is Spotlight indexing and ends by itself. |
+  | Free disk < 20 GB (✗ below 10 GB) | `weekly-disk-cleanup.sh --dry-run`, then a real run |
+  | Any thermal note from `pmset` | Quit what is busy and give the Mac room to cool |
+
+  When nothing triggers, DO NOW is one `✓ Nothing to do` line. It never runs its commands, and
+  it never advises `sudo purge` ([D86](design-decisions.md#d86--cleanup-runs-write-markdown-reports-ram-is-reported-not-purged--2026-11-21)).
+
   - load: ✓ up to the core count, ⚠ up to twice that, ✗ above;
   - CPU: ✓ below 70%, ⚠ below 90%, ✗ from 90%;
   - memory pressure: the kernel's own level;
   - thermal: ✓ when `pmset` has recorded no warning, ⚠ otherwise.
 - **A ⚠ line marks its step ⚠** in the summary.
 - **Privacy:**
-  - processes are shown by executable name, never with their path or arguments;
+  - processes are shown by executable or app name, never with their path or arguments;
   - of `maintenance-status`, only its summary line and a count of findings are shown, because
     the finding lines name files and repos.
 - **Options:** `--disk` adds the ten largest home folders (a `du`, which takes minutes, with a

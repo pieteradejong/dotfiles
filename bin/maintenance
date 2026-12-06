@@ -4,22 +4,38 @@
 #
 # Usage: maintenance [--disk] [--plain]
 #
-#   (no args)   uptime and load, CPU use with the five busiest processes,
-#               memory (bin/mem-report), loaded Ollama models
-#               (llm-unload-idle.sh --dry-run, which unloads nothing), free
-#               disk, thermal state, and the scheduled jobs' one-line verdict
-#               (bin/maintenance-status). About 2 s.
+#   (no args)   first DO NOW: up to five things to do now for speed, biggest
+#               gain first, each with a command to copy (D105). Then uptime
+#               and load, CPU use with the five busiest processes, memory
+#               (bin/mem-report), loaded Ollama models (llm-unload-idle.sh
+#               --dry-run, which unloads nothing), free disk, thermal state,
+#               and the scheduled jobs' one-line verdict (bin/maintenance-status).
+#               About 2 s.
 #   --disk      also the ten largest folders in the home folder (du; slow,
 #               minutes — the view prints a heartbeat meanwhile).
 #   --plain     the plain text, without the drawn view (same as MAINT_PRETTY=0).
+#
+# DO NOW only advises: it runs none of the commands it shows. Quitting an app,
+# unloading a model, stopping Colima or restarting stays Pieter's call, and
+# `sudo purge` is never advised (D86). A line appears for, with the thresholds
+# set below:
+#   - an app holding >= APP_MB in all its processes together (>= APP_MB_PRESSED
+#     while memory pressure is warn or critical): quit it, or close tabs;
+#   - Ollama models held in memory: llm-unload-idle.sh;
+#   - Colima running with no container: colima stop;
+#   - swap >= SWAP_MB (✗ from SWAP_BAD_MB), or compressed >= COMPRESSED_PCT of
+#     RAM: restart if up >= RESTART_DAYS days, otherwise quit the biggest app;
+#   - a process outside the OS folders at >= HOG_PCT of one core;
+#   - free disk below DISK_GB (✗ below DISK_BAD_GB): the weekly cleanup;
+#   - any thermal note from pmset.
 #
 # On a terminal the text is drawn by bin/maint-pretty: [n/N] headers, ✓ ⚠ ✗ ▷,
 # bars and a closing table (D93). NO_COLOR turns colour off; piped, it is plain.
 #
 # Privacy: it changes nothing, writes no log and no file, and sends nothing
-# anywhere. Processes are shown by executable name only, never arguments; no
-# network, user or serial details are read. Of maintenance-status only the
-# summary line is shown, since its finding lines name files and repos.
+# anywhere. Processes are shown by executable or app name only, never
+# arguments; no network, user or serial details are read. Of maintenance-status
+# only the summary line is shown, since its finding lines name files and repos.
 #
 # Env:  MAINT_PRETTY      1 or 0: force the drawn view on or off
 #       MEM_REPORT_BIN    the RAM section (default: ./mem-report)
@@ -40,6 +56,18 @@ for arg in "$@"; do
   esac
 done
 
+# DO NOW thresholds (D105).
+APP_MB=3072          # one app, all its processes together
+APP_MB_PRESSED=1536  # the same, while pressure is warn or critical
+SWAP_MB=4096         # ⚠ from here
+SWAP_BAD_MB=8192     # ✗ from here
+COMPRESSED_PCT=25    # compressed memory as a share of RAM
+RESTART_DAYS=7       # up this long with heavy swap: restart
+HOG_PCT=80           # one process, % of one core
+DISK_GB=20           # ⚠ below
+DISK_BAD_GB=10       # ✗ below
+MAX_ADVICE=5
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MEM_REPORT_BIN="${MEM_REPORT_BIN:-$SCRIPT_DIR/mem-report}"
 STATUS_BIN="${STATUS_BIN:-$SCRIPT_DIR/maintenance-status}"
@@ -57,36 +85,212 @@ elif [ -n "${FORCE_COLOR:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ] || [ -t 1 ]; then
 else PRETTY_COLOR=--no-color
 fi
 
+TAB="$(printf '\t')"
 has() { command -v "$1" >/dev/null 2>&1; }
+num() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; }
+
+# --- measure: everything is read once, before anything is printed ------------
+
+measure() {
+  UPTIME_TXT=""; UP_DAYS=0
+  if has uptime; then
+    UPTIME_TXT="$(uptime | sed 's/^ *//; s/,* *[0-9]* users*,*//; s/,* *load averages*:.*//')"
+    UP_DAYS="$(printf '%s\n' "$UPTIME_TXT" | sed -n 's/.*up \([0-9]*\) day.*/\1/p')"
+    num "$UP_DAYS" || UP_DAYS=0
+  fi
+  LOAD="$(sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{ print $1, $2, $3 }')"
+  CORES="$(sysctl -n hw.ncpu 2>/dev/null)"
+  # Two samples one second apart: the first one top prints is since boot.
+  CPU_LINE="$(top -l 2 -n 0 -s 1 2>/dev/null | grep '^CPU usage' | tail -1)"
+  PS_CPU=""; PS_MEM=""
+  if has ps; then
+    PS_CPU="$(ps -axo %cpu=,comm= 2>/dev/null)"
+    PS_MEM="$(ps -axo rss=,comm= 2>/dev/null)"
+  fi
+  MEM_OUT=""; [ -x "$MEM_REPORT_BIN" ] && MEM_OUT="$("$MEM_REPORT_BIN" 2>&1)"
+  LLM_OUT=""; [ -x "$LLM_UNLOAD_BIN" ] && LLM_OUT="$("$LLM_UNLOAD_BIN" --dry-run 2>&1)"
+  FREE="$(df -h "$HOME" 2>/dev/null | awk 'NR == 2 { print $4 }')"
+  THERM=""; has pmset && THERM="$(pmset -g therm 2>/dev/null | sed 's/^Note: //' | grep -v '^ *$')"
+  # Read-only: `colima status` exits 0 only while the VM runs.
+  COLIMA_IDLE=false
+  if has colima && has docker && colima status >/dev/null 2>&1; then
+    [ -z "$(docker ps -q 2>/dev/null)" ] && COLIMA_IDLE=true
+  fi
+  STATUS_OUT=""; [ -x "$STATUS_BIN" ] && STATUS_OUT="$(NO_COLOR=1 "$STATUS_BIN" 2>/dev/null)"
+}
+
+# "25Gi", "1.2Ti", "900Mi" (df -h) → whole GB; empty if not a size.
+to_gb() {
+  printf '%s\n' "$1" | awk '{
+    if (match($1, /^[0-9.]+/) == 0) exit
+    n = substr($1, 1, RLENGTH) + 0; u = substr($1, RLENGTH + 1, 1)
+    if (u == "T") n *= 1024; else if (u == "M") n /= 1024; else if (u == "K") n /= 1048576
+    printf "%d\n", n }'
+}
+gb() { awk -v m="$1" 'BEGIN { printf "%.1f GB", m / 1024 }'; }
+
+# Memory per app: every process inside X.app counts for X (Chrome's helpers are
+# .apps inside Chrome's, so the outermost one names the app). Other processes
+# go by executable name. The OS's own (/System, /usr, /sbin, /bin) are left out.
+# Prints "MB<TAB>processes<TAB>name<TAB>app|cli", largest first.
+apps_by_mem() {
+  printf '%s\n' "$PS_MEM" | awk '
+    NF < 2 { next }
+    { rss = $1; $1 = ""; sub(/^ /, ""); p = $0
+      if (p ~ /^\/(System|usr|sbin|bin)\//) next
+      if (match(p, /\/[^\/]+\.app\//)) { n = substr(p, RSTART + 1, RLENGTH - 6); k[n] = "app" }
+      else { c = split(p, q, "/"); n = q[c]; if (!(n in k)) k[n] = "cli" }
+      if (n == "WindowServer" || n == "kernel_task") next
+      mb[n] += rss / 1024; cnt[n]++ }
+    END { for (n in mb) printf "%d\t%d\t%s\t%s\n", mb[n], cnt[n], n, k[n] }' | sort -t "$TAB" -k1,1 -rn
+}
+
+# Processes at or above HOG_PCT of one core: "PCT<TAB>name", busiest first.
+# The OS's own are left out, except Spotlight's, which has a known remedy.
+cpu_hogs() {
+  printf '%s\n' "$PS_CPU" | sort -rn | awk -v hog="$HOG_PCT" '
+    NF < 2 { next }
+    { c = $1; $1 = ""; sub(/^ /, ""); p = $0
+      if (c + 0 < hog) exit
+      if (p ~ /^\/(System|usr|sbin|bin)\// && p !~ /\/(mds|mdworker)[^\/]*$/) next
+      n = split(p, q, "/"); if (q[n] == "WindowServer" || q[n] == "kernel_task") next
+      printf "%d\t%s\n", c, q[n] }'
+}
+
+# --- DO NOW -------------------------------------------------------------------
+
+ADVICE=""
+# add RANK SYMBOL TEXT [COMMAND]: one candidate; the highest ranks are shown.
+# The rank is roughly the MB an action frees; disk and heat rank by urgency.
+add() { ADVICE="$ADVICE$1$TAB$2$TAB$3$TAB${4:-}
+"; }
+
+advise() {
+  local level swap comp total pct free_gb line mb cnt name kind limit sym
+  local top_app="" top_mb=0 boost=0
+  level="$(printf '%s\n' "$MEM_OUT" | sed -n 's/^Memory[^:]*: \([a-z]*\),.*/\1/p' | tail -1)"
+  swap="$(printf '%s\n' "$MEM_OUT" | sed -n 's/^Swap used: *\([0-9]*\) MB.*/\1/p' | tail -1)"
+  comp="$(printf '%s\n' "$MEM_OUT" | sed -n 's/^Compressed: *\([0-9]*\) MB.*/\1/p' | tail -1)"
+  total="$(printf '%s\n' "$MEM_OUT" | sed -n 's/^Total: *\([0-9]*\) MB.*/\1/p' | tail -1)"
+  case "$level" in warn|critical) boost=100000 ;; esac
+
+  # Apps holding the most memory.
+  limit=$APP_MB; [ "$boost" -gt 0 ] && limit=$APP_MB_PRESSED
+  while IFS="$TAB" read -r mb cnt name kind; do
+    num "$mb" || continue
+    if [ "$top_mb" -eq 0 ]; then top_mb=$mb; [ "$kind" = app ] && top_app="$name"; fi
+    [ "$mb" -ge "$limit" ] || break
+    sym="⚠"; [ "$boost" -gt 0 ] && sym="✗"
+    if [ "$kind" = app ]; then
+      add $((boost + mb)) "$sym" "$name holds $(gb "$mb") in $cnt processes — close tabs or windows, or quit it:" \
+        "osascript -e 'quit app \"$name\"'"
+    else
+      add $((boost + mb)) "$sym" "$name holds $(gb "$mb") in $cnt processes — end the ones you no longer need"
+    fi
+  done <<EOF
+$(apps_by_mem)
+EOF
+
+  # Ollama models held in memory.
+  line="$(printf '%s\n' "$LLM_OUT" | grep '^LLM: ' | tail -1)"
+  case "$line" in
+    "LLM: would unload "*)
+      mb="$(printf '%s\n' "$line" | sed -n 's/.*, \([0-9.]*\) GB$/\1/p' | awk '{ printf "%d", $1 * 1024 }')"
+      num "$mb" || mb=4096
+      add $((boost + mb)) "⚠" "Ollama holds ${line##*, } in idle models — unload them:" "llm-unload-idle.sh" ;;
+    "LLM: "*" left loaded — "*)
+      add $((boost + 4096)) "⚠" "Ollama models stay loaded while a client is connected — once it is done:" \
+        "llm-unload-idle.sh --force" ;;
+  esac
+
+  if $COLIMA_IDLE; then
+    add $((boost + 2048)) "⚠" "Colima's VM is running with no container — stop it:" "colima stop"
+  fi
+
+  # Swap and compression drain only as apps quit or the Mac restarts.
+  pct=0
+  if num "$comp" && num "$total" && [ "$total" -gt 0 ]; then pct=$((comp * 100 / total)); fi
+  num "$swap" || swap=0
+  if [ "$swap" -ge "$SWAP_MB" ] || [ "$pct" -ge "$COMPRESSED_PCT" ]; then
+    sym="⚠"; [ "$swap" -ge "$SWAP_BAD_MB" ] && sym="✗"
+    line="Swap $(gb "$swap"), compressed ${pct}% of RAM"
+    if [ "$UP_DAYS" -ge "$RESTART_DAYS" ]; then
+      add $((boost + swap)) "$sym" "$line, up $UP_DAYS days — restart when convenient to clear it (Apple menu > Restart; tick Reopen windows)"
+    elif [ -n "$top_app" ]; then
+      add $((boost + swap)) "$sym" "$line — it drains as apps quit; the biggest is $top_app:" \
+        "osascript -e 'quit app \"$top_app\"'"
+    else
+      add $((boost + swap)) "$sym" "$line — it drains as apps quit; Memory below names the biggest"
+    fi
+  fi
+
+  # A process keeping a core busy.
+  while IFS="$TAB" read -r mb name; do
+    num "$mb" || continue
+    case "$name" in
+      mds*|mdworker*)
+        add $((3000 + mb)) "⚠" "$name at ${mb}% of a core is Spotlight indexing — it ends by itself; wait, or exclude big folders in System Settings > Spotlight" ;;
+      *" Helper ("*)
+        add $((3000 + mb)) "⚠" "$name at ${mb}% of a core is one busy tab or page — close it (the browser's task manager names it)" ;;
+      *) add $((3000 + mb)) "⚠" "$name at ${mb}% of a core — quit it if you are not using it" ;;
+    esac
+  done <<EOF
+$(cpu_hogs)
+EOF
+
+  free_gb="$(to_gb "$FREE")"
+  if num "$free_gb" && [ "$free_gb" -lt "$DISK_GB" ]; then
+    sym="⚠"; [ "$free_gb" -lt "$DISK_BAD_GB" ] && sym="✗"
+    add $((200000 + DISK_GB - free_gb)) "$sym" "Only $FREE free — low disk slows swap; see what the cleanup would free, then run it without --dry-run:" \
+      "weekly-disk-cleanup.sh --dry-run"
+  fi
+
+  if [ -n "$THERM" ] && printf '%s\n' "$THERM" | grep -qv 'No .* has been recorded'; then
+    add 4000 "⚠" "The Mac is slowing itself for heat — quit what is busy (CPU below) and give it room to cool"
+  fi
+
+  if [ -z "$ADVICE" ]; then
+    echo "  ✓ Nothing to do — memory, CPU, disk and heat are fine"
+    return
+  fi
+  printf '%s' "$ADVICE" | sort -t "$TAB" -k1,1 -rn | head -"$MAX_ADVICE" \
+    | while IFS="$TAB" read -r _ sym line cmd; do
+        echo "  $sym $line"
+        [ -n "$cmd" ] && echo "      \$ $cmd"
+      done
+}
+
+# --- print --------------------------------------------------------------------
 
 report() {
 
+measure
+
 echo "=== Mac performance - $(date '+%a %d %b %H:%M') ==="
 
+echo "--- DO NOW ---"
+advise
+
 echo "--- UPTIME & LOAD ---"
-if has uptime; then uptime | sed 's/^ *//; s/,* *[0-9]* users*,*//; s/,* *load averages*:.*//'; fi
-load="$(sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{ print $1, $2, $3 }')"
-cores="$(sysctl -n hw.ncpu 2>/dev/null)"
-if [ -n "$load" ] && [ -n "$cores" ]; then
-  echo "Load: $load ($cores cores)"
+[ -n "$UPTIME_TXT" ] && printf '%s\n' "$UPTIME_TXT"
+if [ -n "$LOAD" ] && [ -n "$CORES" ]; then
+  echo "Load: $LOAD ($CORES cores)"
 else
   echo "Load: skipped (sysctl unavailable)"
 fi
 
 echo "--- CPU ---"
-# Two samples one second apart: the first one top prints is since boot.
-cpu="$(top -l 2 -n 0 -s 1 2>/dev/null | grep '^CPU usage' | tail -1)"
-if [ -n "$cpu" ]; then
-  printf '%s\n' "$cpu" | awk '{
+if [ -n "$CPU_LINE" ]; then
+  printf '%s\n' "$CPU_LINE" | awk '{
     u = $3; s = $5; i = $7; gsub(/%/, "", u); gsub(/%/, "", s); gsub(/%/, "", i)
     printf "CPU: %.0f%% used (user %.0f%%, sys %.0f%%)\n", 100 - i, u, s }'
 else
   echo "CPU: skipped (top unavailable)"
 fi
 echo "Busiest processes (% of one core):"
-if has ps; then
+if [ -n "$PS_CPU" ]; then
   # comm is the executable path; keep its last component only, as mem-report does.
-  ps -axo %cpu=,comm= 2>/dev/null | sort -rn | head -5 | awk '{
+  printf '%s\n' "$PS_CPU" | sort -rn | head -5 | awk '{
     c = $1; $1 = ""; sub(/^ /, ""); n = split($0, p, "/")
     printf "  %5.1f%%  %s\n", c, p[n] }'
 else
@@ -94,22 +298,21 @@ else
 fi
 
 echo "--- Memory ---"
-if [ -x "$MEM_REPORT_BIN" ]; then
-  "$MEM_REPORT_BIN" 2>&1 | sed '1d'
+if [ -n "$MEM_OUT" ]; then
+  printf '%s\n' "$MEM_OUT" | sed '1d'
 else
   echo "mem-report not found, skipped"
 fi
 
 echo "--- LLM MODELS ---"
-if [ -x "$LLM_UNLOAD_BIN" ]; then
-  "$LLM_UNLOAD_BIN" --dry-run 2>&1 || true
+if [ -n "$LLM_OUT" ]; then
+  printf '%s\n' "$LLM_OUT"
 else
   echo "llm-unload-idle.sh not found, skipped"
 fi
 
 echo "--- DISK ---"
-free="$(df -h "$HOME" 2>/dev/null | awk 'NR == 2 { print $4 }')"
-if [ -n "$free" ]; then echo "Free: $free"; else echo "Free: skipped (df unavailable)"; fi
+if [ -n "$FREE" ]; then echo "Free: $FREE"; else echo "Free: skipped (df unavailable)"; fi
 if $DISK; then
   echo "Largest folders in your home folder (top 10):"
   # Top-level names only. Folders that cannot be read are left out.
@@ -120,25 +323,21 @@ if $DISK; then
 fi
 
 echo "--- THERMAL ---"
-if has pmset; then
-  # "No thermal warning level has been recorded" (and the like) means none.
-  therm="$(pmset -g therm 2>/dev/null | sed 's/^Note: //' | grep -v '^ *$')"
-  if [ -z "$therm" ]; then
-    echo "Thermal: skipped (pmset gave nothing)"
-  elif ! printf '%s\n' "$therm" | grep -qv 'No .* has been recorded'; then
-    echo "Thermal: normal"
-  else
-    printf '%s\n' "$therm" | grep -v 'No .* has been recorded' | head -3 | sed 's/^/Thermal: /'
-  fi
-else
+if ! has pmset; then
   echo "Thermal: skipped (pmset unavailable)"
+elif [ -z "$THERM" ]; then
+  # "No thermal warning level has been recorded" (and the like) means none.
+  echo "Thermal: skipped (pmset gave nothing)"
+elif ! printf '%s\n' "$THERM" | grep -qv 'No .* has been recorded'; then
+  echo "Thermal: normal"
+else
+  printf '%s\n' "$THERM" | grep -v 'No .* has been recorded' | head -3 | sed 's/^/Thermal: /'
 fi
 
 echo "--- SCHEDULED JOBS ---"
 if [ -x "$STATUS_BIN" ]; then
-  out="$(NO_COLOR=1 "$STATUS_BIN" 2>/dev/null)"
-  first="$(printf '%s\n' "$out" | head -1)"
-  n="$(printf '%s\n' "$out" | sed '1d' | grep -c '[✗⚠]')"
+  first="$(printf '%s\n' "$STATUS_OUT" | head -1)"
+  n="$(printf '%s\n' "$STATUS_OUT" | sed '1d' | grep -c '[✗⚠]')"
   [ -n "$first" ] && printf '%s\n' "$first" | sed 's/^Maintenance: //' | awk -F ' · ' '{ for (i = 1; i <= NF; i++) print "  " $i }'
   [ "$n" -gt 0 ] && echo "  $n finding(s) need action — run maintenance-status for details"
 else

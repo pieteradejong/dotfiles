@@ -124,6 +124,7 @@ emoji_for() {
   case "$1" in
     *npm*|*npx*|*pip*|"uv cache"*|*Homebrew*|*node_modules*) printf '📦 ' ;;
     *Docker*) printf '🐳 ' ;;
+    "DO NOW") printf '⚡ ' ;;
     Memory*|*LLM*) printf '🧠 ' ;;
     *S3*) printf '☁️  ' ;;
     *"WEEKLY CLEANUP"*|Self-check*|*"SCHEDULED JOBS"*) printf '🧪 ' ;;

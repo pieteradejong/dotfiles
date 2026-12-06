@@ -4286,3 +4286,82 @@ He chose (2026-11-28):
 - **NOT YET:**
   - the daily report and flows entries (phase B);
   - the first Sunday 12:00 run under launchd, on 2026-12-06 (`TODO.md`).
+
+## D104 — The Slack connector is denied in settings, not removed from the synced plugins · 2026-12-01
+
+**Problem.** Two plugins synced from the claude.ai account, `engineering` and `productivity`
+(the `knowledge-work-plugins` catalog), each bundle a Slack MCP connector
+(`https://mcp.slack.com/mcp`). Its `authenticate` tools showed up in sessions. Pieter does not use
+Claude with Slack and asked (2026-12-01) to remove everything related to it.
+
+**Decision.** Deny both servers in `permissions.deny`, in the repo's `claude/settings.json` and in
+the live `~/.claude/settings.json`: `mcp__plugin_engineering_slack` and
+`mcp__plugin_productivity_slack`. A deny rule on a server name drops all of that server's tools
+from the session.
+
+Rejected:
+- **Editing the synced plugins' `.mcp.json`.** Claude Code owns that directory
+  (`~/.claude/plugins/synced/`) and rewrites it on the next sync.
+- **`syncClaudeAiPlugins: false`, or uninstalling the plugins.** Either one also drops the plugins'
+  skills and their other connectors, which were not asked about. Pieter can still turn the plugins
+  off on claude.ai.
+
+Left as they are, because they are not about using Claude in Slack:
+- the gate's `slack-token` secret pattern (`security/patterns.sh`), which catches leaked tokens;
+- the mention of Slack.app in `bin/weekly-disk-cleanup.sh`;
+- Slack.app itself.
+
+**Verified:** 2026-12-01. `jq '.permissions.deny[-2:]'` shows both entries in both files. Right
+after the edit, the session reported `mcp__plugin_engineering_slack__authenticate` and
+`__complete_authentication` as no longer available. `claude-config-check.py --quiet`: its only
+FAIL is the existing unlisted http hook `127.0.0.1:7777`, which this change did not touch.
+
+## D105 — `maintenance` opens with DO NOW advice: it prints commands and runs none · 2026-12-03
+
+**Problem.** `bin/maintenance` showed numbers (load, CPU, memory, swap, disk) but never said what
+to do about them. Pieter asked for it to open with actions that improve performance right away,
+memory and paging included. A run that day showed what the numbers hid:
+- Chrome held 9.4 GB across 98 processes, but the per-process top 5 showed only 1 GB of it;
+- swap was 7.6 GB and compressed memory 26% of RAM after 13 days up, while the kernel's pressure
+  level still read "normal".
+
+**Decision.**
+- A first section, `--- DO NOW ---`, with at most five lines. Each is `⚠` or `✗` with the advice,
+  plus an indented `$ command` when there is one to copy. Lines are ranked by roughly the MB the
+  action frees, with low disk and memory pressure first. A healthy Mac gets one `✓ Nothing to do`.
+- The script measures everything first, then prints. The sections after DO NOW read what was
+  already measured, so their output is unchanged.
+- Memory is added up per app: every process inside `X.app` counts for the outermost `X`. The OS's
+  own processes (`/System`, `/usr`, `/sbin`, `/bin`) are left out, because you cannot quit them.
+- The triggers and thresholds are named variables at the top of `bin/maintenance`. The table is
+  in `docs/maintenance.md` § Quick look.
+- The only new probe is `colima status` plus `docker ps -q`, both read-only.
+
+**Rejected.**
+- *A `--fix` flag that asks y/N for each action and runs the safe ones.* Pieter chose tell only.
+  Quitting an app or restarting can lose work, so it stays his call, and the script stays
+  read-only, as its test requires.
+- *Advising `sudo purge`.* D86 still holds: it needs a password, and macOS refills the memory
+  within minutes.
+- *`kill` or `pkill` commands.* The quit advice is `osascript … quit app`, which lets the app save
+  its state. Processes that are not apps get advice in words, with no command.
+- *Ranking single processes, as mem-report does.* That hid Chrome's 9.4 GB as a 1 GB row.
+
+**Cost.** Two more `ps` reads and one `colima status` (~0.2 s). A run still takes a few seconds,
+most of it `top`'s one-second sample.
+
+**Verified:** 2026-12-03.
+- `./scripts/test-bin.sh`: 315 passed, 0 failed. That includes 12 new DO NOW cases:
+  - a healthy Mac gets one ✓;
+  - per-app totals, with no paths and no OS processes;
+  - pressure halves the app limit;
+  - swap leads to a restart after ≥ 7 days up, or to quitting the biggest app;
+  - compressed ≥ 25% alone triggers the swap line;
+  - an idle Colima gets `colima stop`, a busy one nothing;
+  - an Ollama model gets `llm-unload-idle.sh`;
+  - a core hog is named;
+  - disk under 10 GB is ✗ and first;
+  - at most five lines;
+  - no action is run.
+- `shellcheck` is clean, and `/bin/bash -n` (3.2) parses it.
+- Real runs of `bin/maintenance --plain` and the drawn view on this Mac, shown above.

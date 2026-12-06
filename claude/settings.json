@@ -57,7 +57,9 @@
       "Read(~/Claude/**/debug.jsonl)",
       "Bash(git push --force:*)",
       "Bash(git push -f:*)",
-      "Bash(rm -rf /:*)"
+      "Bash(rm -rf /:*)",
+      "mcp__plugin_engineering_slack",
+      "mcp__plugin_productivity_slack"
     ]
   },
   "statusLine": {

@@ -4,6 +4,31 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-03 — `maintenance` opens with DO NOW performance advice (D105)
+
+**Asked:** the `maintenance` script should start with actionable recommendations that improve
+performance right away, such as memory and paging. Pieter chose *tell only*: commands are printed,
+never run.
+
+- `bin/maintenance` now measures first and prints second. A new first section, ⚡ DO NOW, gives up
+  to five ranked actions, each with a command to copy. They cover:
+  - per-app memory, with helpers counted toward their app: a normal `osascript` quit;
+  - idle Ollama models;
+  - an idle Colima;
+  - swap or compression: restart after 7+ days up, otherwise quit the biggest app;
+  - a process hogging a core;
+  - low disk;
+  - heat.
+
+  The later sections are unchanged. `bin/maint-pretty` gives the step its ⚡.
+- The first real run found Chrome at 9.4 GB across 98 processes, which the per-process list showed
+  as 1 GB. It also found 7.6 GB swap after 13 days up.
+- Tests: 12 new cases in `./test.sh bin` (315 passed). `coverage`, `shellcheck`, `maint`, `logs`
+  and `scan` pass. `docs` fails only on two existing live-vs-repo `CLAUDE.md` sync checks, which
+  this session did not touch (`TODO.md`).
+- Records: D105, CHANGELOG, `bin/README.md`, `docs/maintenance.md` § Quick look.
+- **Open:** not committed; that needs Pieter's OK (`TODO.md`).
+
 ## 2026-11-30 — First real canary runs: three `deploy` bugs fixed, run 4 all green, agent installed (D102, D103)
 
 **Asked:** run the canary once the audit is clear, then install the weekly job. Progress was

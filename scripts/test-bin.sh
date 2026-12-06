@@ -1557,8 +1557,23 @@ S
 cat > "$MTD/stub/ps" <<'S'
 #!/bin/sh
 # comm is the executable path; ps never puts arguments in it.
-printf ' 80.0 /Applications/Fake App.app/Contents/MacOS/Fake App\n 20.0 /usr/bin/worker\n'
+case "$2" in
+  rss*) # KB. "big": one app in two processes, 3.3 GB together; an OS process bigger still.
+    case "${STUB_RSS:-}" in
+      big) printf ' 2000000 /Applications/Big Browser.app/Contents/MacOS/Big Browser\n'
+           printf ' 1500000 /Applications/Big Browser.app/Contents/Frameworks/B.framework/Helpers/Big Browser Helper (Renderer).app/Contents/MacOS/Big Browser Helper (Renderer)\n'
+           printf ' 9000000 /System/Library/Fake/kernelthing\n' ;;
+      mid) printf ' 1700000 /Applications/Fake App.app/Contents/MacOS/Fake App\n' ;;
+      *)   printf ' 512000 /Applications/Fake App.app/Contents/MacOS/Fake App\n 4096 /usr/bin/worker\n' ;;
+    esac ;;
+  *) printf ' %s /Applications/Fake App.app/Contents/MacOS/Fake App\n 20.0 /usr/bin/worker\n' "${STUB_CPU_TOP:-80.0}" ;;
+esac
 S
+cat > "$MTD/stub/colima" <<'S'
+#!/bin/sh
+[ "$1" = status ] && [ "${STUB_COLIMA:-}" = running ]
+S
+printf '#!/bin/sh\n[ -n "${STUB_DOCKER_PS:-}" ] && echo "$STUB_DOCKER_PS"; exit 0\n' > "$MTD/stub/docker"
 cat > "$MTD/stub/pmset" <<'S'
 #!/bin/sh
 if [ "${STUB_THERM:-}" = none ]; then exit 0; elif [ -n "${STUB_THERM:-}" ]; then echo "$STUB_THERM"; else
@@ -1566,12 +1581,17 @@ echo "Note: No thermal warning level has been recorded"; echo "Note: No CPU powe
 S
 cat > "$MTD/stub/df" <<'S'
 #!/bin/sh
-echo "Filesystem Size Used Avail Capacity Mounted"; echo "/dev/disk1 100Gi 75Gi 25Gi 75% /"
+echo "Filesystem Size Used Avail Capacity Mounted"; echo "/dev/disk1 100Gi 75Gi ${STUB_AVAIL:-25Gi} 75% /"
 S
-printf '#!/bin/sh\necho " 9:00  up 3 days,  2:00, 2 users, load averages: 2.00 1.50 1.00"\n' > "$MTD/stub/uptime"
-printf '#!/bin/sh\necho "--- Memory ---"\necho "Pressure:   normal (60%% free)"\necho "Memory: normal, swap 0 MB"\n' > "$MTD/mem"
+printf '#!/bin/sh\necho " 9:00  up ${STUB_UPDAYS:-3} days,  2:00, 2 users, load averages: 2.00 1.50 1.00"\n' > "$MTD/stub/uptime"
+cat > "$MTD/mem" <<'S'
+#!/bin/sh
+echo "--- Memory ---"; echo "Pressure:   normal (60% free)"; echo "Total:      32768 MB"
+echo "Compressed: ${STUB_COMP:-1000} MB"; echo "Swap used:  ${STUB_SWAP:-0} MB"
+echo "Memory: ${STUB_LEVEL:-normal}, swap ${STUB_SWAP:-0} MB"
+S
 printf '#!/bin/sh\necho "Maintenance: cleanup 1d ago, Self-check OK · ⚠ audit 0d ago: 3 FAIL"\necho "  ✗ secret file: /fake/home/private-key.pem"\n' > "$MTD/status"
-printf '#!/bin/sh\necho "LLM: no model loaded"\n' > "$MTD/llm"
+printf '#!/bin/sh\necho "${STUB_LLM:-LLM: no model loaded}"\n' > "$MTD/llm"
 chmod +x "$MTD/stub/"* "$MTD/mem" "$MTD/status" "$MTD/llm"
 mt() { HOME="$MTD/home" PATH="$MTD/stub:/usr/bin:/bin" MEM_REPORT_BIN="$MTD/mem" STATUS_BIN="$MTD/status" \
   LLM_UNLOAD_BIN="$MTD/llm" MAINT_PRETTY_DF_KB="1000 250" "$MT" "$@" > "$OUT" 2>&1; }
@@ -1588,19 +1608,19 @@ mt; rc=$?
   || fail "privacy: $(grep -E 'Fake|finding|key' "$OUT" | tr '\n' '|')"
 n_mt="$(grep -cE '^echo "--- ' "$MT")"
 MAINT_PRETTY=1 NO_COLOR=1 mt
-grep -q "^▶ \[1/$n_mt\] UPTIME & LOAD" "$OUT" && grep -q "^▶ \[$n_mt/$n_mt\] SCHEDULED JOBS" "$OUT" \
+grep -q "^▶ \[1/$n_mt\] DO NOW" "$OUT" && grep -q "^▶ \[2/$n_mt\] UPTIME & LOAD" "$OUT" && grep -q "^▶ \[$n_mt/$n_mt\] SCHEDULED JOBS" "$OUT" \
   && grep -q '^  Load        ✓ 2.00  ████░░░░░░░░░░░░░░░░  20% of the cores$' "$OUT" \
   && grep -q '^  CPU         ✓ 15%  ███░░░░░░░░░░░░░░░░░  (user 10%, sys 5%)$' "$OUT" \
   && grep -q '^  Thermal     ✓ normal$' "$OUT" && grep -q '^     80.0%  ████████████████████  Fake App$' "$OUT" \
-  && grep -qE '^  ⚠ SCHEDULED JOBS ' "$OUT" && grep -qE '^  ✓ 6 +⚠ 1 +▷ 0 +✗ 0 · ' "$OUT" && ! grep -q "$ESC" "$OUT" \
-  && pass "drawn: [1/$n_mt]…[$n_mt/$n_mt], load/CPU/thermal bars with ✓, a ⚠ job line marks its step ⚠ in the summary" \
+  && grep -qE '^  ⚠ SCHEDULED JOBS ' "$OUT" && grep -qE '^  ✓ 6 +⚠ 2 +▷ 0 +✗ 0 · ' "$OUT" && ! grep -q "$ESC" "$OUT" \
+  && pass "drawn: [1/$n_mt]…[$n_mt/$n_mt], load/CPU/thermal bars with ✓, a ⚠ job line and a ⚠ DO NOW line mark their steps ⚠" \
   || fail "drawn report: $(grep -E '^▶|Load|CPU|Thermal|✓ [0-9]' "$OUT" | tr '\n' '|')"
 STUB_LOAD="15.00 9.00 8.00" STUB_IDLE="25.00" STUB_THERM="CPU_Speed_Limit = 60" MAINT_PRETTY=1 NO_COLOR=1 mt
 grep -q '^  Load        ⚠ 15.00 ' "$OUT" && grep -q '^  CPU         ⚠ 75% ' "$OUT" && grep -q '^  Thermal     ⚠ CPU_Speed_Limit = 60$' "$OUT" \
   && pass "warn band: load ≤ 2× the cores, CPU 70–89%, any thermal note → ⚠" \
   || fail "warn band: $(grep -E 'Load|CPU |Thermal' "$OUT" | tr '\n' '|')"
 STUB_LOAD="25.00 9.00 8.00" STUB_IDLE="5.00" MAINT_PRETTY=1 NO_COLOR=1 mt
-grep -q '^  Load        ✗ 25.00 ' "$OUT" && grep -q '^  CPU         ✗ 95% ' "$OUT" && grep -qE '^  ✓ [0-9]+ +⚠ 1 +▷ 0 +✗ 2 · ' "$OUT" \
+grep -q '^  Load        ✗ 25.00 ' "$OUT" && grep -q '^  CPU         ✗ 95% ' "$OUT" && grep -qE '^  ✓ [0-9]+ +⚠ 2 +▷ 0 +✗ 2 · ' "$OUT" \
   && pass "fail band: load > 2× the cores, CPU ≥ 90% → ✗, and the steps count as failed" \
   || fail "fail band: $(grep -E 'Load|CPU |✓ [0-9]' "$OUT" | tr '\n' '|')"
 STUB_THERM=none HOME="$MTD/home" PATH="$MTD/stub:/usr/bin:/bin" MEM_REPORT_BIN="$MTD/none" STATUS_BIN="$MTD/status" LLM_UNLOAD_BIN="$MTD/llm" \
@@ -1615,6 +1635,55 @@ mt --bogus; rc=$?
 ! grep -qE '^(rm|mv|kill|purge|sudo|launchctl|curl) |>> *"?\$' "$MT" \
   && pass "read-only: no rm/mv/kill/purge/sudo/launchctl/curl and no log append in bin/maintenance" \
   || fail "bin/maintenance has a writing command"
+
+header "maintenance: DO NOW, the first section (stubs on PATH; D105)"
+
+# The lines of the DO NOW section only.
+donow() { sed -n '/^--- DO NOW ---$/,/^--- /p' "$OUT" | sed '1d;$d'; }
+STUB_CPU_TOP=10.0 mt
+[ "$(sed -n 2p "$OUT")" = "--- DO NOW ---" ] && [ "$(donow)" = "  ✓ Nothing to do — memory, CPU, disk and heat are fine" ] \
+  && pass "DO NOW comes first; a healthy Mac gets one ✓ line" || fail "healthy DO NOW: $(donow | tr '\n' '|')"
+STUB_CPU_TOP=10.0 STUB_RSS=big mt
+donow | grep -qx '  ⚠ Big Browser holds 3.3 GB in 2 processes — close tabs or windows, or quit it:' \
+  && donow | grep -qxF "      \$ osascript -e 'quit app \"Big Browser\"'" \
+  && ! grep -q '/Applications' "$OUT" && ! donow | grep -q kernelthing \
+  && pass "an app's processes are added up (helpers count for the app), with a gentle quit; OS processes and paths left out" \
+  || fail "big app: $(donow | tr '\n' '|')"
+STUB_CPU_TOP=10.0 STUB_LEVEL=warn STUB_RSS=mid mt
+donow | grep -qx '  ✗ Fake App holds 1.6 GB in 1 processes — close tabs or windows, or quit it:' \
+  && pass "under memory pressure the app limit halves and the line is ✗" || fail "pressure: $(donow | tr '\n' '|')"
+STUB_CPU_TOP=10.0 STUB_SWAP=9000 STUB_UPDAYS=13 mt
+donow | grep -q '^  ✗ Swap 8.8 GB, compressed 3% of RAM, up 13 days — restart when convenient' \
+  && pass "heavy swap after ≥ 7 days up → restart, ✗ from 8 GB" || fail "swap restart: $(donow | tr '\n' '|')"
+STUB_CPU_TOP=10.0 STUB_SWAP=5000 STUB_RSS=big mt
+donow | grep -qx '  ⚠ Swap 4.9 GB, compressed 3% of RAM — it drains as apps quit; the biggest is Big Browser:' \
+  && pass "swap on a fresh boot → quit the biggest app" || fail "swap quit: $(donow | tr '\n' '|')"
+STUB_CPU_TOP=10.0 STUB_COMP=9000 mt
+donow | grep -q '^  ⚠ Swap 0.0 GB, compressed 27% of RAM' \
+  && pass "compressed ≥ 25% of RAM alone triggers the swap line" || fail "compressed: $(donow | tr '\n' '|')"
+STUB_CPU_TOP=10.0 STUB_COLIMA=running mt; a="$(donow)"
+STUB_CPU_TOP=10.0 STUB_COLIMA=running STUB_DOCKER_PS=abc123 mt; b="$(donow)"
+printf '%s\n' "$a" | grep -qxF '      $ colima stop' && ! printf '%s\n' "$b" | grep -q colima \
+  && pass "Colima running with no container → colima stop; with one running, nothing" || fail "colima: $a | $b"
+STUB_LLM="LLM: would unload 1 of 1, 17.2 GB" mt
+[ "$(donow | head -1)" = "  ⚠ Ollama holds 17.2 GB in idle models — unload them:" ] && donow | grep -qxF '      $ llm-unload-idle.sh' \
+  && pass "loaded Ollama models → llm-unload-idle.sh, ranked by the GB it frees (above a busy process)" \
+  || fail "llm: $(donow | tr '\n' '|')"
+mt
+donow | grep -qx '  ⚠ Fake App at 80% of a core — quit it if you are not using it' \
+  && pass "a process at ≥ 80% of one core is named" || fail "cpu hog: $(donow | tr '\n' '|')"
+STUB_AVAIL=8Gi STUB_LLM="LLM: would unload 1 of 1, 17.2 GB" mt
+donow | head -1 | grep -q '^  ✗ Only 8Gi free — low disk slows swap' && donow | grep -qxF '      $ weekly-disk-cleanup.sh --dry-run' \
+  && pass "free disk < 10 GB → ✗ cleanup, ranked first" || fail "disk: $(donow | tr '\n' '|')"
+STUB_AVAIL=15Gi STUB_LLM="LLM: would unload 1 of 1, 17.2 GB" STUB_RSS=big STUB_SWAP=9000 STUB_UPDAYS=13 STUB_COLIMA=running \
+  STUB_THERM="CPU_Speed_Limit = 60" mt
+n="$(donow | grep -c '^  [⚠✗] ')"
+[ "$n" = 5 ] && pass "at most 5 actions, even when 7 apply" || fail "max 5: $n | $(donow | tr '\n' '|')"
+MT_CODE="$(grep -vE '^[[:space:]]*#' "$MT")"
+! printf '%s\n' "$MT_CODE" | grep -qE '^[[:space:]]*(osascript|colima|docker|llm-unload-idle|weekly-disk-cleanup)[[:space:]]' \
+  && grep -q 'colima status' "$MT" && ! printf '%s\n' "$MT_CODE" | grep -qE 'colima (stop|start|delete)[^"]*$' \
+  && pass "DO NOW only prints its commands; the only probes are colima status and docker ps" \
+  || fail "bin/maintenance runs an action"
 
 header "maintenance-status (fixture logs, stub launchctl)"
 
