@@ -39,11 +39,17 @@ node-express) · rn-supabase: Expo QR code, `w` for web.
   `template-ci-canary` repo (`--dry-run` pushes nothing). Run it after changing a template (D79).
 - **Version drift:** `~/dev/dotfiles/scripts/template-versions.py` (check; `--apply` bumps behind each
   template's own tests, majors included). Held versions and why: `templates/VERSION_HOLDS.tsv`. The weekly
-  security audit runs the check (section 8). Run `--apply` under the `.nvmrc` Node (`docs/maintenance.md`).
-- Scaffold by copying the directory; don't change dependency versions until `./init.sh` succeeds.
-  **`rn-supabase` is its own git repo** (private `rn-supabase-template`): create a new app with
-  `templates/rn-supabase/scripts/scaffold.sh <app-dir>` (copies without `.git`, `node_modules`, env
-  files or local Supabase state; a plain copy that keeps `.git` is refused by its `init.sh`).
+  security audit runs the check (section 8), which also WARNs on a template repo with uncommitted or
+  unpushed work. Run `--apply` under the `.nvmrc` Node (`docs/maintenance.md`). py-fastapi/production-ready
+  with a native Postgres on 5432: prefix `POSTGRES_PORT=55432 DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:55432/fastapi_app`.
+- **Every curated template is its own private GitHub template repo** (`templates/DECISIONS.md` W5):
+  `template-py-fastapi-{minimal,production}`, `template-ts-web-{minimal,production}`,
+  `template-node-express-{minimal,production}`, `template-vercel-stack`, `rn-supabase-template`. Start a
+  project with `gh repo create <name> --private --template pieteradejong/<repo>` (or "Use this
+  template"), or copy the directory **without `.git`**. Don't change dependency versions until
+  `./init.sh` succeeds. For rn-supabase use `templates/rn-supabase/scripts/scaffold.sh <app-dir>`: it copies
+  without `.git`, `node_modules`, env files or local Supabase state, and its `init.sh` refuses a plain
+  copy that keeps `.git`. A change to a template is committed and pushed in its own repo (the `ship` skill).
 - **node-express/production-ready** needs a running Docker daemon for anything that touches the
   database (`colima start`, then `docker compose up -d db redis` and `./run.sh migrate`); its unit
   and supertest tests run without one. Repaired 2026-10-17 (`templates/AUDIT_2026-10-17.md`).
@@ -51,4 +57,5 @@ node-express) · rn-supabase: Expo QR code, `w` for web.
   `rn-supabase-legacy/` and the `base-app` / `base-api` / `framework-base` subdirs are separate
   repos with their own remotes, several with uncommitted work. Don't scaffold from them and don't
   include them in sweeps over `templates/`. Per-directory state: `templates/INVENTORY.md`.
-  `templates/` itself is not a git repo; of the curated templates only `rn-supabase` is one.
+  `templates/` itself is not a git repo, so its shared `*.md` files are disk-only; each curated template is one.
+

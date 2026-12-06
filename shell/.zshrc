@@ -36,7 +36,7 @@ alias mongod-stop='brew services stop mongodb-community'
 # General aliases
 alias src=source
 # alias brewnew='brew update && brew upgrade && brew cleanup && brew doctor'
-alias brewnew='brew update && brew upgrade && brew cleanup --prune=all && brew autoremove && brew doctor'
+# alias brewnew='brew update && brew upgrade && brew cleanup --prune=all && brew autoremove && brew doctor'
 alias pip='pip3'
 alias pipupgrade="pip list --outdated | grep -Ev \"Package|^-\" | awk '{print $1}'| while IFS= read -r line ; do pip3 install \"$line\" -U ; done"
 alias ls='ls -lah --color=auto'
@@ -46,11 +46,20 @@ alias zsrc='source ~/.zshrc'
 alias dev='cd $PERSONAL_HOME_DIR/dev'
 alias proj='cd $PERSONAL_HOME_DIR/dev/projects'
 alias kaggle='$PERSONAL_HOME_DIR/dev/kaggle'
-alias notes='subl $PERSONAL_HOME_DIR/notes'
+# notes: ~/.local/bin/notes (semantic search; no args opens the folder in Sublime)
 alias todos='subl $PERSONAL_HOME_DIR/notes/todos.txt'
 alias csprimer='cd $PERSONAL_HOME_DIR/dev/projects/csprimer'
 alias cards='cd $PERSONAL_HOME_DIR/dev/projects/pytestbook/code && source ../venv/bin/activate'
 
+
+# ~/.zshrc
+brewnew() {
+  brew update &&
+    HOMEBREW_NO_ASK=1 brew upgrade &&
+    brew cleanup --prune=all &&
+    brew autoremove
+  brew doctor   # warnings shouldn't mask whether the upgrade succeeded
+}
 
 # Functions
 function emailcopy() {
@@ -63,12 +72,15 @@ function githubcopy() {
   echo "GitHub profile URL copied to clipboard."
 }
 
+# (archived) 2026-09-24: SiteGround was cancelled and deploy.sh deleted; the site
+# now deploys to Vercel on every push to main (see astropieter/DEPLOYMENT.md).
+# Kept for reference only -- running it fails, as deploy.sh no longer exists.
 # Thin wrapper around the project's deploy.sh -- the single deploy
 # implementation (config validation, build gate, rsync exit-code check).
 # Do not reimplement rsync here: a previous standalone version omitted the
 # trailing slash on the source path and would have relocated the whole site
 # into public_html/dist/ under `rsync --delete`.
-function astrosync() {
+function astrosync_archived() {
   ( cd "$ASTRO_PROJECT_HOMEDIR" && ./deploy.sh )
 }
 
@@ -392,3 +404,5 @@ autoload -Uz add-zsh-hook && add-zsh-hook precmd _maint_status_once
 
 # Added by cua-driver-rs installer — see https://github.com/trycua/cua
 export PATH="$HOME/.local/bin:$PATH"
+# Added by Kiro CLI
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="${PATH:+$PATH:}$HOME/.local/bin" ;; esac

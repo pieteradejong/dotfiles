@@ -4,6 +4,24 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-06 — `.zshrc` on GitHub: checked, synced, committed
+
+**Asked:** find `~/.zshrc` and the maintenance scripts, then say whether they are safe to commit to GitHub and safe to push.
+
+- `~/.zshrc` is backed up as `shell/.zshrc` in this public repo. Its secrets are in the gitignored `~/.zshrc.secret`.
+  gitleaks found nothing in the live file or in the uncommitted changes, and `security/gate.sh scan-tree` exited 0.
+  `github-security-sweep.sh --check` exited 0 (115 ok, 0 need changes).
+- The repo copy was 20 lines behind. Only `shell/.zshrc` was copied, not a full `sync-dotfiles.sh backup`, which would
+  also rewrite the Brewfile, editor settings and the private repo. `cmp` shows identical bytes.
+- `./test.sh`: every suite passed except `docs`, which failed on two CLAUDE.md sync checks. Pieter chose to copy the live
+  `~/dev/templates/CLAUDE.md` into the repo and to remove the `## File identity` section from the live
+  `~/.claude/CLAUDE.md`, because its `same` helper (`lib/same.sh`, D97) doesn't exist. `./test.sh docs` now passes 12/12.
+- Commits, split by hunk at Pieter's choice: D104+D105 (other sessions' work, in the approved plan), then this
+  sync. D106 and the 2026-12-06 changelog-rule hunks are left uncommitted for their own sessions.
+- **Open:** the push waits for Pieter's OK. The 2026-11-30 audit has 7 new FAILs, all in other repos: gitleaks
+  history in `config` and `CustomTwitterClient`, and red CI in `edgeapp` and `Google-Drive-Manager`. Building `same`
+  and restoring the section is in `TODO.md`.
+
 ## 2026-12-03 — `maintenance` opens with DO NOW performance advice (D105)
 
 **Asked:** the `maintenance` script should start with actionable recommendations that improve
