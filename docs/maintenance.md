@@ -727,7 +727,6 @@ would make the Mac faster right away, the biggest gain first, each with a comman
   ✓ 6   ⚠ 2   ▷ 0   ✗ 0 · 5s
 ```
 
-- **Thresholds**, set at the top of `bin/maint-pretty`:
 - **What DO NOW looks for.** The thresholds are at the top of `bin/maintenance`. Lines are ranked
   by roughly how much memory the action frees. Low disk and memory pressure go first.
 
@@ -744,6 +743,7 @@ would make the Mac faster right away, the biggest gain first, each with a comman
   When nothing triggers, DO NOW is one `✓ Nothing to do` line. It never runs its commands, and
   it never advises `sudo purge` ([D86](design-decisions.md#d86--cleanup-runs-write-markdown-reports-ram-is-reported-not-purged--2026-11-21)).
 
+- **Thresholds**, set at the top of `bin/maint-pretty`:
   - load: ✓ up to the core count, ⚠ up to twice that, ✗ above;
   - CPU: ✓ below 70%, ⚠ below 90%, ✗ from 90%;
   - memory pressure: the kernel's own level;
