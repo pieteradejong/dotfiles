@@ -637,6 +637,126 @@ class ModelsUnitTest(unittest.TestCase):
         self.assertIsNone(self.m._until("garbage", ref))
 
 
+class CloudTest(ServerBase):
+    """Cloud storage health checks (the Cloud section on the Home page)."""
+
+    def setUp(self):
+        Base.setUp(self)
+        (self.t / "bin" / "rclone").write_text("""#!/bin/sh
+case "$1" in
+    listremotes) printf "gdrive:\\nonedrive:\\nmessages-crypt:\\n" ;;
+    lsd)
+        case "$2" in
+            gdrive:*) exit 0 ;;
+            onedrive:*) echo "ERROR: access denied" >&2; exit 1 ;;
+            messages-crypt:*) exit 0 ;;
+            b2backup:*) echo "ERROR: no such remote" >&2; exit 1 ;;
+        esac ;;
+esac
+""")
+        (self.t / "bin" / "rclone").chmod(0o755)
+        (self.t / "bin" / "aws").write_text("""#!/bin/sh
+case "$4" in
+    pieterdejong-media-archive) echo "AccessDenied" >&2; exit 1 ;;
+    *) exit 0 ;;
+esac
+""")
+        (self.t / "bin" / "aws").chmod(0o755)
+        self.env["CLOUD_RCLONE"] = str(self.t / "bin" / "rclone")
+        self.env["CLOUD_AWS"] = str(self.t / "bin" / "aws")
+        self.env["CLOUD_REMOTES"] = "gdrive,onedrive,b2backup"
+        self.env["CLOUD_S3_BUCKETS"] = "pieterdejong-media-archive"
+        self.env["CLOUD_CHECK_TTL"] = "1"
+        self.start()
+
+    def test_home_shows_cloud_section(self):
+        _, body = self.get("/")
+        self.assertIn('☁️ Cloud', body)
+        self.assertIn('☁️ Cloud storage', body)
+        self.assertIn('gdrive', body)
+        self.assertIn('onedrive', body)
+        self.assertIn('pieterdejong-media-archive (S3)', body)
+        self.assertNotIn(EVIL, body)
+
+    def test_cloud_tile_shows_failing(self):
+        _, body = self.get("/")
+        self.assertIn('failing', body)
+        self.assertIn('🔴', body)
+
+    def test_api_cloud(self):
+        r, body = self.get("/api/cloud")
+        self.assertEqual(r.status, 200)
+        self.assertEqual(r.getheader("Content-Type"), "application/json")
+        d = json.loads(body)
+        self.assertIn("services", d)
+        self.assertIn("totals", d)
+        by_name = {s["name"]: s for s in d["services"]}
+        self.assertEqual(by_name["gdrive"]["status"], "ok")
+        self.assertEqual(by_name["onedrive"]["status"], "failing")
+        self.assertIn("access denied", by_name["onedrive"]["reason"])
+        self.assertEqual(by_name["b2backup"]["status"], "not_configured")
+        self.assertEqual(by_name["pieterdejong-media-archive"]["status"], "failing")
+        self.assertEqual(by_name["pieterdejong-media-archive"]["type"], "s3")
+
+    def test_summary_includes_cloud(self):
+        _, body = self.get("/api/summary")
+        s = json.loads(body)
+        self.assertIn("cloud", s)
+        self.assertGreater(s["cloud"]["failing"], 0)
+        cloud_needs = [n for n in s["needs"] if "onedrive" in n["text"].lower() or "s3" in n["text"].lower()]
+        self.assertGreater(len(cloud_needs), 0)
+
+    def test_needs_you_shows_failing_cloud(self):
+        _, body = self.get("/")
+        self.assertIn("Needs you", body)
+        self.assertIn("onedrive", body.lower())
+
+
+class CloudUnitTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("cr_cloud_t", HERE / "cloud.py")
+        cls.m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.m)
+
+    def test_needs_returns_failing_items(self):
+        d = {"services": [
+            {"name": "gdrive", "type": "rclone", "status": "ok", "reason": "connected"},
+            {"name": "s3bucket", "type": "s3", "status": "failing", "reason": "access denied"},
+            {"name": "b2", "type": "rclone", "status": "not_configured", "reason": "not found"},
+        ]}
+        needs = self.m.needs(d)
+        self.assertEqual(len(needs), 1)
+        self.assertIn("s3bucket", needs[0])
+        self.assertIn("access denied", needs[0])
+        self.assertIn("🔴", needs[0])
+
+    def test_summary_format(self):
+        d = {"totals": {"ok": 2, "failing": 1, "not_configured": 1, "total": 4}}
+        s = self.m.summary(d)
+        self.assertIn("1 failing", s)
+        self.assertIn("2 ok", s)
+
+        d2 = {"totals": {"ok": 3, "failing": 0, "not_configured": 0, "total": 3}}
+        s2 = self.m.summary(d2)
+        self.assertIn("3 ok", s2)
+        self.assertNotIn("failing", s2)
+
+    def test_cache_respects_ttl(self):
+        self.m._cache.update(t=0.0, data=None)
+        old_ttl = self.m.TTL
+        try:
+            self.m.TTL = 0
+            os.environ["CLOUD_REMOTES"] = ""
+            os.environ["CLOUD_S3_BUCKETS"] = ""
+            d1 = self.m.collect()
+            self.assertEqual(d1["totals"]["total"], 0)
+        finally:
+            self.m.TTL = old_ttl
+            del os.environ["CLOUD_REMOTES"]
+            del os.environ["CLOUD_S3_BUCKETS"]
+
+
 class CliTest(Base):
     def test_print_url_and_bad_token_file(self):
         tf = self.t / "cfg" / "token"
