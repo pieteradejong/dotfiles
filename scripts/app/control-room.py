@@ -51,6 +51,7 @@ def _load(name, path):
 
 A = _load("cr_agents", HERE / "agents.py")  # the agent collectors and the Agents tab
 M = _load("cr_models", HERE / "models.py")  # the local models (Models tab)
+C = _load("cr_cloud", HERE / "cloud.py")    # cloud storage health checks
 MA, DR = A.MA, A.DR                          # maintenance pages and handler; the daily report
 NA = MA.load("notes_app", "notes-app.py")    # load_token (D81)
 E = html.escape
@@ -113,7 +114,7 @@ def launchd_rows(agents, inv, day):
     return rows
 
 
-def summary(agents, inv, day, aud, models=None):
+def summary(agents, inv, day, aud, models=None, cloud=None):
     c = agents["counts"]
     ours = [a for a in agents["agents"] if a["kind"] == "Our agent"]
     claude = [a for a in agents["agents"] if a["kind"] == "Claude session"]
@@ -129,6 +130,8 @@ def summary(agents, inv, day, aud, models=None):
             needs.append({"tab": "/launchd", "text": f"🟡 {r['label']}: {', '.join(r['flags'])}"})
     for x in M.needs(models) if models else []:
         needs.append({"tab": "/models", "text": x})
+    for x in C.needs(cloud) if cloud else []:
+        needs.append({"tab": "/", "text": x})
     for x in (day or {}).get("needs_action", []):
         needs.append({"tab": "/maintenance", "text": f"🧰 {x}"})
     return {
@@ -145,6 +148,7 @@ def summary(agents, inv, day, aud, models=None):
                         "backups_bad": day["counts"].get("backups_bad") if day else None,
                         "audit": aud},
         "models": dict(models["totals"], up=models["ollama"]["up"]) if models else None,
+        "cloud": cloud["totals"] if cloud else None,
         "counts": c, "needs": needs,
     }
 
@@ -189,7 +193,7 @@ def count(n, word):
     return f"<span><b>{E(str(n))}</b> {E(word)}</span>"
 
 
-def home(s):
+def home(s, cloud=None):
     ag, ld, mt = s["agents"], s["launchd"], s["maintenance"]
     aud = mt["audit"]
     m_big = (count(mt["to_act_on"], "to act on") + count(mt["jobs_bad"], "jobs failed or missing")
@@ -202,15 +206,38 @@ def home(s):
         f'{count(ld["failed"], "🔴 failed")}{count(ld["not_loaded"], "⚫ not loaded")}</div>'
         f'<div class="sub">{ld["ours"]} of ours · {ld["flagged"]} of {ld["plists"]} plists flagged</div></a>'
         + models_tile(s.get("models"))
+        + cloud_tile(s.get("cloud"))
         + f'<a class="tile" href="/maintenance"><h2>🧰 Maintenance</h2><div class="big">{m_big}</div>'
         f'<div class="sub">daily report {E(mt["date"] or "—")}'
         + (f' · audit {E(aud["ran"])}: {E(aud["result"])}' if aud else "") + "</div></a>")
     needs = "".join(f'<li><a href="{E(n["tab"])}">{A.brk(n["text"])}</a></li>' for n in s["needs"])
+    cloud_section = cloud_health_section(cloud) if cloud else ""
     body = (f'<h1>Control room</h1><p class="muted">as of {E(s["generated"].replace("T", " "))} · local, read-only (D100)</p>'
             f'<div class="tiles3">{tiles}</div>'
             f'<h2 class="sec">Needs you ({len(s["needs"])})</h2>'
-            + (f'<ul class="needs">{needs}</ul>' if needs else '<p class="muted">🟢 Nothing needs you.</p>'))
+            + (f'<ul class="needs">{needs}</ul>' if needs else '<p class="muted">🟢 Nothing needs you.</p>')
+            + cloud_section)
     return shell("Home", "home", body)
+
+
+def cloud_health_section(cloud):
+    if not cloud or not cloud.get("services"):
+        return ""
+    rows = []
+    for s in cloud["services"]:
+        status_class = {"ok": "s-running", "failing": "s-failed", "not_configured": "s-not-loaded"}.get(s["status"], "")
+        emoji = {"ok": "🟢", "failing": "🔴", "not_configured": "⚪"}.get(s["status"], "")
+        label = {"ok": "ok", "failing": "failing", "not_configured": "not configured"}.get(s["status"], s["status"])
+        chip = f'<span class="st {status_class}">{emoji} {E(label)}</span>'
+        name = f'{E(s["name"])} (S3)' if s["type"] == "s3" else E(s["name"])
+        checked = s.get("checked_at", "").replace("T", " ")[:19] if s.get("checked_at") else "—"
+        ms = f'{s["response_ms"]} ms' if s.get("response_ms") else "—"
+        rows.append(f'<tr><td class="n">{name}</td><td>{chip}</td><td class="w">{E(s["reason"])}</td>'
+                    f'<td>{E(checked)}</td><td>{ms}</td></tr>')
+    head = "<tr><th>Service</th><th>Status</th><th>Reason</th><th>Checked</th><th>Response</th></tr>"
+    return (f'<h2 class="sec" id="cloud">☁️ Cloud storage ({len(cloud["services"])})</h2>'
+            f'<p class="muted">rclone and S3 health checks (cached {C.TTL}s) · configure with CLOUD_REMOTES / CLOUD_S3_BUCKETS</p>'
+            f'<div class="tbl"><table class="ld">{head}{"".join(rows)}</table></div>')
 
 
 def gb(x):
@@ -247,6 +274,20 @@ def models_tile(m):
                + count(m["missing"], "🟡 lineup gaps"))
     return (f'<a class="tile" href="/models"><h2>🧠 Models</h2><div class="big">{big}</div>'
             f'<div class="sub">Ollama {gb(m["installed_gb"])} · Hugging Face cache {m["hf"]} repos, {gb(m["hf_gb"])}</div></a>')
+
+
+def cloud_tile(c):
+    if c is None:
+        return ""
+    t = c
+    if t["failing"]:
+        big = count(t["failing"], "🔴 failing") + count(t["ok"], "🟢 ok")
+    elif t["ok"]:
+        big = count(t["ok"], "🟢 ok") + count(t["not_configured"], "⚪ not configured")
+    else:
+        big = count(t["not_configured"], "⚪ not configured")
+    sub = f'{t["total"]} service(s) checked'
+    return f'<a class="tile" href="#cloud"><h2>☁️ Cloud</h2><div class="big">{big}</div><div class="sub">{sub}</div></a>'
 
 
 def models_page(d):
@@ -344,10 +385,13 @@ class ControlRoom(MA.App):
         try:
             if path in ("/", "/api/summary"):
                 agents = A.collect()
-                s = summary(agents, inventory(), latest_day(cfg["reports"]), audit(), M.collect(A.now()))
+                cloud = C.collect()
+                s = summary(agents, inventory(), latest_day(cfg["reports"]), audit(), M.collect(A.now()), cloud)
                 if path == "/":
-                    return self.send(200, home(s))
+                    return self.send(200, home(s, cloud))
                 return self.send(200, json.dumps(s), "application/json")
+            if path == "/api/cloud":
+                return self.send(200, json.dumps(C.collect()), "application/json")
             if path == "/agents":
                 return self.send(200, A.page(A.collect(), MA.nav("agents")))
             if path == "/api/agents":

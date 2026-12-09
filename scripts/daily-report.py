@@ -821,14 +821,27 @@ def counts(d):
             "session_logs": len(d["sessions"]["logs"])}
 
 
+def cloud_summary():
+    """One-line cloud health summary (optional): runs the checks now, never fails."""
+    try:
+        spec = importlib.util.spec_from_file_location("cloud", REPO / "scripts" / "app" / "cloud.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.summary(mod.collect())
+    except Exception:
+        return ""
+
+
 def summary(d):
     c = d["counts"]
     head = f"{c['needs_action']} to act on" if c["needs_action"] else "nothing to act on"
+    cloud = cloud_summary()
     return (f"{head} · jobs {c['jobs_ok']} ok, {c['jobs_bad']} failed/missing · "
             f"launchd {c.get('launchd', 0)} jobs, {c.get('launchd_flagged', 0)} flagged · "
             f"backups {c.get('backups_ok', 0)} ok, {c.get('backups_bad', 0)} failed/stale · "
             f"{c['decisions']} decisions, {c['todo_ticked']} TODO ticked, {c['todo_opened']} opened · "
-            f"{c['commits']} commits · {c['claude_sessions']} Claude sessions")
+            f"{c['commits']} commits · {c['claude_sessions']} Claude sessions"
+            + (f" · {cloud}" if cloud else ""))
 
 
 # --- markdown ---------------------------------------------------------------------------------
