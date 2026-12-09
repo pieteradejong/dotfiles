@@ -241,7 +241,8 @@ backed up by git** — give it an explicit backup ([backups](backups.md)).
 ## Changelog
 
 Every repo whose behaviour someone can notice keeps a `CHANGELOG.md` in
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) shape. A behaviour-relevant change — a
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) shape. A repo that has none gets one, with an
+`[Unreleased]` heading, the first time a session changes it. A behaviour-relevant change — a
 command, flag, output, schedule, check or default that a user or a scheduled job can see — gets
 one line under `[Unreleased]` in the same session, under `Added`, `Changed`, `Fixed` or
 `Removed`, naming the decision entry when there is one. Skipped: formatting, typos, pure

@@ -58,7 +58,7 @@ scripts/
 |---|---|---|---|---|
 | [`dev-audit.sh`](dev-audit.sh) (`dotaudit`) | bash | audit every git repo under `~/dev`: git hygiene, policy, privacy, disk, gate, launchd, and (D87) deps, deploy, quality | read-only | `test-dev-audit.sh` |
 | [`audit/`](audit/) | bash | `dev-audit.sh`'s modules (`10-`…`90-*.sh`), shared `lib.sh`, and `render-report.sh` (TSV → markdown) | sourced / read-only | via `test-dev-audit.sh` |
-| [`github-security-sweep.sh`](github-security-sweep.sh) | bash | GitHub-side protection on every owned repo | dry run · `--check` · `--apply` | `test-security-tools.sh` |
+| [`github-security-sweep.sh`](github-security-sweep.sh) | bash | GitHub-side protection on every owned repo: secret scanning, Dependabot alerts, CodeQL default setup, private vulnerability reporting, token default, `baseline-main` ruleset (D106) | dry run · `--check` · `--apply` · `--only` · `--pushed-since` | `test-security-tools.sh` |
 | [`containers-doctor.sh`](containers-doctor.sh) | bash | check that containers run the way [`docs/containers.md`](../docs/containers.md) says | read-only | `test-containers-doctor.sh` |
 | [`security-audit.sh`](security-audit.sh) | bash | **composer**: the weekly audit — calls the gate, `dev-audit.sh`, `github-security-sweep.sh`, `template-versions.py --summary`, `model-versions.py --summary`, `hf-models.sh --summary`, `latest-deps.py --summary`, `ci-status.py --summary`, then adds its own checks | read-only | `test-security-tools.sh` |
 | [`audit-dashboard.py`](audit-dashboard.py) | python | render one local HTML dashboard from the audit reports, findings TSVs and the cleanup log; `security-audit.sh` calls it last | writes only `audit-reports/dashboard.html` | `test-security-tools.sh` |

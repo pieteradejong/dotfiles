@@ -4,6 +4,21 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-09 — Commit and push without asking (D107)
+
+**Asked:** add to CLAUDE.md "be aggressive about committing and pushing", then commit all, push,
+and document everything.
+
+- New § Commit and push in `claude/CLAUDE.md` (copied to `~/.claude/CLAUDE.md`). The "confirm
+  before push" lines in the floor, `~/CLAUDE.md` § Ask first, `claude/dev-CLAUDE.md` (copied to
+  `~/dev/CLAUDE.md`) and `docs/policy/security-and-privacy.md` now point to it. Decision D107.
+- `claude-config-check.py`: floor PASS; 2 FAILs in the hooks check (an `aws` SessionStart command
+  and the `127.0.0.1:7777` http hook not on its list) predate this session.
+- Committed everything uncommitted at Pieter's request, including other sessions' D106 and
+  changelog-rule work that the 2026-12-06 session had left for them, and pushed `daily-report`
+  with the 3 commits that were waiting.
+- **Open:** the 2 hooks FAILs (in `TODO.md`).
+
 ## 2026-12-06 — `.zshrc` on GitHub: checked, synced, committed
 
 **Asked:** find `~/.zshrc` and the maintenance scripts, then say whether they are safe to commit to GitHub and safe to push.
@@ -21,6 +36,30 @@ are logged outside it.
 - **Open:** the push waits for Pieter's OK. The 2026-11-30 audit has 7 new FAILs, all in other repos: gitleaks
   history in `config` and `CustomTwitterClient`, and red CI in `edgeapp` and `Google-Drive-Manager`. Building `same`
   and restoring the section is in `TODO.md`.
+
+## 2026-12-03 — GitHub advanced security baseline in the sweep (D106)
+
+**Asked:** plan and apply the advanced GitHub security recommendations across all repos. A
+post-quantum crypto migration was scoped first, then dropped by Pieter as alarmist.
+
+- `scripts/github-security-sweep.sh` gains five settings: CodeQL default setup, private
+  vulnerability reporting, secret-scanning extras, token default set to read, and a `baseline-main`
+  ruleset (no deletion or force-push). It also gains `--only` and `--pushed-since` for a staged
+  rollout.
+- `--check` still enforces only `ss dep`, and it refuses both new flags. An earlier version that
+  let `--check` take `--only` was refused by the auto-mode classifier as undermining oversight.
+- `scripts/security-audit.sh` section 12 lists open code-scanning alerts and private
+  vulnerability reports.
+- Not swept: required checks (EN-3), SHA-pinning enforcement (107 repos call the reusable workflow
+  at `@main`), and paid features on private repos. D106 § Rejected gives the reasons.
+- Real dry run, GETs only: 0 errors. Would change: 115 public repos for `pvr`, `ruleset` and `ext`;
+  `codeql` 103; `wfperm` 53. The enforced settings were already on everywhere.
+- Tests: `./test.sh tools` 220 passed, with 33 new cases. A full `./test.sh` run passed every suite
+  except `docs`, which fails only on the two existing `CLAUDE.md` sync checks. `bin` was rerun
+  after an invocation mistake (`NO_COLOR=1` overrides the FORCE_COLOR cases): 315 passed.
+- Records: D106, CHANGELOG, policy §10, `docs/maintenance.md`, `scripts/README.md`.
+- **Open:** nothing applied on GitHub, and nothing committed. Both need Pieter's OK; the staged
+  `--apply` steps are in `~/dev/TODO.md` § GitHub advanced security baseline.
 
 ## 2026-12-03 — `maintenance` opens with DO NOW performance advice (D105)
 

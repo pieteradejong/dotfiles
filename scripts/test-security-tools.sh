@@ -155,37 +155,73 @@ header "github-security-sweep.sh (stub gh)"
 SWEEP="$DOTFILES_DIR/scripts/github-security-sweep.sh"
 S="$T/sweep"; mkdir -p "$S/bin" "$S/state" "$S/out"
 printf 'skip:do-not-touch:fixture\n' > "$S/skiplist.conf"
-# State per repo: ss (secret scanning+push protection) and dep (alerts).
-printf 'enabled\tenabled\n'         > "$S/state/pub-ok.ss";      echo enabled  > "$S/state/pub-ok.dep"
-printf 'disabled\tdisabled\n'       > "$S/state/pub-drift.ss";   echo disabled > "$S/state/pub-drift.dep"
-printf 'unavailable\tunavailable\n' > "$S/state/priv.ss";        echo disabled > "$S/state/priv.dep"
-printf 'unavailable\tunavailable\n' > "$S/state/do-not-touch.ss"; echo disabled > "$S/state/do-not-touch.dep"
+# State per repo and setting. .ss: secret scanning, push protection, non-provider patterns,
+# validity checks. .dep: alerts. .pvr: true/false. .cq: default-setup state + language count.
+# .wf: token default + can-approve-PRs. .rs: number of baseline-main rulesets.
+# Markers: .noext = GitHub leaves the extras off; .failrs = POST rulesets fails.
+reset_sweep_state() {
+  rm -f "$S"/state/*
+  printf 'enabled\tenabled\tenabled\tenabled\n'                > "$S/state/pub-ok.ss"
+  echo enabled > "$S/state/pub-ok.dep"; echo true > "$S/state/pub-ok.pvr"
+  printf 'configured\t2\n' > "$S/state/pub-ok.cq"; printf 'read\ttrue\n' > "$S/state/pub-ok.wf"; echo 1 > "$S/state/pub-ok.rs"
+  printf 'enabled\tenabled\tenabled\tenabled\n'                > "$S/state/pub-nolang.ss"
+  echo enabled > "$S/state/pub-nolang.dep"; echo true > "$S/state/pub-nolang.pvr"
+  printf 'not-configured\t0\n' > "$S/state/pub-nolang.cq"; printf 'read\tfalse\n' > "$S/state/pub-nolang.wf"; echo 1 > "$S/state/pub-nolang.rs"
+  printf 'disabled\tdisabled\tdisabled\tdisabled\n'            > "$S/state/pub-drift.ss"
+  echo disabled > "$S/state/pub-drift.dep"; echo false > "$S/state/pub-drift.pvr"
+  printf 'not-configured\t2\n' > "$S/state/pub-drift.cq"; printf 'write\ttrue\n' > "$S/state/pub-drift.wf"; echo 0 > "$S/state/pub-drift.rs"
+  : > "$S/state/pub-drift.noext"
+  printf 'unavailable\tunavailable\tunavailable\tunavailable\n' > "$S/state/priv.ss"
+  echo disabled > "$S/state/priv.dep"; printf 'write\tfalse\n' > "$S/state/priv.wf"
+  printf 'unavailable\tunavailable\tunavailable\tunavailable\n' > "$S/state/do-not-touch.ss"
+  echo disabled > "$S/state/do-not-touch.dep"
+}
+reset_sweep_state
 cat > "$S/bin/gh" <<EOF
 #!/bin/bash
 echo "\$*" >> "$S/calls"
 st="$S/state"
+repo_of() { r="\${1#repos/owner/}"; printf '%s' "\${r%%/*}"; }
 case "\$*" in
   "auth status"*) exit 0 ;;
   "repo list"*)
-    printf 'pub-ok\towner/pub-ok\tPUBLIC\tfalse\tfalse\towner\n'
-    printf 'pub-drift\towner/pub-drift\tPUBLIC\tfalse\tfalse\towner\n'
-    printf 'priv\towner/priv\tPRIVATE\tfalse\tfalse\towner\n'
-    printf 'a-fork\towner/a-fork\tPUBLIC\ttrue\tfalse\towner\n'
-    printf 'old\towner/old\tPUBLIC\tfalse\ttrue\towner\n'
-    printf 'do-not-touch\towner/do-not-touch\tPRIVATE\tfalse\tfalse\towner\n'
-    printf 'theirs\tsomeone/theirs\tPUBLIC\tfalse\tfalse\tsomeone\n'
+    printf 'pub-ok\towner/pub-ok\tPUBLIC\tfalse\tfalse\towner\t2024-06-01T00:00:00Z\n'
+    printf 'pub-nolang\towner/pub-nolang\tPUBLIC\tfalse\tfalse\towner\t2026-11-01T00:00:00Z\n'
+    printf 'pub-drift\towner/pub-drift\tPUBLIC\tfalse\tfalse\towner\t2026-11-01T00:00:00Z\n'
+    printf 'priv\towner/priv\tPRIVATE\tfalse\tfalse\towner\t2026-11-01T00:00:00Z\n'
+    printf 'a-fork\towner/a-fork\tPUBLIC\ttrue\tfalse\towner\t2026-11-01T00:00:00Z\n'
+    printf 'old\towner/old\tPUBLIC\tfalse\ttrue\towner\t2026-11-01T00:00:00Z\n'
+    printf 'do-not-touch\towner/do-not-touch\tPRIVATE\tfalse\tfalse\towner\t2026-11-01T00:00:00Z\n'
+    printf 'theirs\tsomeone/theirs\tPUBLIC\tfalse\tfalse\tsomeone\t2026-11-01T00:00:00Z\n'
     exit 0 ;;
-  "api -X PATCH repos/owner/"*) r="\${4#repos/owner/}"; printf 'enabled\tenabled\n' > "\$st/\$r.ss"; exit 0 ;;
-  "api -X PUT repos/owner/"*"/vulnerability-alerts"*) r="\${4#repos/owner/}"; r="\${r%/vulnerability-alerts}"; echo enabled > "\$st/\$r.dep"; exit 0 ;;
-  "api repos/owner/"*"/vulnerability-alerts"*) r="\${2#repos/owner/}"; r="\${r%/vulnerability-alerts}"; [ "\$(cat "\$st/\$r.dep")" = enabled ]; exit \$? ;;
-  "api repos/owner/"*) r="\${2#repos/owner/}"; cat "\$st/\$r.ss"; exit 0 ;;
+  "api -X PATCH repos/owner/"*"/code-scanning/default-setup"*) r="\$(repo_of "\$4")"; cat > /dev/null; n="\$(cut -f2 "\$st/\$r.cq")"; printf 'configured\t%s\n' "\$n" > "\$st/\$r.cq"; exit 0 ;;
+  "api -X PATCH repos/owner/"*)
+    r="\$(repo_of "\$4")"; body="\$(cat)"; IFS="\$(printf '\t')" read -r a b c d < "\$st/\$r.ss"
+    case "\$body" in *'"secret_scanning":'*) a=enabled; b=enabled ;; esac
+    case "\$body" in *non_provider*) [ -e "\$st/\$r.noext" ] || { c=enabled; d=enabled; } ;; esac
+    printf '%s\t%s\t%s\t%s\n' "\$a" "\$b" "\$c" "\$d" > "\$st/\$r.ss"; exit 0 ;;
+  "api -X PUT repos/owner/"*"/vulnerability-alerts"*) echo enabled > "\$st/\$(repo_of "\$4").dep"; exit 0 ;;
+  "api -X PUT repos/owner/"*"/private-vulnerability-reporting"*) echo true > "\$st/\$(repo_of "\$4").pvr"; exit 0 ;;
+  "api -X PUT repos/owner/"*"/actions/permissions/workflow"*)
+    r="\$(repo_of "\$4")"; body="\$(cat)"; echo "\$body" > "\$st/\$r.wfbody"
+    case "\$body" in *'"can_approve_pull_request_reviews":true'*) ap=true ;; *) ap=false ;; esac
+    printf 'read\t%s\n' "\$ap" > "\$st/\$r.wf"; exit 0 ;;
+  "api -X POST repos/owner/"*"/rulesets"*)
+    r="\$(repo_of "\$4")"; cat > "\$st/\$r.rsbody"; [ -e "\$st/\$r.failrs" ] && exit 1; echo 1 > "\$st/\$r.rs"; exit 0 ;;
+  "api repos/owner/"*"/vulnerability-alerts"*) [ "\$(cat "\$st/\$(repo_of "\$2").dep")" = enabled ]; exit \$? ;;
+  "api repos/owner/"*"/private-vulnerability-reporting"*) cat "\$st/\$(repo_of "\$2").pvr"; exit 0 ;;
+  "api repos/owner/"*"/code-scanning/default-setup"*) cat "\$st/\$(repo_of "\$2").cq"; exit 0 ;;
+  "api repos/owner/"*"/actions/permissions/workflow"*) cat "\$st/\$(repo_of "\$2").wf"; exit 0 ;;
+  "api repos/owner/"*"/rulesets"*) cat "\$st/\$(repo_of "\$2").rs"; exit 0 ;;
+  "api repos/owner/"*) cat "\$st/\$(repo_of "\$2").ss"; exit 0 ;;
 esac
 exit 1
 EOF
 chmod +x "$S/bin/gh"
 sweep() { PATH="$S/bin:$REAL_PATH" SKIPLIST_FILE="$S/skiplist.conf" "$SWEEP" --owner owner --out "$S/out" "$@" > "$OUT" 2>&1; }
 
-: > "$S/calls"; sweep; rc=$?
+# The original two settings, on their own (--only ss,dep).
+: > "$S/calls"; sweep --only ss,dep; rc=$?
 [ "$rc" = 0 ] && pass "dry run exits 0" || fail "dry run exit $rc"
 grep -q 'owner/pub-drift.*would change' "$OUT" && pass "dry run reports the drifted public repo" || fail "dry run missed pub-drift"
 grep -q 'owner/priv.*enable-dependabot-alerts' "$OUT" && pass "private repo: only Dependabot alerts planned" || fail "private repo plan wrong"
@@ -201,7 +237,7 @@ perm="$(stat -f %Lp "$tsv" 2>/dev/null || stat -c %a "$tsv" 2>/dev/null)"
 sweep --check; rc=$?
 [ "$rc" = 1 ] && pass "--check exits 1 on drift" || fail "--check exit $rc"
 
-: > "$S/calls"; sweep --apply; rc=$?
+: > "$S/calls"; sweep --apply --only ss,dep; rc=$?
 [ "$rc" = 0 ] && pass "--apply exits 0" || fail "--apply exit $rc"
 grep -q 'api -X PATCH repos/owner/pub-drift' "$S/calls" && pass "--apply PATCHes the drifted public repo" || fail "no PATCH for pub-drift"
 [ "$(grep -c 'api -X PATCH' "$S/calls")" = 1 ] && pass "--apply PATCHes nothing else" || fail "unexpected PATCH calls"
@@ -217,6 +253,64 @@ git init -q "$S/repo-out"
 sweep --out "$S/repo-out"; rc=$?
 [ "$rc" = 3 ] && pass "refuses to write its report into a git repo" || fail "report into git repo exit $rc"
 
+# All settings (D106).
+reset_sweep_state
+: > "$S/calls"; sweep; rc=$?
+[ "$rc" = 0 ] && pass "all settings: dry run exits 0" || fail "all settings: dry run exit $rc"
+grep -q 'owner/pub-drift.*enable-secret-scanning+enable-dependabot-alerts+enable-ss-extras+enable-private-vuln-reporting+enable-codeql+set-token-read+add-ruleset.*would change' "$OUT" \
+  && pass "all settings: drifted public repo gets all seven" || fail "all settings: pub-drift plan wrong"
+grep -qE 'owner/priv .*enable-dependabot-alerts\+set-token-read +would change' "$OUT" \
+  && pass "all settings: private repo gets only the all-repo settings (alerts, token)" || fail "all settings: private plan wrong"
+grep -qE 'owner/pub-ok .* none +ok$' "$OUT" && pass "all settings: compliant repo is ok" || fail "all settings: pub-ok not ok"
+grep -qE 'owner/pub-nolang .*cq=not-supported .* none +ok$' "$OUT" \
+  && pass "all settings: repo with no CodeQL language is not-supported, not drift" || fail "all settings: pub-nolang wrong"
+grep -qE -- '-X (PUT|POST|PATCH)' "$S/calls" && fail "all settings: dry run made changes" || pass "all settings: dry run makes no changes"
+grep -q '^By setting: .*add-ruleset 1' "$OUT" && pass "summary counts drift per setting" || fail "no per-setting summary"
+grep -q 'repos/owner/do-not-touch' "$S/calls" && fail "all settings: skip-listed repo was queried" || pass "all settings: skip-listed repo is never queried"
+
+: > "$S/calls"; sweep --only pvr; rc=$?
+grep -q 'code-scanning\|rulesets\|actions/permissions\|vulnerability-alerts' "$S/calls" \
+  && fail "--only pvr queried other settings" || pass "--only pvr queries only that setting"
+grep -qE 'owner/pub-drift .*enable-private-vuln-reporting +would change' "$OUT" && pass "--only pvr plans only pvr" || fail "--only pvr plan wrong"
+sweep --only nope; rc=$?
+[ "$rc" = 2 ] && pass "--only with an unknown setting exits 2" || fail "--only unknown exit $rc"
+
+: > "$S/calls"; sweep --pushed-since 2025-01-01; rc=$?
+grep -q 'repos/owner/pub-ok' "$S/calls" && fail "--pushed-since queried a repo last pushed before the date" || pass "--pushed-since leaves older repos out"
+grep -q 'repos/owner/pub-drift' "$S/calls" && pass "--pushed-since keeps newer repos" || fail "--pushed-since dropped pub-drift"
+sweep --pushed-since 2025-1-1; rc=$?
+[ "$rc" = 2 ] && pass "--pushed-since with a bad date exits 2" || fail "--pushed-since bad date exit $rc"
+
+sweep --check --only dep; rc=$?
+[ "$rc" = 2 ] && pass "--check refuses --only (the check never narrows)" || fail "--check --only exit $rc"
+sweep --check --pushed-since 2025-01-01; rc=$?
+[ "$rc" = 2 ] && pass "--check refuses --pushed-since" || fail "--check --pushed-since exit $rc"
+: > "$S/calls"; sweep --check; rc=$?
+[ "$rc" = 1 ] && pass "--check still fails on enforced drift" || fail "--check exit $rc"
+grep -q 'code-scanning\|rulesets\|private-vulnerability' "$S/calls" \
+  && fail "--check queried settings that are not enforced yet" || pass "--check queries only the enforced settings"
+
+: > "$S/calls"; sweep --apply; rc=$?
+[ "$rc" = 0 ] && pass "all settings: --apply exits 0" || fail "all settings: --apply exit $rc"
+grep -qE 'owner/pub-drift .*applied \(ss extras not offered\)$' "$OUT" \
+  && pass "extras GitHub leaves off are 'not offered', not an error" || fail "extras not-offered handling wrong"
+rsb="$(cat "$S/state/pub-drift.rsbody" 2>/dev/null)"
+case "$rsb" in *'"name":"baseline-main"'*'~DEFAULT_BRANCH'*'"deletion"'*'"non_fast_forward"'*) pass "ruleset blocks deletion and force-push of the default branch" ;; *) fail "ruleset body wrong: $rsb" ;; esac
+case "$rsb" in *required_status_checks*|*pull_request*) fail "ruleset must not require checks or PRs (EN-3)" ;; *) pass "ruleset adds no required checks or PR rule (EN-3 is Pieter's)" ;; esac
+grep -q '"can_approve_pull_request_reviews":true' "$S/state/pub-drift.wfbody" 2>/dev/null \
+  && pass "token change keeps the repo's can-approve-PRs choice" || fail "can_approve not preserved"
+grep -q '"default_workflow_permissions":"read"' "$S/state/priv.wfbody" 2>/dev/null \
+  && pass "private repo's token default is set to read" || fail "priv token not set"
+grep -qE -- '-X [A-Z]+ repos/owner/(pub-ok|pub-nolang)' "$S/calls" && fail "compliant repos were modified" || pass "compliant repos are left alone"
+grep -qE -- '-X [A-Z]+ repos/owner/priv/(code-scanning|rulesets|private-vulnerability)' "$S/calls" \
+  && fail "public-only setting applied to a private repo" || pass "public-only settings never touch private repos"
+
+echo 0 > "$S/state/pub-drift.rs"; : > "$S/state/pub-drift.failrs"
+sweep --apply --only ruleset; rc=$?
+[ "$rc" = 1 ] && pass "--apply exits 1 when a change fails" || fail "--apply failure exit $rc"
+grep -qE 'owner/pub-drift .*ERROR: ruleset failed' "$OUT" && pass "failed change is reported per repo" || fail "failure not reported"
+reset_sweep_state
+
 # ================================================================================
 header "security-audit.sh --quick (stub gh, fixture workspace)"
 A="$T/audit"; mkdir -p "$A/bin" "$A/home" "$A/dev/projects" "$A/out"
@@ -226,7 +320,12 @@ case "$*" in
   "auth status"*)   echo "  - Token scopes: 'repo'"; exit 0 ;;
   "api user/keys --jq length"*) echo 2; exit 0 ;;
   "api user/keys"*) echo "2024-01-01T00:00:00Z"; exit 0 ;;
-  "repo list"*)     exit 0 ;;
+  # One public repo, compliant on the enforced settings, with code-scanning alerts and a report.
+  "repo list"*)     printf 'pubrepo\tpieteradejong/pubrepo\tPUBLIC\tfalse\tfalse\tpieteradejong\t2026-11-01T00:00:00Z\n'; exit 0 ;;
+  "api --paginate repos/pieteradejong/pubrepo/code-scanning/alerts"*) printf 'high\nmedium\nnone\n'; exit 0 ;;
+  "api repos/pieteradejong/pubrepo/security-advisories"*) echo 1; exit 0 ;;
+  "api repos/pieteradejong/pubrepo/vulnerability-alerts"*) exit 0 ;;
+  "api repos/pieteradejong/pubrepo"*) printf 'enabled\tenabled\tdisabled\tdisabled\n'; exit 0 ;;
 esac
 exit 1
 EOF
@@ -384,6 +483,16 @@ grep -q '^## 11. CI status$' "$report" 2>/dev/null && pass "report has the CI st
 grep -q '^- \*\*FAIL\*\* CI red: leaky — security' "$report" 2>/dev/null && pass "a red security workflow is a FAIL" || fail "CI security FAIL missing"
 grep -q '^- \*\*WARN\*\* CI red: webapp — CI' "$report" 2>/dev/null && pass "another red repo is a WARN" || fail "CI red WARN missing"
 grep -q '^- CI: 2 red · 5 green (of 7 own repos)$' "$report" 2>/dev/null && pass "CI counts are info" || fail "CI counts missing"
+grep -q '^## 12. Code scanning and private vulnerability reports$' "$report" 2>/dev/null && pass "report has the code-scanning section, under --quick too" || fail "section 12 missing"
+grep -q '^- \*\*FAIL\*\* pieteradejong/pubrepo: 1 open critical/high code-scanning alert(s)' "$report" 2>/dev/null \
+  && pass "an open high code-scanning alert is a FAIL" || fail "code-scanning FAIL missing"
+grep -q '^- \*\*WARN\*\* 2 open medium/low/non-security code-scanning alert(s) across 1 repo(s)' "$report" 2>/dev/null \
+  && pass "medium/low/non-security alerts are one WARN line" || fail "code-scanning WARN missing"
+grep -q '^- \*\*FAIL\*\* pieteradejong/pubrepo: 1 private vulnerability report(s) waiting for triage' "$report" 2>/dev/null \
+  && pass "a private vulnerability report waiting for triage is a FAIL" || fail "advisory FAIL missing"
+grep -q '^- code scanning results on 1 of 1 public repo(s)' "$report" 2>/dev/null && pass "code-scanning coverage is info" || fail "coverage line missing"
+grep -q 'pubrepo.*would change\|missing an enforced GitHub setting' "$report" 2>/dev/null \
+  && fail "the compliant public repo was reported as drift in section 3" || pass "section 3 reads the widened sweep TSV (compliant repo, no drift)"
 grep -q -- "--summary --out $A/out/ci-status" "$A/ci-status.calls" 2>/dev/null && pass "ci-status writes under the audit's out dir" || fail "ci-status out dir: $(cat "$A/ci-status.calls" 2>/dev/null)"
 # shellcheck disable=SC2016 # the backticks are literal markdown
 grep -q '^- \*\*WARN\*\* embed `vec:0.6b`: newer local candidate(s): vec-2:740m' "$report" 2>/dev/null \

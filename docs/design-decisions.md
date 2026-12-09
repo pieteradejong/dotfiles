@@ -4365,3 +4365,110 @@ most of it `top`'s one-second sample.
   - no action is run.
 - `shellcheck` is clean, and `/bin/bash -n` (3.2) parses it.
 - Real runs of `bin/maintenance --plain` and the drawn view on this Mac, shown above.
+
+## D106 — GitHub advanced security: free features swept on public repos, enforced one at a time · 2026-12-03
+
+**Problem.** The sweep (D13) turned on three things: secret scanning, push protection and
+Dependabot alerts. GitHub offers more for free on public repos, and on 2026-12-03 all of it was
+off on `dotfiles` and `astropieter`:
+- CodeQL default setup: `not-configured`;
+- private vulnerability reporting: off;
+- secret-scanning non-provider patterns and validity checks: off;
+- rulesets: none.
+
+Pieter asked for the advanced GitHub security recommendations across all repos.
+
+**Decision.**
+- `github-security-sweep.sh` gains five settings, each with an `--only` key:
+  - `ext`: non-provider patterns and validity checks (public). Where GitHub accepts the PATCH but
+    leaves them off, the result is `unavailable`, not an error.
+  - `pvr`: private vulnerability reporting (public).
+  - `codeql`: CodeQL default setup (public). A repo with no supported language is
+    `not-supported`, not drift.
+  - `wfperm`: default `GITHUB_TOKEN` permission set to read (all repos). The repo's own
+    can-approve-PRs setting is sent back unchanged.
+  - `ruleset`: ruleset `baseline-main` (public) on `~DEFAULT_BRANCH`, with only `deletion` and
+    `non_fast_forward`.
+- All changes go through the settings API only, so nothing is committed.
+- Rollout is one key at a time (`--apply --only <key>`), recently active repos first
+  (`--pushed-since`).
+- `--check` enforces only the `ENFORCED` list (`ss dep` today). A key joins the list once it has
+  been applied account-wide. `--check` refuses `--only` and `--pushed-since`, so the check the
+  weekly audit and `bin/deploy` run never covers less than before.
+- Weekly audit section 12: open CodeQL alerts (FAIL per repo for critical/high, one WARN for the
+  rest) and private vulnerability reports waiting for triage (FAIL). It uses read-only GETs over
+  the public repos in section 3's TSV, so the skip list applies.
+
+**Rejected.**
+- *Required status checks in the ruleset.* They block a direct push to `main` until checks pass,
+  which changes how every repo is worked in. This is EN-3, Pieter's open decision; private repos
+  would also need a paid plan.
+- *Enforcing SHA-pinned Actions (`sha_pinning_required`).* 107 repos call
+  `security-reusable.yml@main` on purpose (`uses:` takes no expressions; see the `security-prev`
+  entry), and about 60 more references are tag-pinned. Turning it on could fail CI in all of them
+  at once. dotaudit's `unpinned-action` already reports the debt, repo by repo.
+- *Paid GitHub Advanced Security (Code Security, Secret Protection) for the ~29 private repos.*
+  D12 stands: the gate, gitleaks in CI and the weekly history scan cover secrets. CodeQL on
+  private repos isn't worth a paid org plan for one person.
+- *Dependabot security-update PRs.* They would be commits made through GitHub (D13).
+- *A `codeql.yml` workflow committed to each repo (advanced setup).* That means 100+ commits.
+  Default setup needs no file and is managed by GitHub.
+- *A `SECURITY.md` in each repo to go with private reporting.* That too would be commits, and
+  GitHub shows the "Report a vulnerability" button without one.
+- *Letting `--check` take `--only`.* The auto-mode classifier refused that version as undermining
+  oversight, and it was right: a narrowed check could pass while an enforced setting had drifted.
+
+**Cost.**
+- A dry run over all settings makes up to eight GETs per repo, about 1,100 calls, and takes about
+  20 minutes.
+- `--check` still makes the same two calls per repo as before.
+- CodeQL default setup runs on GitHub's free public-repo minutes and adds alerts to triage, which
+  is why it starts with the recently active repos.
+
+**Verified:** 2026-12-03, partly.
+- `./scripts/test-security-tools.sh`: 220 passed, 0 failed. That includes 33 new cases (27 for the sweep, 6 for section 12):
+  - all seven settings planned on a drifted public repo;
+  - only `dep` and `wfperm` on a private repo;
+  - `not-supported` for no language, and extras `not offered`;
+  - `--only` and `--pushed-since` scope;
+  - `--check` refuses both flags and queries only enforced settings;
+  - the ruleset body has no required checks or PR rule;
+  - can-approve is kept;
+  - a failed change exits 1;
+  - section 12 FAIL/WARN/info lines, and section 3 reading the wider TSV.
+- `shellcheck` is clean (the only output is SC1091 info notes).
+- Real dry run, 2026-12-03, all settings, GETs only (`audit-reports/github-security-2026-12-03.tsv`):
+  exit 0, 0 errors. Of 166 repos swept (115 public, 51 private), the enforced `ss` and `dep` were
+  already on everywhere. Would change: `pvr` 115, `ruleset` 115, `ext` 115, `codeql` 103 (12 public
+  repos are `not-supported`), `wfperm` 53 (52 public, 1 private still default to write).
+- Nothing has been applied yet: `--apply` waits for Pieter's OK
+  (`~/dev/TODO.md`). **Verified: NOT YET** for the real apply, for whether GitHub offers `ext` on
+  user-owned repos, and for the CodeQL alert volume.
+
+## D107 — Commits and pushes in Pieter's own repos are pre-authorized · 2026-12-09
+
+**Problem.** Every instruction file said to confirm before each push. Work sat uncommitted for days
+(on 2026-12-09 `dotfiles` held 14 modified files and 3 unpushed commits across several sessions),
+and the Stop hook kept asking about it. Pieter asked for assistants to be aggressive about
+committing and pushing.
+
+**Decision.** `claude/CLAUDE.md` § Commit and push is a standing authorization: commit after every
+coherent, working step, staging only the session's own files, and push right after, following the
+repo's branch convention. Guardrails stay: `origin` owner must be `pieteradejong`; no do-not-touch
+repos, forks or upstream clones; no force-push or rewriting pushed history; no secrets, `.env*` or
+`private/` content; run the repo's tests or pre-commit checks first and don't push a red build.
+Visibility changes, publishing and deploys still need confirmation. The floor line in
+`claude/CLAUDE.md`, § Ask first in `~/CLAUDE.md`, `claude/dev-CLAUDE.md` and
+`docs/policy/security-and-privacy.md` § 7 now name this as the exception. The phrase
+"Confirm before outward actions" stays, so `claude-config-check.py` still finds it.
+
+**Rejected.**
+- *Commit freely, push only on request.* Unpushed commits on a laptop are not a backup, and a
+  second confirmation step was what left work stranded.
+- *Dropping push from the floor entirely.* The floor also guards other people's repos and
+  forks; it now points to the exception instead of losing the rule.
+
+Verified: `python3 scripts/claude-config-check.py` → floor PASS (the 2 hooks FAILs predate this
+change); `diff claude/CLAUDE.md ~/.claude/CLAUDE.md` and `diff claude/dev-CLAUDE.md ~/dev/CLAUDE.md`
+→ no output.
+

@@ -150,8 +150,9 @@ rc=$?
 sweep_tsv="$OUT_DIR/github-security-$STAMP.tsv"
 case "$rc" in
   0) info_ "every owned repo has the baseline settings ($(tail -2 "$WORK/sweep" | head -1))" ;;
-  1) fail_ "$(num "$(grep -c 'would change' "$sweep_tsv" 2>/dev/null)") repo(s) missing secret scanning / push protection / Dependabot alerts — run: github-security-sweep.sh --apply"
-     awk -F'\t' '$7 == "would change" { printf "  - %s (%s): %s\n", $1, $2, $6 }' "$sweep_tsv" >> "$BODY" ;;
+  1) fail_ "$(num "$(grep -c 'would change' "$sweep_tsv" 2>/dev/null)") repo(s) missing an enforced GitHub setting — run: github-security-sweep.sh --apply"
+     # action and result are the sweep TSV's last two columns (D106 added columns before them).
+     awk -F'\t' '$NF == "would change" { printf "  - %s (%s): %s\n", $1, $2, $(NF-1) }' "$sweep_tsv" >> "$BODY" ;;
   *) fail_ "settings sweep could not run (exit $rc): $(head -c 300 "$WORK/sweep" | tr '\n' ' ')" ;;
 esac
 
@@ -334,6 +335,38 @@ done < "$WORK/ci"
 [ -s "$WORK/ci" ] || warn_ "ci-status.py --summary printed nothing (exit $crc): $(head -1 "$WORK/ci.err")"
 # shellcheck disable=SC2016 # the backticks are markdown code spans, not expansions
 info_ "full table: \`~/dev/audit-reports/ci-status/ci-status-$STAMP.md\`"
+
+# --- 12. code scanning and private vulnerability reports --------------------------------------------
+# Read-only GETs over the public repos in section 3's sweep report, so the skip list, forks and
+# archived repos are left out the same way (D106).
+section "12. Code scanning and private vulnerability reports"
+if [ ! -s "${sweep_tsv:-}" ]; then
+  warn_ "no settings sweep report to take the repo list from — section skipped"
+else
+  n_pub=0; n_scanned=0; n_minor=0; r_minor=0; n_cs_err=0; n_adv_err=0
+  while IFS="$(printf '\t')" read -r slug; do
+    [ -n "$slug" ] || continue
+    n_pub=$((n_pub + 1))
+    if sev="$(gh api --paginate "repos/$slug/code-scanning/alerts?state=open&per_page=100" --jq '.[] | (.rule.security_severity_level // "none")' 2> "$WORK/cs.err")"; then
+      n_scanned=$((n_scanned + 1))
+      ch="$(printf '%s\n' "$sev" | grep -cE '^(critical|high)$')"
+      other="$(printf '%s\n' "$sev" | grep -cvE '^(critical|high)?$')"
+      [ "$ch" -gt 0 ] && fail_ "$slug: $ch open critical/high code-scanning alert(s) — https://github.com/$slug/security/code-scanning"
+      [ "$other" -gt 0 ] && { n_minor=$((n_minor + other)); r_minor=$((r_minor + 1)); }
+    elif ! grep -qiE 'no analysis found|not enabled|HTTP 404' "$WORK/cs.err"; then
+      n_cs_err=$((n_cs_err + 1))
+    fi
+    if adv="$(gh api "repos/$slug/security-advisories?state=triage" --jq 'length' 2>/dev/null)"; then
+      case "$adv" in ''|0) ;; *) fail_ "$slug: $adv private vulnerability report(s) waiting for triage — https://github.com/$slug/security/advisories" ;; esac
+    else
+      n_adv_err=$((n_adv_err + 1))
+    fi
+  done < <(awk -F'\t' 'NR > 1 && $2 == "PUBLIC" && $(NF-1) != "skipped" { print $1 }' "$sweep_tsv")
+  info_ "code scanning results on $n_scanned of $n_pub public repo(s); the rest have no CodeQL analysis yet (github-security-sweep.sh --only codeql)"
+  [ "$n_minor" -gt 0 ] && warn_ "$n_minor open medium/low/non-security code-scanning alert(s) across $r_minor repo(s) — triage per supply-chain.md"
+  [ "$n_cs_err" -gt 0 ] && warn_ "code-scanning alerts could not be read for $n_cs_err repo(s)"
+  [ "$n_adv_err" -gt 0 ] && warn_ "private vulnerability reports could not be read for $n_adv_err repo(s)"
+fi
 
 # --- since last run ---------------------------------------------------------------------------------
 # FAIL/WARN lines of this run against the newest *full* report in OUT_DIR (a

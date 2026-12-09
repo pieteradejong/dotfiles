@@ -342,14 +342,26 @@ jobs:
 `scripts/github-security-sweep.sh` (dry run by default; `--apply` to change; `--check` to exit 1 on
 drift). Every owned, non-fork, non-archived repo gets:
 
-| Setting | Repos |
-|---|---|
-| Secret scanning | public |
-| Secret scanning push protection | public |
-| Dependabot vulnerability alerts | all |
+| Setting (`--only` key) | Repos | Enforced by `--check` |
+|---|---|---|
+| Secret scanning + push protection (`ss`) | public | yes |
+| Dependabot vulnerability alerts (`dep`) | all | yes |
+| Secret scanning non-provider patterns + validity checks (`ext`) | public, where GitHub offers them | after rollout |
+| Private vulnerability reporting (`pvr`) | public | after rollout |
+| Code scanning, CodeQL default setup (`codeql`) | public with a supported language | after rollout |
+| Default `GITHUB_TOKEN` permission read-only (`wfperm`) | all | after rollout |
+| Ruleset `baseline-main`: no deletion or force-push of the default branch (`ruleset`) | public | after rollout |
 
 Settings only — it never commits, clones or pushes. The private skip list is honored. Results go
 to a TSV in `~/dev/audit-reports/`. Dependabot *update PRs* stay off (they would be commits).
+
+Rollout is one setting at a time: `--apply --only <key>`, optionally `--pushed-since YYYY-MM-DD`
+for the recently active repos first. Once a setting has been applied to every repo, it is added to
+the script's `ENFORCED` list. `--check` never narrows: it refuses `--only` and `--pushed-since`.
+Not swept, and why ([D106](../design-decisions.md)): required status checks (EN-3), Actions
+SHA-pinning enforcement (107 repos call `security-reusable.yml@main`; dotaudit `unpinned-action`
+reports the rest), and paid features on private repos ([D12](../design-decisions.md)). The weekly
+audit's section 12 reads the open code-scanning alerts and private vulnerability reports.
 
 ## 11. Weekly audit
 
@@ -419,8 +431,9 @@ What an assistant may read and send, and how connectors are used:
   Settings calls such as the baseline sweep are allowed.
 - An assistant fixes a gate finding; it never bypasses the gate and never asks the user to set
   `SECURITY_GATE_BYPASS`.
-- An assistant confirms before outward-facing actions: pushing, changing visibility or repo
-  settings, deleting, or anything that publishes.
+- An assistant confirms before outward-facing actions: changing visibility or repo settings,
+  deleting, or anything that publishes. Commits and pushes in Pieter's own repos are the
+  exception: they are pre-authorized by `~/.claude/CLAUDE.md` § Commit and push (D107).
 - An assistant never opens, prints or moves credential files (recovery codes, keys, `.env` values);
   it says where they are and hands back.
 

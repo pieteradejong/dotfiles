@@ -7,6 +7,20 @@ History before this file: `git log`.
 ## [Unreleased]
 
 ### Added
+- `claude/CLAUDE.md` (copied to `~/.claude/CLAUDE.md`) gains § Commit and push: a standing authorization to commit early and often and push right after, in Pieter's own repos, with guardrails (owner check, no do-not-touch/forks, no force-push, no secrets, tests first) (D107). The floor's "Confirm before outward actions" `~/CLAUDE.md` § Ask first, `claude/dev-CLAUDE.md` (copied to `~/dev/CLAUDE.md`) and `docs/policy/security-and-privacy.md` now point to it as the exception for pushes.
+- The changelog rule now reads the same in every instruction file. `claude/CLAUDE.md` (copied to `~/.claude/CLAUDE.md`), `~/CLAUDE.md`, `claude/cowork-CLAUDE.md` (copied to `~/Claude/CLAUDE.md`) and `claude/templates-CLAUDE.md` (and the live `~/dev/templates/CLAUDE.md`) gain § Changelog in every project. Step 4 of `claude/dev-CLAUDE.md` (copied to `~/dev/CLAUDE.md`) now uses the same wording. `docs/policy/repo-standards.md` § Changelog adds that a repo with none gets one the first time a session changes it. Every project keeps a `CHANGELOG.md` and creates one, with an `[Unreleased]` heading, the first time a session changes it. A behaviour-relevant change gets one line in the same session. Scratch, forks, upstream clones and do-not-touch repos are exempt. Before, the rule was only in `~/dev/CLAUDE.md`, so sessions started outside `~/dev` never saw it. The section points to `docs/policy/repo-standards.md` § Changelog.
+- GitHub advanced security baseline (D106). `scripts/github-security-sweep.sh` now also sweeps:
+  - on public repos: CodeQL default setup, private vulnerability reporting, secret-scanning
+    non-provider patterns and validity checks (recorded `unavailable` where GitHub doesn't offer
+    them), and a `baseline-main` ruleset that blocks deleting or force-pushing the default branch;
+  - on all repos: the default `GITHUB_TOKEN` permission is set to read.
+
+  New flags: `--only <keys>` and `--pushed-since YYYY-MM-DD`, for a staged rollout. `--check`
+  enforces only the `ENFORCED` list (still `ss dep`), and it refuses `--only` and
+  `--pushed-since`. The TSV gains a column per setting; action and result stay the last two
+  columns. The weekly audit gains section 12: FAIL per repo with an open critical/high
+  code-scanning alert or a private vulnerability report waiting for triage, one WARN for the
+  rest. 33 new cases in `scripts/test-security-tools.sh` (27 sweep, 6 audit).
 - `maintenance` opens with a ⚡ **DO NOW** section (D105). It lists up to five actions that speed the Mac up right away, ranked by what they free, each with a command to copy: quit an app that holds ≥ 3 GB across all its processes (a browser's helpers counted together), unload idle Ollama models, stop an idle Colima, restart when swap is ≥ 4 GB after 7+ days up, a process hogging a core, low disk, heat. The script still runs nothing; its only new probe is a read-only `colima status`/`docker ps`. 12 new cases in `./test.sh bin`.
 - `claude/settings.json` and the live settings deny the Slack connector that the synced `engineering` and `productivity` plugins bundle (`mcp__plugin_engineering_slack`, `mcp__plugin_productivity_slack`). Claude sessions no longer offer Slack tools (D104).
 - Deploy canary (D103). `scripts/deploy-canary.sh` runs `deploy --yes --no-padj` for real on the private repo `pieteradejong/deploy-canary` (Vercel `deploy-canary-padj`) in three phases: a good commit must go live (`green`), a commit whose `tests` check is red on CI must be held by Vercel's Deployment Checks while production keeps the good one for 5 minutes (`held`), and a fix must go live again (`green`; it always runs after a pushed bad commit). A refused precondition of `deploy` is `blocked` (exit 2), not `red` (exit 1). The site source is `canary/deploy-site/`; the report is `~/dev/audit-reports/deploy-canary/deploy-canary-YYYY-MM-DD.{md,tsv}` (600); `--dry-run` and `--summary`. The launch agent `macos/com.pieterdejong.deploycanary.plist` (Sundays 12:00) was installed on 2026-11-30, after the first all-green real run. New suite `./test.sh deploycanary` (41 cases).
