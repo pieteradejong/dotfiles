@@ -6,6 +6,7 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
 
 ## Verify after the next scheduled runs
 
+- [ ] 2026-12-10, D109: dotfiles CI run 48606234769 on `tests-rule` (commits e7faeb5, 34baeed) is red only because the `tests` job never got a `macos-latest` runner (cancelled twice after 15 min queued, no steps run; the same happened on 2026-12-09 and 2026-11-30). Security jobs green, local `./test.sh` green suite by suite. Re-run it (`gh run rerun 48606234769 --failed`) and, if the queue stalls again, check the account's Actions minutes or move the job to `ubuntu-latest`.
 - [ ] 2026-12-09, D107 session: `claude-config-check.py` fails its hooks check on 2 entries not on its list: an `aws` SessionStart command and the `127.0.0.1:7777` http hook on 9 events. Add them to the list if they are wanted, or remove them from settings.
 - [ ] D93 addendum, 2026-11-27: run `maintenance` once in iTerm2 and look at the drawn view: colour, bar alignment, the ⚠ on SCHEDULED JOBS. Then compare its load and CPU % with Activity Monitor, and record the result in the addendum's `Verified:`.
 - [ ] D93 addendum, 2026-11-27: the planned visualization items in README § Visualization plans: `maintenance --trend` sparklines from the saved reports, the summary table in markdown reports, and `weekly-cleanup-check`/`maintenance-status` through the view.
