@@ -148,18 +148,29 @@ symbol or emoji, so the meaning survives `NO_COLOR`, pipes and colour-blindness.
 - The full rule, with its one add-only archiver exception: `~/CLAUDE.md` § Original data. Rationale:
   `~/dev/dotfiles/docs/design-decisions.md` D87.
 
-## Changelog in every project
+## Every change is logged in markdown
 
-- Every project keeps a `CHANGELOG.md` at its root in
-  [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) shape. If a project has none, create
-  it with an `[Unreleased]` heading the first time you make a change there.
-- A behaviour-relevant change gets one line under `[Unreleased]` in the same session, under
-  `Added`, `Changed`, `Fixed` or `Removed`. That covers a command, flag, output, schedule, check
-  or default a user or a scheduled job can see. Formatting, typo and pure-refactor changes owe no
-  entry.
+Every session, wherever it starts, leaves its record in markdown files committed with the work.
+The full rules are `~/dev/CLAUDE.md` § Session workflow, steps 3–6; the `log` skill carries them
+out.
+
+- **Design decisions** → `docs/DECISIONS.md`: every choice that closes off an alternative, with
+  the rejected option, why, and a `Verified:` line. Workspace tooling goes in
+  `~/dev/dotfiles/docs/design-decisions.md`.
+- **Changelog** → `CHANGELOG.md` at the root, in
+  [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) shape. A behaviour-relevant change gets
+  one line under `[Unreleased]` in the same session, under `Added`, `Changed`, `Fixed` or
+  `Removed`. That covers a command, flag, output, schedule, check or default a user or a scheduled
+  job can see. Formatting, typo and pure-refactor changes owe no entry. Full rule and enforcement:
+  `~/dev/dotfiles/docs/policy/repo-standards.md` § Changelog.
+- **Open items** → `TODO.md`: one dated `- [ ]` line per thing left undone. Tick items, never
+  delete them.
+- **Session summary** → a dated section in `docs/SESSIONS.md`, newest first.
+- A missing file is created on its first entry (`CHANGELOG.md` with an `[Unreleased]` heading).
+  Outside a repo, such as `~/.claude` or `~`, the record goes in the repo that owns the file:
+  `~/dev/dotfiles` for Claude config. If no repo owns it, ask where.
 - Exempt: `projects/scratch/`, forks, upstream clones and do-not-touch repos. Their history
-  belongs to someone else.
-- Full rule and enforcement: `~/dev/dotfiles/docs/policy/repo-standards.md` § Changelog.
+  belongs to someone else. Nothing private goes in a public repo's log.
 
 ## Commit and push
 

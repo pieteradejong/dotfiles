@@ -4472,3 +4472,26 @@ Verified: `python3 scripts/claude-config-check.py` → floor PASS (the 2 hooks F
 change); `diff claude/CLAUDE.md ~/.claude/CLAUDE.md` and `diff claude/dev-CLAUDE.md ~/dev/CLAUDE.md`
 → no output.
 
+## D109 — Every session logs decisions, changelog, TODO and summary in markdown, wherever it starts · 2026-12-10
+
+**Problem.** The rules to log design decisions, changelog lines, open items and a session summary in
+markdown were in full only in `~/dev/CLAUDE.md` § Session workflow, steps 3–6. That file loads only
+for sessions started under `~/dev`. `~/.claude/CLAUDE.md` and `~/CLAUDE.md` restated only the
+changelog rule, so a session started in `~/.claude` or `~` had no rule for decisions, TODO or session
+logs. Pieter asked that every design decision, TODO and changelog entry be logged in markdown.
+
+**Decision.** `claude/CLAUDE.md` (copied to `~/.claude/CLAUDE.md`) and `~/CLAUDE.md` replace
+§ Changelog in every project with § Every change is logged in markdown. It names the four records and
+their files, and keeps the changelog rule's wording. It points to `~/dev/CLAUDE.md` § Session workflow
+for the full rules and to the `log` skill for doing them. A session outside a repo writes its record
+in the repo that owns the file it changed (`dotfiles` for Claude config), or asks where. Step 3 of the
+workspace file says "every design decision", the user's words, and keeps its definition.
+
+**Rejected.**
+- *Copy steps 3–6 in full into the global file.* Two full copies drift, and length costs every
+  request (`ai-instructions.md` § Layers). A short restatement with a pointer follows the precedent of
+  the floor (D88) and the changelog section.
+- *Leave it to the `log` skill.* A skill runs only when invoked. The rule has to be loaded to be followed.
+
+Verified: `cmp claude/CLAUDE.md ~/.claude/CLAUDE.md` and `cmp claude/dev-CLAUDE.md ~/dev/CLAUDE.md`
+match; `scripts/claude-config-check.py` floor PASS; `./test.sh` run before the commit.

@@ -4,6 +4,17 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-10 — Every change is logged in markdown, in every session (D109)
+
+**Asked:** make CLAUDE.md say that every design decision, TODO and changelog entry is logged in
+markdown, and push it.
+
+**Done:** the global and home instruction files widen § Changelog in every project to § Every change
+is logged in markdown: decisions, changelog, TODO and session summary, pointing to `~/dev/CLAUDE.md`
+§ Session workflow. Workspace step 3 says "every design decision". D109, a changelog line.
+
+**Open:** none from this session. The uncommitted D108 work on this branch was left as it was.
+
 ## 2026-12-09 — Commit and push without asking (D107)
 
 **Asked:** add to CLAUDE.md "be aggressive about committing and pushing", then commit all, push,

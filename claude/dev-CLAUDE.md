@@ -107,8 +107,8 @@ blocks first. They apply these rules; they do not replace them.
    every repo, and at `~/dev` the workspace TODO and recently active repos.
 2. **First commit in a repo** follows `dotfiles/docs/policy/security-and-privacy.md` §4 —
    `.gitignore` baseline, data tier, noreply identity, LICENSE, security CI workflow.
-3. **A decision that closes off an alternative earns an entry** in the project's
-   `docs/DECISIONS.md` (create it on the first entry; workspace tooling goes in
+3. **Every design decision — a choice that closes off an alternative — earns an entry** in the
+   project's `docs/DECISIONS.md` (create it on the first entry; workspace tooling goes in
    `dotfiles/docs/design-decisions.md`, workspace matters naming private specifics in
    `dotfiles/private/DECISIONS.md`), in the format and with the `Verified:` discipline of
    `dotfiles/docs/policy/ai-instructions.md` § Decisions need verification. Name the
