@@ -201,7 +201,7 @@ else
 fi
 PADJ_PLAN="none"
 LISTED=0
-if [ -f portfolio.md ] && awk 'NR==1 && $0=="---" {f=1; next} f && $0=="---" {exit} f' portfolio.md | grep -qE '^public:[[:space:]]*true[[:space:]]*$'; then LISTED=1; fi
+if [ -f portfolio.md ] && grep -qE '^public:[[:space:]]*true[[:space:]]*$' < <(awk 'NR==1 && $0=="---" {f=1; next} f && $0=="---" {exit} f' portfolio.md); then LISTED=1; fi
 if [ "$NO_PADJ" = 1 ]; then PADJ_PLAN="skipped (--no-padj)"
 elif [ "$SLUG" = "$PADJ_REPO" ]; then PADJ_PLAN="none: this is padj itself"
 elif [ "$VIS" != PUBLIC ]; then PADJ_PLAN="none: the repo is $VIS (padj lists public repos only)"
@@ -320,7 +320,7 @@ case "$PADJ_PLAN" in
     DONE="$DONE, and padj was rebuilt"
     SLUGPAGE="$(echo "$NAME" | tr '[:upper:]' '[:lower:]')"
     pdead=$(( $(date +%s) + WAIT_SECS ))
-    until curl -s --max-time 15 "$PADJ_URL/projects/$SLUGPAGE/" | grep -q ">$SHORT</code>"; do
+    until grep -q ">$SHORT</code>" < <(curl -s --max-time 15 "$PADJ_URL/projects/$SLUGPAGE/"); do
       [ "$(date +%s)" -lt "$pdead" ] || refuse "padj rebuilt, but $PADJ_URL/projects/$SLUGPAGE/ does not show $SHORT after ${WAIT_SECS}s"
       sleep "$POLL_SECS"
     done

@@ -103,7 +103,7 @@ audit_privacy() {
 run_gitleaks() {
   local repo name n args rpt gsz TIMEOUT_BIN gid scope hint
   TIMEOUT_BIN=""
-  command -v timeout  >/dev/null 2>&1 && TIMEOUT_BIN=timeout
+  command -v timeout  >/dev/null 2>&1 && TIMEOUT_BIN="timeout"
   [ -z "$TIMEOUT_BIN" ] && command -v gtimeout >/dev/null 2>&1 && TIMEOUT_BIN=gtimeout
   # Escape hatch for the full-workspace fork-exhaustion test, which exercises
   # the shell and does not need a ~10 minute scanner pass to do it. Not a user

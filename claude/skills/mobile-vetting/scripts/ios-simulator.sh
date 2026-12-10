@@ -27,7 +27,7 @@ fi
 UDID="$(printf '%s\n' "$LINE" | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')"
 NAME="$(printf '%s\n' "$LINE" | sed -E 's/^ +//; s/ \(.*//')"
 BOOTED_HERE=0
-if ! printf '%s\n' "$LINE" | grep -q '(Booted)'; then
+if ! grep -q "(Booted)" <<<"$LINE"; then
   xcrun simctl boot "$UDID"; BOOTED_HERE=1
 fi
 xcrun simctl bootstatus "$UDID" -b >/dev/null

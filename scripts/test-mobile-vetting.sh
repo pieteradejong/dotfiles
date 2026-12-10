@@ -81,10 +81,10 @@ doc_ids="$(grep -oE '^\| `[a-z0-9-]+`' "$SKILL/references/checklist.md" | tr -d 
 check "the audit defines at least 15 check ids ($(printf '%s\n' "$script_ids" | wc -l | tr -d ' '))" \
   test "$(printf '%s\n' "$script_ids" | wc -l)" -ge 15
 for id in $script_ids; do
-  printf '%s\n' "$doc_ids" | grep -qxF "$id" || bad "check id $id is not in references/checklist.md"
+  grep -qxF "$id" <<<"$doc_ids" || bad "check id $id is not in references/checklist.md"
 done
 for id in $doc_ids; do
-  printf '%s\n' "$script_ids" | grep -qxF "$id" || bad "checklist documents $id, which the audit never reports"
+  grep -qxF "$id" <<<"$script_ids" || bad "checklist documents $id, which the audit never reports"
 done
 ok "check ids in the script and the checklist agree"
 
@@ -183,7 +183,7 @@ expect_rc "edge.html passes" 0 "$rc"
 flagged="$(ids "$T/edge" | tr '\n' ' ')"
 check "edge.html: nothing flagged${flagged:+ (got: $flagged)}" clean "$T/edge"
 for id in hover-only tap-target tap-target-small small-text word-split body-scroller safe-area js-errors h-overflow media-width 100vh; do
-  ids "$T/edge" | grep -qxF "$id" && bad "edge.html is wrongly flagged $id"
+  grep -qxF "$id" < <(ids "$T/edge") && bad "edge.html is wrongly flagged $id"
 done
 ok "edge.html: hover in @media (hover), :focus-within twin, hover lift, label target, sr-only text, env() in a linked sheet, inline link, footnote link in <sup>, adjacent [1][2] footnotes in a sentence, Vercel insights 404, a 40-character hash in a narrow box, hyphens:auto, scroll container, table in a scroller, missing favicon: none flagged"
 check "edge.html: stacked 18 px links pass on WCAG 2.5.8 spacing (tap-target-spaced)" \
@@ -199,7 +199,7 @@ expect_rc "bad.html fails" 1 "$rc"
 found="$(jq -r '[.results[].findings[].check] | unique | .[]' "$T/bad/report.json")"
 for id in viewport-zoom h-overflow tap-target tap-target-small input-zoom small-text word-split safe-area \
           fixed-cover js-errors hover-only 100vh media-width img-srcset slow-lcp; do
-  if printf '%s\n' "$found" | grep -qxF "$id"; then ok "bad.html reports $id"; else bad "bad.html does not report $id"; fi
+  if grep -qxF "$id" <<<"$found"; then ok "bad.html reports $id"; else bad "bad.html does not report $id"; fi
 done
 check "bad.html: summary.fail equals the FAIL findings" \
   test "$(jq '.summary.fail' "$T/bad/report.json")" = "$(jq '[.results[].findings[] | select(.level == "FAIL")] | length' "$T/bad/report.json")"
