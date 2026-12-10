@@ -4,6 +4,20 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-10 — `cloud-check`: test a cloud backup connection and access to its content
+
+**Asked:** a maintenance script that tests the new Backblaze B2 connection and access to the files in it.
+
+**Changed:** new `bin/cloud-check` (six steps: rclone, remote, sign-in, bucket, content, optional `--write`
+probe; read-only by default; any rclone remote, default `b2-media`). 18 cases in `scripts/test-bin.sh` with a
+fake rclone, the publishability check, and the shellcheck list in `test.sh`. Documented in `bin/README.md` and
+`docs/maintenance.md` § Cloud backup connection check; CHANGELOG Added. No design-decision entry: the choices
+are specific to one private backup and are recorded in that private repo.
+
+**Verified:** `./test.sh bin` (see the commit). A live run against `b2-media` stops at sign-in with
+`401 unauthorized`: the script reports it correctly; the key itself still has to be re-entered (tracked
+outside this public repo).
+
 ## 2026-12-10 — Every change is logged in markdown, in every session (D109)
 
 **Asked:** make CLAUDE.md say that every design decision, TODO and changelog entry is logged in

@@ -663,6 +663,33 @@ scheduled job needs non-interactive AWS credentials, which is an open item
 
 ---
 
+## Cloud backup connection check (`cloud-check`)
+
+`cloud-check` answers "can this Mac still reach that backup, and see what is in it?" for any rclone
+remote. It defaults to `b2-media`, the Backblaze B2 copy of the media archive; the bucket name is
+not in this repo. Run it after creating or rotating a key, and before a backup run:
+
+```sh
+cloud-check                                   # b2-media, its only visible bucket, read-only
+cloud-check --write                           # also write and read back .cloud-check/probe.txt
+cloud-check --remote s3archive --bucket NAME --no-size   # another remote; skip the object count
+```
+
+| Step | Proves | A failure means |
+|---|---|---|
+| `[1/6]` rclone | installed, prints its version | `brew install rclone` |
+| `[2/6]` remote | `rclone listremotes` has it; prints its type | create it with `rclone config`, keys typed at its prompts |
+| `[3/6]` sign-in | the provider accepts the key (buckets listed) | 401/403: wrong or swapped key, or deleted; otherwise network |
+| `[4/6]` bucket | the bucket opens | more than one visible: pass `--bucket`; a bucket-limited key may need `--bucket` too |
+| `[5/6]` content | the objects can be listed: count, GB, top level | the key cannot list objects |
+| `[6/6]` write | `--write` only: probe written, read back, bytes equal | a read-only key, or Object Lock refusing the write |
+
+A failure at steps 1 to 4 skips the steps after it. The script never prints the remote's keys and
+never reads the rclone config file; it never deletes, and the probe stays. On a versioned or Object
+Lock bucket each `--write` run keeps one more tiny version of it. rclone calls use short timeouts
+(`--contimeout 15s --timeout 60s`), so a dead network fails in seconds. Tests: `./test.sh bin`, with a
+fake rclone (no network).
+
 ## Mac maintenance (manual)
 
 ```zsh

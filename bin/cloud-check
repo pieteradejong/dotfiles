@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+#
+# cloud-check — test the connection to a cloud backup remote (Backblaze B2 by default) through rclone,
+# and that the bucket and its content can be read. Read-only unless --write is given.
+#
+#   cloud-check                          check the default remote (b2-media), its only bucket
+#   cloud-check --remote NAME            any rclone remote (b2, s3, drive, azureblob, gcs, …)
+#   cloud-check --bucket NAME            the bucket to check, when the key sees more than one
+#   cloud-check --write                  also write one small probe file and read it back
+#   cloud-check --no-size                skip counting the bucket's objects and bytes (slow on big buckets)
+#
+# Steps: [1/6] rclone installed · [2/6] remote configured · [3/6] sign-in (list buckets) ·
+#        [4/6] bucket visible · [5/6] content readable (top level, object count and bytes) ·
+#        [6/6] write probe (only with --write; skipped otherwise).
+# The probe goes to <bucket>/.cloud-check/probe.txt, is read back and compared, and is never deleted.
+# On a versioned or Object Lock bucket every run keeps one more tiny version of it.
+# Never prints the remote's keys: only rclone's own error lines, and the remote's type.
+# Env: CLOUD_CHECK_REMOTE (default b2-media), CLOUD_CHECK_BUCKET, RCLONE (default rclone),
+#      NO_COLOR / FORCE_COLOR. Exit: 0 every check passed, 1 a check failed, 2 bad usage.
+
+set -u
+set -o pipefail
+
+REMOTE="${CLOUD_CHECK_REMOTE:-b2-media}"
+BUCKET="${CLOUD_CHECK_BUCKET:-}"
+RCLONE="${RCLONE:-rclone}"
+WRITE=""
+SIZE=1
+
+usage() { echo "usage: cloud-check [--remote NAME] [--bucket NAME] [--write] [--no-size]" >&2; exit 2; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --remote) [ $# -ge 2 ] && [ -n "$2" ] || usage; REMOTE="$2"; shift 2 ;;
+    --bucket) [ $# -ge 2 ] && [ -n "$2" ] || usage; BUCKET="$2"; shift 2 ;;
+    --write) WRITE=1; shift ;;
+    --no-size) SIZE=""; shift ;;
+    *) usage ;;
+  esac
+done
+REMOTE="${REMOTE%:}"
+
+# ── colour: decided once (repo-standards § Scripts) ──────────────────────────
+if [ -n "${NO_COLOR:-}" ]; then C=""
+elif [ -n "${FORCE_COLOR:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ] || [ -t 1 ]; then C=1
+else C=""; fi
+if [ -n "$C" ]; then
+  B=$'\033[1;36m'; G=$'\033[32m'; R=$'\033[1;31m'; Y=$'\033[33m'; D=$'\033[2m'; N=$'\033[0m'
+else B=""; G=""; R=""; Y=""; D=""; N=""; fi
+
+TOTAL=6
+T0=$(date +%s)
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/cloud-check.XXXXXX")" || exit 1
+trap 'rm -rf "$TMP"' EXIT
+OUT="$TMP/out"
+RESULTS=""   # lines: symbol|step|detail
+NPASS=0; NFAIL=0; NSKIP=0
+# Short timeouts, so a dead network fails in seconds, not minutes.
+RFLAGS="--contimeout 15s --timeout 60s --retries 1 --low-level-retries 2"
+
+elapsed() { echo "$(( $(date +%s) - $1 ))s"; }
+step() { printf '%s[%s/%s] ▶ %s%s\n' "$B" "$1" "$TOTAL" "$2" "$N"; }
+record() { RESULTS="$RESULTS$1|$2|$3
+"; }
+ok()   { NPASS=$((NPASS + 1)); printf '  %s✓ %s%s %s(%s)%s\n' "$G" "$2" "$N" "$D" "$3" "$N"; record "✓" "$1" "$2"; }
+bad()  { NFAIL=$((NFAIL + 1)); printf '  %s✗ %s%s %s(%s)%s\n' "$R" "$2" "$N" "$D" "$3" "$N"; record "✗" "$1" "$2"; }
+skp()  { NSKIP=$((NSKIP + 1)); printf '  %s▷ %s%s\n' "$Y" "$2" "$N"; record "▷" "$1" "$2"; }
+tail_err() { grep -v '^[[:space:]]*$' "$OUT" | tail -3 | sed "s/^/    ${D}/; s/\$/${N}/"; }
+
+# run_rc <label> <cmd...>: runs the command with output in $OUT and a dim heartbeat every 10 s.
+run_rc() {
+  local label="$1" s n=0 rc; shift
+  s=$(date +%s)
+  "$@" > "$OUT" 2>&1 &
+  local pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 1; n=$((n + 1))
+    if [ $((n % 10)) -eq 0 ]; then
+      printf '  %s… still running %s (%s) · %s%s\n' "$D" "$label" "$(elapsed "$s")" "$(tail -1 "$OUT" 2>/dev/null | cut -c1-80)" "$N"
+    fi
+  done
+  wait "$pid"; rc=$?
+  return $rc
+}
+
+finish() {
+  printf '\n%s▶ Summary%s  %scloud-check %s:%s · %s%s\n' "$B" "$N" "$D" "$REMOTE" "${BUCKET:+$BUCKET}" "$(elapsed "$T0")" "$N"
+  printf '%s' "$RESULTS" | while IFS='|' read -r sym name detail; do
+    [ -n "$sym" ] || continue
+    case "$sym" in ✓) col="$G" ;; ✗) col="$R" ;; *) col="$Y" ;; esac
+    printf '  %s%s%s %-18s %s\n' "$col" "$sym" "$N" "$name" "$detail"
+  done
+  if [ "$NFAIL" -gt 0 ]; then
+    printf '%s✗ %s passed, %s failed, %s skipped%s\n' "$R" "$NPASS" "$NFAIL" "$NSKIP" "$N"; exit 1
+  fi
+  printf '%s✓ %s passed, %s failed, %s skipped%s\n' "$G" "$NPASS" "$NFAIL" "$NSKIP" "$N"; exit 0
+}
+skip_rest() {  # skip_rest <from-step>: mark the remaining steps skipped after a blocking failure
+  local i names="rclone remote sign-in bucket content write"
+  i=0
+  for nm in $names; do
+    i=$((i + 1)); [ "$i" -ge "$1" ] || continue
+    skp "$nm" "skipped: an earlier step failed"
+  done
+  finish
+}
+
+# ── [1/6] rclone ─────────────────────────────────────────────────────────────
+step 1 "rclone installed"
+s=$(date +%s)
+if ver="$("$RCLONE" version 2>/dev/null | head -1)" && [ -n "$ver" ]; then
+  ok rclone "$ver" "$(elapsed "$s")"
+else
+  bad rclone "rclone not found (brew install rclone)" "$(elapsed "$s")"; skip_rest 2
+fi
+
+# ── [2/6] remote configured ──────────────────────────────────────────────────
+step 2 "remote '$REMOTE:' configured"
+s=$(date +%s)
+rtype="$("$RCLONE" listremotes --long 2>/dev/null | awk -v r="$REMOTE:" '$1 == r { print $2 }')"
+if [ -n "$rtype" ]; then
+  ok remote "$REMOTE: (type $rtype)" "$(elapsed "$s")"
+else
+  bad remote "no rclone remote '$REMOTE:' — create it with: rclone config (type the keys at its prompts)" "$(elapsed "$s")"
+  skip_rest 3
+fi
+
+# ── [3/6] sign-in: list buckets ──────────────────────────────────────────────
+step 3 "sign-in (list buckets)"
+s=$(date +%s)
+# shellcheck disable=SC2086  # RFLAGS is a list of flags
+if run_rc "list buckets" "$RCLONE" lsd $RFLAGS "$REMOTE:"; then
+  buckets="$(awk 'NF { print $NF }' "$OUT")"
+  nb="$(printf '%s\n' "$buckets" | grep -c . || true)"
+  ok sign-in "signed in; $nb bucket(s) visible" "$(elapsed "$s")"
+else
+  if grep -qiE '401|unauthori[sz]ed|bad_auth_token|InvalidAccessKeyId|SignatureDoesNotMatch|AccessDenied|403' "$OUT"; then
+    bad sign-in "the provider refused the key (401/403)" "$(elapsed "$s")"
+    tail_err
+    echo "    ${Y}⚠${N} Likely: keyID and applicationKey swapped, a typo or space in a pasted value, the"
+    echo "      key deleted, or (B2) the master key's ID used with an application key. Re-enter both"
+    echo "      with: rclone config → e (edit) → $REMOTE. The keys are never printed here."
+  else
+    bad sign-in "could not reach $REMOTE: (network or config)" "$(elapsed "$s")"
+    tail_err
+  fi
+  skip_rest 4
+fi
+
+# ── [4/6] bucket visible ─────────────────────────────────────────────────────
+step 4 "bucket visible"
+s=$(date +%s)
+if [ -z "$BUCKET" ]; then
+  if [ "$nb" = 1 ]; then
+    BUCKET="$buckets"
+  elif [ "$nb" = 0 ]; then
+    # A key limited to one bucket may not list it; the bucket must then be named.
+    bad bucket "no bucket listed; name it with --bucket NAME" "$(elapsed "$s")"; skip_rest 5
+  else
+    bad bucket "$nb buckets visible; pick one with --bucket NAME" "$(elapsed "$s")"; skip_rest 5
+  fi
+fi
+# shellcheck disable=SC2086
+if run_rc "open bucket" "$RCLONE" lsf $RFLAGS --max-depth 1 "$REMOTE:$BUCKET"; then
+  ok bucket "$BUCKET is readable" "$(elapsed "$s")"
+  top="$(grep -c . "$OUT" || true)"
+  first="$(head -5 "$OUT" | tr '\n' ' ')"
+else
+  bad bucket "$BUCKET cannot be opened" "$(elapsed "$s")"; tail_err; skip_rest 5
+fi
+
+# ── [5/6] content ────────────────────────────────────────────────────────────
+step 5 "content readable"
+s=$(date +%s)
+if [ -z "$SIZE" ]; then
+  ok content "$top top-level entries${first:+: $first}(count skipped: --no-size)" "$(elapsed "$s")"
+else
+  # shellcheck disable=SC2086
+  if run_rc "count objects" "$RCLONE" size $RFLAGS --json "$REMOTE:$BUCKET"; then
+    count="$(sed -n 's/.*"count":\([0-9]*\).*/\1/p' "$OUT")"
+    bytes="$(sed -n 's/.*"bytes":\([0-9]*\).*/\1/p' "$OUT")"
+    gb="$(awk -v b="${bytes:-0}" 'BEGIN { printf "%.2f", b / 1e9 }')"
+    if [ "${count:-0}" = 0 ]; then
+      ok content "bucket is empty (0 objects) — nothing backed up here yet" "$(elapsed "$s")"
+    else
+      ok content "${count} objects, ${gb} GB; top level: ${first}" "$(elapsed "$s")"
+    fi
+  else
+    bad content "could not list the bucket's objects" "$(elapsed "$s")"; tail_err
+  fi
+fi
+
+# ── [6/6] write probe ────────────────────────────────────────────────────────
+step 6 "write probe"
+s=$(date +%s)
+if [ -z "$WRITE" ]; then
+  skp write "skipped (read-only run; pass --write to write and read back a probe)"
+else
+  probe="$TMP/probe.txt"
+  printf 'cloud-check probe %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" > "$probe"
+  dest="$REMOTE:$BUCKET/.cloud-check/probe.txt"
+  # shellcheck disable=SC2086
+  if run_rc "upload probe" "$RCLONE" copyto $RFLAGS "$probe" "$dest" \
+     && run_rc "read probe back" "$RCLONE" cat $RFLAGS "$dest" && cmp -s "$OUT" "$probe"; then
+    ok write "wrote and read back .cloud-check/probe.txt (bytes match)" "$(elapsed "$s")"
+  else
+    bad write "probe write or read-back failed (key may be read-only)" "$(elapsed "$s")"; tail_err
+  fi
+fi
+
+finish

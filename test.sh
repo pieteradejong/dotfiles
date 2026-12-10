@@ -181,6 +181,7 @@ bin/deploy
 bin/whatsup
 bin/doc-dupes
 bin/media-backup
+bin/cloud-check
 bin/weekly-cleanup-check
 bin/maint-pretty
 bin/maintenance

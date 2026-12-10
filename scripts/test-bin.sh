@@ -1309,6 +1309,82 @@ MB_ARGS="" mb env FAKE_RC_CONVOS=1; rc=$?
 : > "$OUT"; grep -nE '\brm\b|--delete|delete-object' "$MB" > "$OUT"
 [ -s "$OUT" ] && fail "media-backup has no delete" || pass "media-backup has no delete"
 
+header "cloud-check (stub rclone; no network, no real remote)"
+
+CC="$BIN_DIR/cloud-check"
+CCS="$T/cc-stub"; CCALLS="$T/cc-calls"; mkdir -p "$CCS"
+# The stub answers like rclone. FAKE_CC picks the case: ok, noremote, auth401, nonet, two, empty, ro.
+cat > "$CCS/rclone" <<EOF
+#!/usr/bin/env bash
+echo "rclone \$*" >> "$CCALLS"
+m="\${FAKE_CC:-ok}"
+case "\$1" in
+  version) echo "rclone v9.9.9" ;;
+  listremotes) [ "\$m" = noremote ] || echo "fake-b2:        b2" ;;
+  lsd)
+    case "\$m" in
+      auth401) echo 'CRITICAL: failed to authorize account: Unknown 401 (401 unauthorized)' >&2; exit 1 ;;
+      nonet)   echo 'CRITICAL: dial tcp: lookup api.backblazeb2.com: no such host' >&2; exit 1 ;;
+      two)     echo "          -1 2026-12-10 00:00:00        -1 bucket-a"; echo "          -1 2026-12-10 00:00:00        -1 bucket-b" ;;
+      *)       echo "          -1 2026-12-10 00:00:00        -1 bucket-a" ;;
+    esac ;;
+  lsf) [ "\$m" = empty ] || { echo "videos/"; echo "audio/"; } ;;
+  size) if [ "\$m" = empty ]; then echo '{"count":0,"bytes":0,"sizeless":0}'; else echo '{"count":3,"bytes":2500000000,"sizeless":0}'; fi ;;
+  copyto) [ "\$m" = ro ] && { echo 'ERROR: 401 unauthorized: not entitled' >&2; exit 1; }
+          for a in "\$@"; do case "\$a" in -*|copyto|[0-9]*s|[0-9]) ;; *) [ -f "\$a" ] && cp "\$a" "$T/cc-probe" ;; esac; done; true ;;
+  cat) cat "$T/cc-probe" ;;
+  *) echo "unexpected: \$*" >&2; exit 3 ;;
+esac
+EOF
+chmod +x "$CCS/rclone"
+cc() { : > "$CCALLS"; env NO_COLOR=1 CLOUD_CHECK_REMOTE=fake-b2 RCLONE="$CCS/rclone" "$@" > "$OUT" 2>&1; }
+
+cc "$CC" --help; rc=$?
+[ "$rc" = 0 ] && grep -q 'Read-only unless --write' "$OUT" && [ ! -s "$CCALLS" ] && pass "--help shows usage and calls nothing" || fail "--help (rc=$rc)"
+cc "$CC" --delete; rc=$?
+[ "$rc" = 2 ] && [ ! -s "$CCALLS" ] && pass "unknown argument exits 2 and calls nothing" || fail "unknown argument (rc=$rc)"
+cc "$CC" --bucket; rc=$?
+[ "$rc" = 2 ] && pass "--bucket without a name exits 2" || fail "--bucket without a name (rc=$rc)"
+
+cc "$CC"; rc=$?
+[ "$rc" = 0 ] && grep -q '✓ signed in; 1 bucket(s) visible' "$OUT" && grep -q '✓ bucket-a is readable' "$OUT" \
+  && grep -q '3 objects, 2.50 GB; top level: videos/ audio/' "$OUT" && grep -q '▷ skipped (read-only run' "$OUT" \
+  && grep -q '✓ 5 passed, 0 failed, 1 skipped' "$OUT" \
+  && pass "default run: signs in, finds the one bucket, counts its content, skips the write" || fail "default run (rc=$rc): $(tail -3 "$OUT" | tr '\n' '|')"
+! grep -qE '^rclone (copyto|delete|deletefile|purge|rmdir|sync|move)' "$CCALLS" \
+  && pass "a default run calls only read commands" || fail "default run wrote: $(tr '\n' '|' < "$CCALLS")"
+grep -q -- '--contimeout 15s' "$CCALLS" && pass "network calls carry short timeouts" || fail "no timeouts on rclone calls"
+
+FAKE_CC=noremote cc "$CC"; rc=$?
+[ "$rc" = 1 ] && grep -q "no rclone remote 'fake-b2:'" "$OUT" && grep -q '✗ 1 passed, 1 failed, 4 skipped' "$OUT" \
+  && pass "missing remote fails and skips the rest" || fail "missing remote (rc=$rc)"
+FAKE_CC=auth401 cc "$CC"; rc=$?
+[ "$rc" = 1 ] && grep -q 'the provider refused the key (401/403)' "$OUT" && grep -q 'keyID and applicationKey swapped' "$OUT" \
+  && pass "a 401 is reported as a refused key, with the likely causes" || fail "401 (rc=$rc)"
+FAKE_CC=nonet cc "$CC"; rc=$?
+[ "$rc" = 1 ] && grep -q 'could not reach fake-b2:' "$OUT" && pass "a network error is told apart from a bad key" || fail "network error (rc=$rc)"
+FAKE_CC=two cc "$CC"; rc=$?
+[ "$rc" = 1 ] && grep -q '2 buckets visible; pick one with --bucket' "$OUT" && pass "two buckets and no --bucket asks for one" || fail "two buckets (rc=$rc)"
+FAKE_CC=two cc "$CC" --bucket bucket-b; rc=$?
+[ "$rc" = 0 ] && grep -q '✓ bucket-b is readable' "$OUT" && grep -q 'lsf .* fake-b2:bucket-b$' "$CCALLS" \
+  && pass "--bucket picks the bucket" || fail "--bucket (rc=$rc)"
+FAKE_CC=empty cc "$CC"; rc=$?
+[ "$rc" = 0 ] && grep -q 'bucket is empty (0 objects)' "$OUT" && pass "an empty bucket passes and says so" || fail "empty bucket (rc=$rc)"
+cc "$CC" --no-size; rc=$?
+[ "$rc" = 0 ] && ! grep -q '^rclone size' "$CCALLS" && grep -q 'count skipped: --no-size' "$OUT" \
+  && pass "--no-size skips the object count" || fail "--no-size (rc=$rc)"
+
+rm -f "$T/cc-probe"; cc "$CC" --write; rc=$?
+[ "$rc" = 0 ] && grep -q 'wrote and read back .cloud-check/probe.txt (bytes match)' "$OUT" \
+  && grep -q 'copyto .* fake-b2:bucket-a/.cloud-check/probe.txt$' "$CCALLS" && grep -q '✓ 6 passed' "$OUT" \
+  && pass "--write writes the probe, reads it back and compares" || fail "--write (rc=$rc): $(tail -3 "$OUT" | tr '\n' '|')"
+FAKE_CC=ro cc "$CC" --write; rc=$?
+[ "$rc" = 1 ] && grep -q 'probe write or read-back failed' "$OUT" && pass "a read-only key fails the write probe" || fail "read-only key (rc=$rc)"
+FORCE_COLOR=1 cc env -u NO_COLOR "$CC"; grep -q $'\033\[' "$OUT" && pass "FORCE_COLOR turns colour on" || fail "FORCE_COLOR"
+cc "$CC"; ! grep -q $'\033\[' "$OUT" && pass "NO_COLOR and a pipe give plain text" || fail "colour in plain output"
+: > "$OUT"; grep -nE 'rclone (delete|deletefile|purge|rmdir|sync|move)|config show|\.config/rclone' "$CC" > "$OUT"
+[ -s "$OUT" ] && fail "cloud-check never deletes or reads the rclone config" || pass "cloud-check never deletes or reads the rclone config"
+
 header "mem-report + write-report (stub tools, temp REPORT_DIR; D86)"
 
 MEMR="$BIN_DIR/mem-report"; WREP="$BIN_DIR/write-report"
@@ -1813,7 +1889,7 @@ done
 
 header "publishability"
 
-for f in "$LLM" "$CLEANUP" "$BIN_DIR/maint-pretty" "$BIN_DIR/maintenance" "$BIN_DIR/mem-report" "$BIN_DIR/write-report" "$BIN_DIR/control-room" "$BIN_DIR/agents-app" "$BIN_DIR/maintenance-app" "$RCDEV" "$RCDEV_PLIST" "$RCDEV_PROJ_PLIST" "$VP" "$MB" "$BIN_DIR/README.md"; do
+for f in "$LLM" "$CLEANUP" "$BIN_DIR/maint-pretty" "$BIN_DIR/maintenance" "$BIN_DIR/mem-report" "$BIN_DIR/write-report" "$BIN_DIR/control-room" "$BIN_DIR/agents-app" "$BIN_DIR/maintenance-app" "$RCDEV" "$RCDEV_PLIST" "$RCDEV_PROJ_PLIST" "$VP" "$MB" "$CC" "$BIN_DIR/README.md"; do
   : > "$OUT"
   grep -nE '/Users/[a-z]' "$f" > "$OUT" 2>&1
   [ -s "$OUT" ] && fail "$(basename "$f") contains no absolute /Users/<name>/ path" \
