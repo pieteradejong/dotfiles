@@ -59,15 +59,7 @@ node-express) · rn-supabase: Expo QR code, `w` for web.
   include them in sweeps over `templates/`. Per-directory state: `templates/INVENTORY.md`.
   `templates/` itself is not a git repo, so its shared `*.md` files are disk-only; each curated template is one.
 
-## Changelog in every project
+## Records
 
-- Every project keeps a `CHANGELOG.md` at its root in
-  [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) shape. If a project has none, create
-  it with an `[Unreleased]` heading the first time you make a change there.
-- A behaviour-relevant change gets one line under `[Unreleased]` in the same session, under
-  `Added`, `Changed`, `Fixed` or `Removed`. That covers a command, flag, output, schedule, check
-  or default a user or a scheduled job can see. Formatting, typo and pure-refactor changes owe no
-  entry.
-- Exempt: `projects/scratch/`, forks, upstream clones and do-not-touch repos. Their history
-  belongs to someone else.
-- Full rule and enforcement: `~/dev/dotfiles/docs/policy/repo-standards.md` § Changelog.
+Changelog, decisions, TODO and session summaries follow `~/.claude/CLAUDE.md` § Every
+change is logged in markdown, which loads in every session; it is not restated here (D110).

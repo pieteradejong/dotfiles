@@ -150,41 +150,41 @@ symbol or emoji, so the meaning survives `NO_COLOR`, pipes and colour-blindness.
 
 ## Every change is logged in markdown
 
-Every session, wherever it starts, leaves its record in markdown files committed with the work.
-The full rules are `~/dev/CLAUDE.md` § Session workflow, steps 3–6; the `log` skill carries them
-out.
+Every session, wherever it starts, leaves its record in markdown committed with the work. This is
+the one statement outside `~/dev`; other files point here. Full rules: `~/dev/CLAUDE.md`
+§ Session workflow, steps 3–6; the `log` skill carries them out.
 
 - **Design decisions** → `docs/DECISIONS.md`: every choice that closes off an alternative, with
-  the rejected option, why, and a `Verified:` line. Workspace tooling goes in
+  the rejected option, why, and a `Verified:` line. Workspace tooling:
   `~/dev/dotfiles/docs/design-decisions.md`.
-- **Changelog** → `CHANGELOG.md` at the root, in
-  [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) shape. A behaviour-relevant change gets
-  one line under `[Unreleased]` in the same session, under `Added`, `Changed`, `Fixed` or
-  `Removed`. That covers a command, flag, output, schedule, check or default a user or a scheduled
-  job can see. Formatting, typo and pure-refactor changes owe no entry. Full rule and enforcement:
-  `~/dev/dotfiles/docs/policy/repo-standards.md` § Changelog.
-- **Open items** → `TODO.md`: one dated `- [ ]` line per thing left undone. Tick items, never
-  delete them.
-- **Session summary** → a dated section in `docs/SESSIONS.md`, newest first.
-- A missing file is created on its first entry (`CHANGELOG.md` with an `[Unreleased]` heading).
-  Outside a repo, such as `~/.claude` or `~`, the record goes in the repo that owns the file:
-  `~/dev/dotfiles` for Claude config. If no repo owns it, ask where.
-- Exempt: `projects/scratch/`, forks, upstream clones and do-not-touch repos. Their history
-  belongs to someone else. Nothing private goes in a public repo's log.
+- **Changelog** → `CHANGELOG.md` ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/)): one
+  line under `[Unreleased]` per behaviour-relevant change (a command, flag, output, schedule, check
+  or default a user or scheduled job can see), in the same session. Formatting, typos and pure
+  refactors owe none. → `~/dev/dotfiles/docs/policy/repo-standards.md` § Changelog.
+- **Open items** → `TODO.md`: one dated `- [ ]` line each. Tick items, never delete them.
+- **Session summary** → a dated section in `docs/SESSIONS.md`, newest first, for multi-step or
+  multi-day work or work left open; a small change is recorded by its commit and changelog (D110).
+- A missing file is created on its first entry (`CHANGELOG.md` with `[Unreleased]`). Outside a
+  repo (`~/.claude`, `~`) the record goes in the repo that owns the file (`~/dev/dotfiles` for
+  Claude config), else ask. Exempt: `projects/scratch/`, forks, upstream clones, do-not-touch
+  repos. Nothing private goes in a public repo's log.
 
 ## Commit and push
 
-Pieter wants work committed and pushed aggressively. This is a standing authorization: it counts
-as being asked to commit and push, so don't wait for a prompt and don't ask each time.
+Pieter wants work committed and pushed aggressively. This is a standing authorization (D107): it
+counts as being asked to commit and push, so don't wait for a prompt and don't ask each time.
 
-- **Commit early and often**: after every coherent, working step, not only at the end of a task.
-  Small commits with clear messages; stage only the files you changed, never someone else's
-  uncommitted work.
-- **Push right after committing.** Follow the repo's branch convention; if it has none, branch off
-  the default branch first.
-- **Watch CI after every push** (D108): `gh run list --branch <branch> --limit 3`, then
-  `gh run watch <id> --exit-status`. Red is not done: fix it before the next task, or put it in
-  `TODO.md` and say so.
+- **Commit early and often**: after every coherent, working step. Small commits with clear
+  messages; stage only your own files, never someone else's uncommitted work.
+- **Push right after committing.** Follow the repo's branch convention; with none, stay on the
+  checked-out branch, but branch first off the default branch of a repo that deploys on push (a
+  Vercel project): a production deploy still needs confirmation. New branch: `git push -u origin`.
+- **Watch CI without blocking** (D108): `gh run watch <id> --exit-status` as a background command;
+  keep working and read it before the final message. Red is not done: fix it next, or `TODO.md`.
+- **End every task clean** (D110): nothing of yours uncommitted or unpushed in a repo the session
+  touched. The `Stop` hook `stop-git-check.sh` asks once when one has uncommitted changes, unpushed
+  commits or no upstream. The final message says `✓ <sha> pushed to <branch> · CI <state>`, or
+  `⚠ not pushed: <reason>` with a dated `TODO.md` line, and names any branch left unmerged.
 - **Guardrails still hold**: only repos whose `origin` owner is `pieteradejong`; never do-not-touch
   repos, forks or upstream clones; never force-push or rewrite pushed history; never commit
   secrets, `.env*` or `dotfiles/private/**` content; run the repo's `./test.sh` or pre-commit

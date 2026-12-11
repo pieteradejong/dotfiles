@@ -343,6 +343,7 @@ this existed.
 | Behaviour change ⇒ `CHANGELOG.md` line under `[Unreleased]` | [changelog](#changelog) | `no-changelog-entry`, `changelog-no-unreleased` block, `decision-ref-missing` warn / — ; the assistant: `stop-log-check.sh` | — (local only: CI cannot see the session) | `no-changelog` |
 | Decision entries carry `Verified:` | [ai-instructions § Decisions](ai-instructions.md#decisions-need-verification) | `decision-unverified` block / — ; the assistant: `stop-log-check.sh` | — | `decisions-unverified` |
 | Open work ⇒ a `TODO.md` item, never only the closing summary | [ai-instructions § Open items](ai-instructions.md#open-items-live-in-todomd) | — / — ; the assistant: `prompt-followup.sh` on every prompt, `stop-log-check.sh` at turn end | — | — |
+| Work committed and pushed before a turn ends | `~/.claude/CLAUDE.md` § Commit and push; D107, D110 | — / — ; the assistant: `stop-git-check.sh` at turn end | — | — |
 | Logs hold no duplicate entries | [ai-instructions § Redundancy](ai-instructions.md#logs-are-checked-for-redundancy) | — / — ; the assistant: `stop-log-check.sh` runs `doc-dupes` on the logs touched | — | `docs-redundant` |
 | `init.sh` and `test.sh` in every repo with code, `run.sh` where runnable | [scripts](#scripts-initsh-testsh-and-runsh); D108 | — / `no-test-sh` block (`test.sh` only) | gate | `no-project-scripts` (WARN without `test.sh`) |
 | `test.sh` actually tests, and has the standard shape | [scripts](#scripts-initsh-testsh-and-runsh); D87, D108 | — / `test-sh-shallow` block | gate | `test-sh-shallow` (WARN), `test-sh-shape`, `no-tests` |
@@ -358,7 +359,7 @@ this existed.
 | Audit output never inside a git repo | [security §13](security-and-privacy.md#13-audit-tool-design-rules) | assistant only | — | — |
 | Confirm before outward-facing actions | [AI and external services](ai-and-external-services.md) | assistant only | — | — |
 | Never relicense or reshape a fork | [licensing](#licensing) | standards skip forks | — | forks skipped |
-| Web UI vetted for mobile before it is done | `~/dev/CLAUDE.md` hard rule; `claude/skills/mobile-vetting` (D75) | assistant only (the skill's audit, exit 0) | — | — |
+| Web UI vetted for mobile before it ships (before a deploy, after a layout change) | `~/dev/CLAUDE.md` hard rule; `claude/skills/mobile-vetting` (D75, D110) | assistant only (the skill's audit, exit 0) | — | — |
 | README, description, archive, default branch, deploy target (A1, A2, A5, B4, B6) | [tiers](#github-standard--tiers) | — | — | not checked: `private/registers/github-baseline.md` by hand |
 
 ---

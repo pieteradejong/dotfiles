@@ -41,8 +41,8 @@ question is asked again of what is already declared (D94).
     `--env-file`, `tomllib`, `zoneinfo`; the list is the `deps-vet` skill's
     `references/native-replacements.md`);
   - **trivial**: fewer than about 20 lines of your own code would replace it.
-- **When:** whenever a session changes a manifest, the first time a session works in a repo,
-  before a commit or deploy that touched a manifest, and weekly in dotaudit.
+- **When:** whenever a session changes a manifest, before the commit or deploy that carries it,
+  and weekly in dotaudit; a repo's `test.sh` `unused-deps` step runs it on every test run (D110).
 - **How:** the `deps-vet` skill. Its helper runs `knip` (JS/TS) and `deptry` (Python) at exact
   pins through `npx --yes` and `uvx`, read-only. A tool that could not run means *not checked*,
   never clean. A repo's `test.sh` carries the same pinned check as its `unused-deps` step

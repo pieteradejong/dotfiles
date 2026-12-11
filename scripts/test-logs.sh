@@ -18,6 +18,7 @@
 #   7. security/gate.sh              no-changelog-entry, changelog-no-unreleased,
 #                                    decision-unverified, decision-ref-missing
 #   8. dotaudit (20-policy.sh)       no-changelog, decisions-unverified, docs-redundant
+#   8d. claude/hooks/stop-git-check.sh the Stop hook: uncommitted / unpushed work
 #   9. registration and docs         settings.json, test.sh, the Enforcement table
 #
 # Every case builds throwaway repos under a temp dir with a fixture global git
@@ -690,6 +691,54 @@ out="$(printf 'not json' | "$SL_HOOK")"; rc=$?
 [ "$rc" = 0 ] && [ -n "$out" ] && pass "statusline: bad JSON still prints a line and exits 0" || fail "bad JSON: rc=$rc"
 
 # ================================================================================
+header "8d. claude/hooks/stop-git-check.sh — work committed and pushed before a turn ends (D110)"
+GITCHK="$DOTFILES_DIR/claude/hooks/stop-git-check.sh"
+export CLAUDE_GIT_STATE_DIR="$T/gitstate"
+gc_json() { printf '{"session_id":"%s","cwd":"%s","transcript_path":"%s","stop_hook_active":%s}' "$1" "$2" "${3:-}" "${4:-false}"; }
+gc_run() { gc_json "$@" | "$GITCHK"; }
+blocks() { printf '%s' "$1" | jq -e '.decision == "block"' >/dev/null 2>&1; }
+
+mk_repo gcclean
+out="$(gc_run s1 "$d")"; rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && pass "a clean, pushed repo lets the turn end" || fail "clean: rc=$rc out=$out"
+
+mk_repo gcdirty; echo more >> README.md
+out="$(gc_run s2 "$d")"
+blocks "$out" && printf '%s' "$out" | grep -q 'gcdirty: 1 uncommitted' && pass "uncommitted changes block, naming the repo" || fail "dirty: $out"
+out="$(gc_run s2 "$d")"
+[ -z "$out" ] && pass "the same state is asked about once per session" || fail "asked twice: $out"
+touch extra.md
+out="$(gc_run s2 "$d")"
+blocks "$out" && pass "a changed state is asked about again" || fail "changed state: $out"
+out="$(gc_run s3 "$d" "" true)"
+[ -z "$out" ] && pass "stop_hook_active never loops" || fail "loop: $out"
+
+mk_repo gcahead; echo doc >> README.md; git add -A; git commit -qm doc >/dev/null 2>&1
+out="$(gc_run s4 "$d")"
+blocks "$out" && printf '%s' "$out" | grep -q 'gcahead: 1 unpushed commit(s) on main' && pass "unpushed commits block" || fail "ahead: $out"
+
+mk_repo gcnoup; git checkout -qb feature; echo doc >> README.md; git add -A; git commit -qm doc >/dev/null 2>&1
+out="$(gc_run s5 "$d")"
+blocks "$out" && printf '%s' "$out" | grep -q 'branch feature has no upstream' && pass "a never-pushed branch blocks, with the push -u hint" || fail "no upstream: $out"
+
+mk_repo gcforeign someoneelse; echo more >> README.md
+out="$(gc_run s6 "$d")"
+[ -z "$out" ] && pass "a repo whose remote owner is not ours is skipped" || fail "foreign: $out"
+
+mk_bare_repo gclocal; echo more >> README.md
+out="$(gc_run s7 "$d")"
+[ -z "$out" ] && pass "a repo with no origin is skipped" || fail "no origin: $out"
+
+mk_repo gcvia; echo more >> README.md
+TR="$T/gc-transcript.jsonl"; printf '{"type":"assistant","message":{"content":[{"type":"tool_use","input":{"file_path":"%s/README.md"}}]}}\n' "$d" > "$TR"
+out="$(gc_run s8 "$T" "$TR")"
+blocks "$out" && printf '%s' "$out" | grep -q 'gcvia' && pass "a repo written through the transcript is checked from outside it" || fail "transcript: $out"
+
+out="$(printf 'not json' | "$GITCHK")"; rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && pass "bad JSON exits 0 silently" || fail "bad JSON: rc=$rc out=$out"
+cd "$T" || exit 1
+
+# ================================================================================
 header "9. Registration and docs"
 SET="$DOTFILES_DIR/claude/settings.json"
 jq -e '[.hooks.Stop[] | .hooks[].command] | any(test("stop-log-check\\.sh$"))' "$SET" >/dev/null \
@@ -700,9 +749,11 @@ jq -e '[.hooks.UserPromptSubmit[] | .hooks[].command] | any(test("prompt-followu
   && pass "settings.json registers prompt-followup.sh under UserPromptSubmit" || fail "UserPromptSubmit hook not registered"
 jq -e '[.hooks.Stop[] | .hooks[].command] | any(test("stop-notify\\.sh$"))' "$SET" >/dev/null \
   && pass "settings.json registers stop-notify.sh under Stop" || fail "stop-notify hook not registered"
+jq -e '[.hooks.Stop[] | .hooks[].command] | any(test("stop-git-check\\.sh$"))' "$SET" >/dev/null \
+  && pass "settings.json registers stop-git-check.sh under Stop" || fail "stop-git-check hook not registered"
 jq -e '.statusLine.command | test("statusline\\.sh$")' "$SET" >/dev/null \
   && pass "settings.json uses statusline.sh as the statusLine" || fail "statusLine not registered"
-for f in security/lib/logs.sh bin/whatsup bin/doc-dupes claude/hooks/session-start.sh claude/hooks/prompt-followup.sh claude/hooks/stop-log-check.sh claude/hooks/stop-notify.sh claude/hooks/statusline.sh scripts/test-logs.sh; do
+for f in security/lib/logs.sh bin/whatsup bin/doc-dupes claude/hooks/session-start.sh claude/hooks/prompt-followup.sh claude/hooks/stop-log-check.sh claude/hooks/stop-notify.sh claude/hooks/stop-git-check.sh claude/hooks/statusline.sh scripts/test-logs.sh; do
   grep -qx "$f" "$DOTFILES_DIR/test.sh" && pass "test.sh shellchecks $f" || fail "test.sh does not shellcheck $f"
 done
 grep -q 'run_suite logs' "$DOTFILES_DIR/test.sh" && pass "test.sh runs this suite (./test.sh logs)" || fail "suite not wired"

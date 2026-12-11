@@ -92,7 +92,8 @@ exposure accumulated anyway. Anything mechanical — block a command, run a form
 bypass — needs a hook in `settings.json` or a git-level check. The git gate and the
 [assistant guardrail](security-and-privacy.md#14-assistant-guardrails) are that layer for security;
 the `SessionStart`, `UserPromptSubmit` and `Stop` hooks (`session-start.sh`, `prompt-followup.sh`,
-`stop-log-check.sh`) are that layer for the session workflow's decision, changelog and TODO steps.
+`stop-log-check.sh`) are that layer for the session workflow's decision, changelog and TODO steps,
+and `stop-git-check.sh` for ending every task committed and pushed (D110).
 
 | Settings file | Scope |
 |---|---|

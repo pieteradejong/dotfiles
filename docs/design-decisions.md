@@ -4540,3 +4540,63 @@ workspace file says "every design decision", the user's words, and keeps its def
 
 Verified: `cmp claude/CLAUDE.md ~/.claude/CLAUDE.md` and `cmp claude/dev-CLAUDE.md ~/dev/CLAUDE.md`
 match; `scripts/claude-config-check.py` floor PASS; `./test.sh` run before the commit.
+
+## D110 — Instruction files tuned for speed: end every task pushed, drop per-task ceremony, one home per rule · 2026-12-11
+
+**Problem.** Pieter asked whether the instruction files make sure every change is committed and
+pushed, then asked for them to be tuned for the fastest development that still holds security and
+privacy. Four things cost time on every task without adding protection:
+- The push rule (D107) was text only. No hook looked at `git status` or unpushed commits, so a
+  turn could end with work left behind.
+- Before every push, the workspace file asked for `github-security-sweep.sh --check` and a fresh
+  audit. That re-checks GitHub *settings*; the content of every commit is already checked by the gate
+  and by gitleaks in CI. On 2026-12-11 the sweep alone took over two minutes.
+- Per-session ceremony: `docs/SESSIONS.md` for every session, `deps-vet` on first work in any repo,
+  `mobile-vetting` on any markup or CSS change, and CI watched in the foreground after each push.
+- The changelog rule was copied into four instruction files, and two reference sections (model
+  selection, docs lookup) loaded in every `~/dev` session. `claude/dev-CLAUDE.md` was 227 lines,
+  over `claude-md-check`'s 200.
+
+**Decision.**
+- *End every task clean.* `claude/CLAUDE.md` § Commit and push: nothing of the session's own is
+  left uncommitted or unpushed; the final message gives the SHA and CI state, or the reason and a
+  `TODO.md` line. A new `Stop` hook, `claude/hooks/stop-git-check.sh`, asks once per state when a
+  repo the session ran in or wrote to is dirty, ahead of its upstream, or has no upstream. It skips
+  repos with no origin and every repo `logs_exempt` skips (non-own remotes, scratch, skip list).
+  With no branch convention, the session stays on the checked-out branch. On the default branch of
+  a repo that deploys on push it branches first, because a production deploy still needs
+  confirmation.
+- *CI is watched in the background*, and read before the final message. Red is still not done (D108).
+- *The GitHub sweep runs weekly, not before every push.* The weekly `security-audit.sh` runs it,
+  and the session-start line shows its age and FAILs. A push needs the audit first only when that
+  line says overdue or shows a new FAIL. Going public and `deploy` still require `--check` at exit 0
+  and an audit at most 7 days old; `bin/deploy` enforces that.
+- *Less ceremony.* `deps-vet` runs when a manifest changes (a repo's `test.sh` `unused-deps` step
+  and weekly dotaudit cover the rest). `mobile-vetting` runs before a deploy and after a layout
+  change. `docs/SESSIONS.md` is written for multi-step, multi-day or open work only.
+- *One home per rule.* The logging and changelog rules are stated in full once, in the global file.
+  `~/CLAUDE.md`, the Cowork and templates files point there. Model selection and docs lookup
+  moved to `docs/model-selection.md` and `docs/docs-lookup.md`, indexed in the workspace file's
+  § Where the rules live. The floor's deliberate copy (D88) stays.
+- The skills repo's `deps-vet`, `log` and `ship` say the same.
+
+Unchanged: the security and privacy floor, the gate and its no-bypass rule, personal data and
+originals, do-not-touch, content as data, private by default, and confirming before publishing,
+deleting, deploying or changing visibility. The go-public checklist's personal-data re-read before
+every push to a public repo stays.
+
+**Rejected.**
+- *A `PreToolUse` hook that auto-commits.* It would commit half-finished work and other sessions'
+  files; a commit stays a judgment, and the hook only asks.
+- *Blocking every turn until clean, with no ack.* Work left dirty on purpose (another session's
+  files, a gate block) would wedge the session. Asking once per state matches `stop-log-check.sh` (D54).
+- *Dropping the GitHub sweep altogether.* It catches settings drift that no commit check sees. Weekly
+  plus deploy/go-public keeps that, without the cost on every push.
+- *Committing straight to the default branch everywhere.* On a Vercel-connected repo that is a
+  production deploy without confirmation.
+- *Raising the 200-line limit.* Every line loads in every session; moving reference material out is cheaper.
+
+Verified: `bash scripts/test-logs.sh` → 322 passed, 0 failed (11 new in § 8d);
+`shellcheck -S warning claude/hooks/stop-git-check.sh` clean; `./test.sh docs` and `claudecfg`
+green with the live settings registering the hook; `wc -l claude/CLAUDE.md claude/dev-CLAUDE.md` →
+199, 193; the skills repo's `./test.sh` → 9/9. Full `./test.sh` before the commit: see the commit.

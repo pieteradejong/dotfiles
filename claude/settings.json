@@ -127,6 +127,15 @@
         "hooks": [
           {
             "type": "command",
+            "command": "$HOME/dev/dotfiles/claude/hooks/stop-git-check.sh",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
             "command": "$HOME/dev/dotfiles/claude/hooks/stop-notify.sh",
             "timeout": 5
           }

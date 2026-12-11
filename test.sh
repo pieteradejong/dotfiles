@@ -140,6 +140,7 @@ claude/hooks/session-start.sh
 claude/hooks/stop-log-check.sh
 claude/hooks/prompt-followup.sh
 claude/hooks/stop-notify.sh
+claude/hooks/stop-git-check.sh
 claude/hooks/statusline.sh
 scripts/dev-audit.sh
 scripts/audit/lib.sh

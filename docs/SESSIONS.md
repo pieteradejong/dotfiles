@@ -4,6 +4,26 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-11 — Instruction files tuned for speed; every task ends pushed (D110)
+
+**Asked:** does CLAUDE.md make sure every change is committed and pushed; then tune the instruction
+files for the fastest development that keeps security and privacy, keep them consistent, commit
+and push everything, and document it all in markdown.
+
+**Done:**
+- Committed and pushed the D108 work left uncommitted on 2026-12-09 (`ed97ea6`), after a green full `./test.sh`.
+- New `Stop` hook `claude/hooks/stop-git-check.sh`, with 11 test cases, registered in the repo and the live settings.
+- `claude/CLAUDE.md`, `claude/dev-CLAUDE.md`, `claude/cowork-CLAUDE.md` and `claude/templates-CLAUDE.md`,
+  each copied to its live location, plus `~/CLAUDE.md`, edited in place: end every task clean, CI in the background,
+  sweep weekly rather than per push, less ceremony, one home per rule. `docs/model-selection.md` and
+  `docs/docs-lookup.md` are new. The policy docs and the `mobile-vetting` skill match, and the skills
+  repo's `deps-vet`, `log` and `ship` follow it.
+- D110, two CHANGELOG lines, two D108 TODO items ticked, one new TODO item.
+
+**Open:** the pre-push sweep found one private repo without Dependabot alerts (named in the
+workspace TODO). Fixing it needs `github-security-sweep.sh --apply`, which waits for Pieter's
+confirmation. CI on `tests-rule` was already red on the runner before this session (TODO, D109).
+
 ## 2026-12-10 — `cloud-check`: test a cloud backup connection and access to its content
 
 **Asked:** a maintenance script that tests the new Backblaze B2 connection and access to the files in it.
