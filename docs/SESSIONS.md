@@ -18,7 +18,17 @@ then document everything, commit and push.
 - Lint of all 114 in-scope `test.sh` files under `~/dev`: 8 pass, 106 fail. Worktrees, backups,
   `audit-reports/` and do-not-touch repos were left out.
 
-**Open (TODO):** converting the other ~105 repos needs Pieter's go-ahead for a multi-agent run.
+**Sweep (same day, at Pieter's go-ahead):** a 10-agent workflow ported 98 `test.sh` files in 91
+repos. 89 were converted, every one lint-clean on the runner's checks, and 2 were skipped (a dirty
+`CHANGELOG.md`). Of the converted: 45 pushed, 39 committed locally, 5 not under git (originals
+backed up to the session scratchpad first). Most local-only commits were held by the push gate's
+`no-tests-ci` (D108): no workflow runs `./test.sh`. Others were held by older unpushed commits, an
+archived repo, or a missing remote. Every red suite after the port was red before it, or became
+visible because the old script stopped at its first failure. Per-repo table (private):
+`~/dev/audit-reports/2026-12-11-verbose-testsh-sweep.md`.
+
+**Open (TODO):** the gate-held pushes, the deploy-on-push branches waiting for a merge OK, the 15
+files not converted.
 `templates/*/test.sh` is not under git, and `projects/forparents` held another session's
 uncommitted `test.sh` edits; neither was converted.
 
