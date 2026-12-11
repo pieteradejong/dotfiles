@@ -4472,6 +4472,51 @@ Verified: `python3 scripts/claude-config-check.py` → floor PASS (the 2 hooks F
 change); `diff claude/CLAUDE.md ~/.claude/CLAUDE.md` and `diff claude/dev-CLAUDE.md ~/dev/CLAUDE.md`
 → no output.
 
+## D108 — Every pushed repo with code is tested in CI; the gate checks the wiring · 2026-12-09
+
+**Problem.** `repo-standards.md` § Scripts said every repo with code has a `test.sh` and that CI
+runs it, and `~/dev/CLAUDE.md` said `test.sh` exits 0 before a commit "where a repo has one".
+Nothing enforced either. The gate never looked at `test.sh`, no hook ran it, CI only ran the
+security workflow, and dotaudit reported the gaps as INFO. The 2026-12-08 audit found 8 repos with
+no `test.sh`, 3 whose `test.sh` runs no test command and 28 that track no test files. A red CI run
+(edgeapp) surfaced only in the weekly audit.
+
+**Decision.** Pieter chose this on 2026-12-09:
+- The push gate (`check_tests_at` in `security/gate.sh`, from `check_repo_at`, so the local
+  pre-push and `gate.sh ci` in `security-reusable.yml` both enforce it) blocks a repo with a code
+  manifest that has no `test.sh` (`no-test-sh`), a `test.sh` matching no test runner
+  (`test-sh-shallow`), or no workflow running `./test.sh` (`no-tests-ci`). Docs-only repos and
+  listed personal-data repos are exempt; forks and non-own remotes already skip the standards.
+- The gate checks the wiring and runs nothing. CI runs the tests.
+- After a push the assistant watches the run (`claude/CLAUDE.md` § Commit and push, the `ship`
+  skill's step 9). Red is not done. `ci-status.py` reports a red tests workflow as a FAIL.
+- The patterns live once in `security/patterns.sh`. dotaudit reports the same gaps as WARN, so
+  repos not pushed since still show up. The ship preflight predicts the three blocks with the
+  same patterns.
+
+**Rejected.**
+- *`test.sh` in pre-push.* This is the strictest option, but every push would wait for the full
+  suite, and some suites take minutes. CI runs the same script anyway.
+- *`test.sh` in pre-commit.* It works against D107's small, frequent commits.
+- *Warn for 30 days, then block.* A date switch in the gate is one more thing to remember and
+  remove. Blocking on the next push is how `no-security-ci` rolled out, and it worked.
+- *Add `test.sh` and CI to every repo now.* That touches repos nobody is working on, and makes
+  bulk sweeps likely to reach forks.
+- *Also require tracked test files.* This would block 28 repos at once. A `test.sh` that runs
+  shellcheck, ruff or tsc is still a real check. `no-tests` stays a dotaudit finding.
+
+**Known gaps.**
+- `TESTS_CI_ERE` matches the text of a workflow. A tests job that is disabled with `if: false`,
+  or runs only on `workflow_dispatch`, still passes.
+- `QUALITY_RUNNER_ERE` counts `shellcheck` and `tsc` as testing.
+- A do-not-touch repo with a manifest is blocked on its next push, like any other own repo. Such
+  pushes happen only when Pieter asks for a change there.
+- The gate reads workflow text, not triggers. A tests workflow limited to `push: branches: [main]`
+  passes, but it leaves branch pushes untested; `skills` was like this until its D108 commit.
+- A shell-only repo with no code manifest (such as `skills`) counts as docs-only and is not bound.
+
+Verified: NOT YET — filled in after `./test.sh` and the first CI run on branch `tests-rule`.
+
 ## D109 — Every session logs decisions, changelog, TODO and summary in markdown, wherever it starts · 2026-12-10
 
 **Problem.** The rules to log design decisions, changelog lines, open items and a session summary in

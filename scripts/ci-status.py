@@ -21,8 +21,9 @@ left out by name, like every other audit.
 
 Usage:  scripts/ci-status.py                 markdown report on stdout
         scripts/ci-status.py --summary       LEVEL<TAB>text lines (security-audit.sh section 11):
-                                             FAIL a red security workflow (name has security,
-                                             gitleaks or codeql), WARN any other red repo or an
+                                             FAIL a red security or tests workflow (workflow or
+                                             failed job named security, gitleaks, codeql, ci or
+                                             test(s); D108), WARN any other red repo or an
                                              API error, INFO the counts. No run dates, so a
                                              repo that stays red is not "new" every week
         scripts/ci-status.py --out DIR       also write ci-status-YYYY-MM-DD.md and .tsv, mode 600
@@ -57,6 +58,9 @@ TODAY = date.fromisoformat(os.environ["TODAY"]) if os.environ.get("TODAY") else 
 RED = {"failure", "timed_out", "startup_failure", "action_required"}
 IGNORED = {"cancelled", "skipped", "neutral", "stale", None, ""}
 SECURITY_RE = re.compile(r"security|gitleaks|codeql", re.IGNORECASE)
+# A red tests workflow is a FAIL too (D108): every pushed repo is tested in CI, and red is not done.
+# Matched against the workflow name and the names of its failed jobs.
+TESTS_RE = re.compile(r"(^|[^a-z])(ci|tests?)([^a-z]|$)", re.IGNORECASE)
 ORDER = ("red", "error", "stale", "none", "green")
 
 
@@ -145,13 +149,14 @@ def check_repo(repo):
         row["last"] = last.isoformat()
         red = sorted((r for r in counted if r.get("conclusion") in RED), key=lambda r: r.get("name") or "")
         if red:
-            bits = []
+            bits, fail = [], False
             for r in red:
                 d = failed_detail(name, r["id"])
                 bits.append(f"{r.get('name')} ({r.get('conclusion')}, {day(r.get('created_at'))}"
                             + (": " + "; ".join(d) if d else "") + ")")
-            row.update(status="red", detail=" · ".join(bits),
-                       security=any(SECURITY_RE.search(r.get("name") or "") for r in red))
+                names = [r.get("name") or ""] + [p.split(" → ")[0] for p in d]
+                fail = fail or any(SECURITY_RE.search(x) or TESTS_RE.search(x) for x in names)
+            row.update(status="red", detail=" · ".join(bits), security=fail)
         elif last < TODAY - timedelta(days=STALE_DAYS):
             row.update(status="stale", detail=f"newest run {last}, over {STALE_DAYS} days ago")
         else:

@@ -29,6 +29,28 @@ is logged in markdown: decisions, changelog, TODO and session summary, pointing 
 
 **Open:** none from this session. The uncommitted D108 work on this branch was left as it was.
 
+## 2026-12-09 — Every pushed repo with code is tested in CI (D108)
+
+**Asked:** what CLAUDE.md says about thorough CI/CD for anything pushed, then plan and build a rule
+that enforces tests. Pieter chose CI to run the tests rather than a hook, blocking on each repo's next push,
+and requiring that `test.sh` runs a test command.
+
+- `security/gate.sh` `check_tests_at`: a push is blocked with `no-test-sh`, `test-sh-shallow` or
+  `no-tests-ci`. The check runs locally and in `security-reusable.yml`. Docs-only, personal-data
+  and non-own repos are exempt.
+- `security/patterns.sh` now holds `PROJECT_MANIFEST_ERE`, `QUALITY_RUNNER_ERE` and the new `TESTS_CI_ERE`, shared
+  with dotaudit (`20-policy.sh` `no-tests-ci` WARN; a missing `test.sh` and `test-sh-shallow` are now WARN).
+- `scripts/ci-status.py`: a red tests workflow is a FAIL.
+- `claude/CLAUDE.md` § Commit and push and `claude/dev-CLAUDE.md` § Hard rules: watch CI after a
+  push, red is not done. Both are copied to the live files.
+- `docs/policy/repo-standards.md` § Scripts and the enforcement table, CHANGELOG, D108.
+- The `skills` repo (branch `tests-rule`): the ship preflight predicts the three blocks, and step 9
+  watches CI. It also fixes two SC2337 `pipefail` races that kept its `shell` step red.
+- Tests: gate suite 229/229, including 17 new cases. ci-status 32/32. dotaudit suite and full
+  `./test.sh`: see D108 `Verified:`.
+- Not done: `codex-agents-sync` doesn't exist (existing TODO). D108 `Verified:` waits for CI.
+  The repos that the rule now blocks are listed in TODO.md.
+
 ## 2026-12-09 — Commit and push without asking (D107)
 
 **Asked:** add to CLAUDE.md "be aggressive about committing and pushing", then commit all, push,

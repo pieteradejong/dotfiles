@@ -548,6 +548,9 @@ check_repo_at() {
   [ -n "$found" ] || block no-security-ci \
     "no workflow calls pieteradejong/dotfiles/.github/workflows/security-reusable.yml — add .github/workflows/security.yml (docs/policy/security-and-privacy.md §9)"
 
+  # The same exemption holds for tests: a personal-data repo is not a code repo.
+  [ "$found" = exempt ] || check_tests_at "$tip"
+
   [ "$vis" = PRIVATE ] && return 0
   for lic in LICENSE LICENSE.md LICENSE.txt COPYING; do
     git cat-file -e "$tip:$lic" 2>/dev/null && break
@@ -558,6 +561,30 @@ check_repo_at() {
   elif ! git show "$tip:$lic" 2>/dev/null | grep -qF -- "$CANONICAL_HOLDER" && ! holder_in_notice "$tip" "$lic"; then
     block license-holder "$lic does not name the canonical holder \"$CANONICAL_HOLDER\" (a non-MIT license whose text must stay verbatim may name it in NOTICE or COPYRIGHT instead)"
   fi
+  return 0
+}
+
+# check_tests_at <tip> — every pushed repo with code is tested in CI (D108;
+# repo-standards.md § Scripts). A repo with no code manifest is docs-only and
+# owes nothing. The gate checks the wiring, fast; CI runs the tests themselves.
+check_tests_at() {
+  local tip="$1" wf found=""
+  git ls-tree -r --name-only "$tip" 2>/dev/null \
+    | LC_ALL=C grep -vE '(^|/)(node_modules|vendor)/' \
+    | LC_ALL=C grep -qE -- "$PROJECT_MANIFEST_ERE" || return 0
+
+  if ! git cat-file -e "$tip:test.sh" 2>/dev/null; then
+    block no-test-sh "a repo with code has no ./test.sh — add one that runs every check (docs/policy/repo-standards.md § Scripts; copy templates/vercel-stack/test.sh)"
+  elif ! git show "$tip:test.sh" 2>/dev/null | sed 's/#.*//' | LC_ALL=C grep -qE -- "$QUALITY_RUNNER_ERE"; then
+    block test-sh-shallow "test.sh runs no test command (pytest, npm test, go test, shellcheck, ...): it passes without testing anything (docs/policy/repo-standards.md § Scripts)"
+  fi
+
+  git ls-tree -r --name-only "$tip" -- .github/workflows 2>/dev/null | grep -E '\.ya?ml$' > "$TMPD/wfs-tests"
+  while IFS= read -r wf; do
+    git show "$tip:$wf" 2>/dev/null | sed 's/#.*//' | LC_ALL=C grep -qE -- "$TESTS_CI_ERE" && { found=1; break; }
+  done < "$TMPD/wfs-tests"
+  [ -n "$found" ] || block no-tests-ci \
+    "no workflow runs ./test.sh — add a tests job to .github/workflows/ci.yml that runs it on every push (D108; copy templates/vercel-stack/.github/workflows/ci.yml)"
   return 0
 }
 

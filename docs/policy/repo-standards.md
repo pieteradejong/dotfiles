@@ -118,6 +118,13 @@ Production-shaped projects add `prod`, `debug`, `type-check`.
   `exec ./test.sh "$@"`, and CI runs `./test.sh` (with `--ci`, `--integration` or similar flags),
   not its own list of commands. Checks that need Docker, a database or the network sit behind a
   flag and are reported as skipped, never silently absent.
+- **Every pushed repo with code is tested in CI** (D108). A repo with a code manifest
+  (`PROJECT_MANIFEST_ERE` in `security/patterns.sh`) must have a `test.sh` that runs a real test
+  command, and a workflow that runs `./test.sh` on every push. The push gate, local and in CI, blocks
+  `no-test-sh`, `test-sh-shallow` and `no-tests-ci`. Existing repos meet it on their next push, not
+  in a sweep. The gate checks the wiring and runs nothing; CI runs the tests. After a push, the
+  run is watched: red CI is not done (`claude/CLAUDE.md` § Commit and push), and `ci-status.py`
+  reports a red tests workflow as a FAIL.
 - **A repo with a manifest has an `unused-deps` step** (D94): pinned `npx --yes knip@<exact> --dependencies`
   for `package.json`, pinned `uvx deptry==<exact> .` for Python, failing on an unused or
   misplaced package. It needs the registry on first run only; offline, it prints as skipped with
@@ -337,8 +344,9 @@ this existed.
 | Decision entries carry `Verified:` | [ai-instructions § Decisions](ai-instructions.md#decisions-need-verification) | `decision-unverified` block / — ; the assistant: `stop-log-check.sh` | — | `decisions-unverified` |
 | Open work ⇒ a `TODO.md` item, never only the closing summary | [ai-instructions § Open items](ai-instructions.md#open-items-live-in-todomd) | — / — ; the assistant: `prompt-followup.sh` on every prompt, `stop-log-check.sh` at turn end | — | — |
 | Logs hold no duplicate entries | [ai-instructions § Redundancy](ai-instructions.md#logs-are-checked-for-redundancy) | — / — ; the assistant: `stop-log-check.sh` runs `doc-dupes` on the logs touched | — | `docs-redundant` |
-| `init.sh` and `test.sh` in every repo with code, `run.sh` where runnable | [scripts](#scripts-initsh-testsh-and-runsh) | — | — | `no-project-scripts` |
-| `test.sh` actually tests, and has the standard shape | [scripts](#scripts-initsh-testsh-and-runsh); D87 | — | — | `test-sh-shallow`, `test-sh-shape`, `no-tests` |
+| `init.sh` and `test.sh` in every repo with code, `run.sh` where runnable | [scripts](#scripts-initsh-testsh-and-runsh); D108 | — / `no-test-sh` block (`test.sh` only) | gate | `no-project-scripts` (WARN without `test.sh`) |
+| `test.sh` actually tests, and has the standard shape | [scripts](#scripts-initsh-testsh-and-runsh); D87, D108 | — / `test-sh-shallow` block | gate | `test-sh-shallow` (WARN), `test-sh-shape`, `no-tests` |
+| CI runs `test.sh` on every push; red CI is not done | [scripts](#scripts-initsh-testsh-and-runsh); D108 | — / `no-tests-ci` block; the assistant: watches the run after each push | gate; the tests job itself | `no-tests-ci`; `ci-status.py` FAIL on a red tests workflow |
 | No unneeded dependencies | [supply chain §1a](supply-chain.md#1a-keeping-dependencies-needed); D94 | — | `test.sh` `unused-deps` step | `unused-deps`, `unused-deps-skipped` |
 | No known-vulnerable dependencies | [supply chain](supply-chain.md#4-vulnerability-response); D87 | — | Dependabot alerts | `vulnerable-deps`, `deps-skipped` |
 | A deployable repo rebuilds from a fresh clone: lockfile, runtime pin, `.env.example` | [dependencies](#dependencies); [deploy pipeline](../deploy-pipeline.md); D87 | — | — | `lockfile-missing`, `runtime-unpinned`, `env-example-missing`, `env-example-drift`, `docker-expected`, `vercel-no-tests-job` |

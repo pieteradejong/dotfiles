@@ -26,7 +26,7 @@ What checks each rule, and where: `dotfiles/docs/policy/repo-standards.md` § En
 - **Every commit and push passes the security gate** (`dotfiles/security/gate.sh`). Never bypass
   it: never use `--no-verify` or `-n`, never touch `core.hooksPath` or `hook.*` config (activating
   a Tier B repo's `.githooks` is Pieter's step), never ask the user to set `SECURITY_GATE_BYPASS`.
-  Fix the finding, or stop and report it. Where a repo has a `./test.sh`, it exits 0 before a commit.
+  Fix the finding, or stop and report it. A repo's `./test.sh` exits 0 before a commit.
 - **Before any push or going public, run the GitHub security sweep.** `github-security-sweep.sh
   --check` exits 0, and the newest full `security-audit.sh` report in `~/dev/audit-reports/` is at
   most 7 days old with no new FAIL; otherwise run the audit first. Fix or report every FAIL before
@@ -57,6 +57,10 @@ What checks each rule, and where: `dotfiles/docs/policy/repo-standards.md` § En
 - **Every repo's CI calls the reusable security workflow**
   (`dotfiles/.github/workflows/security-reusable.yml`: gitleaks plus the gate) — added when a repo
   is created or next touched; never to do-not-touch repos, forks or upstream clones.
+- **Every pushed repo with code is tested in CI** (D108). It has a `./test.sh` that runs a real
+  test command, and a workflow runs `./test.sh` on every push; the push gate blocks `no-test-sh`,
+  `test-sh-shallow` and `no-tests-ci`. After a push, watch the run: red CI is not done, and is
+  fixed next or written to `TODO.md`.
 - **Every launchd install, change or removal updates the register** (`dotfiles/private/registers/launchd.md`)
   in the same session: the row, and a dated line under § Changes. `dotaudit --only launchd` checks it (D69).
 - **Confirm before outward-facing actions:** visibility or settings changes, deletes, anything

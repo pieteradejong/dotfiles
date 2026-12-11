@@ -182,6 +182,9 @@ as being asked to commit and push, so don't wait for a prompt and don't ask each
   uncommitted work.
 - **Push right after committing.** Follow the repo's branch convention; if it has none, branch off
   the default branch first.
+- **Watch CI after every push** (D108): `gh run list --branch <branch> --limit 3`, then
+  `gh run watch <id> --exit-status`. Red is not done: fix it before the next task, or put it in
+  `TODO.md` and say so.
 - **Guardrails still hold**: only repos whose `origin` owner is `pieteradejong`; never do-not-touch
   repos, forks or upstream clones; never force-push or rewrite pushed history; never commit
   secrets, `.env*` or `dotfiles/private/**` content; run the repo's `./test.sh` or pre-commit

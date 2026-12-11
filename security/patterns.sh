@@ -171,6 +171,18 @@ ACTION_PINNED_ERE='^(\./|docker://.*@sha256:[0-9a-f]{64}$)|@[0-9a-f]{40}$'
 # alone is secrets-only and no longer satisfies the rule.
 SECURITY_CI_ERE='security-reusable\.yml'
 
+# Every pushed repo with code is tested in CI (docs/design-decisions.md D108).
+# PROJECT_MANIFEST_ERE: a tracked path that makes a repo "a repo with code"; a
+# repo with none is docs-only and owes no test.sh. Nested manifests count.
+# Paths under node_modules/ or vendor/ are filtered out before matching.
+PROJECT_MANIFEST_ERE='(^|/)(package\.json|pyproject\.toml|requirements[^/]*\.txt|Makefile|go\.mod|Cargo\.toml|[^/]+\.xcodeproj/[^/]+|[^/]+\.tf)$'
+# QUALITY_RUNNER_ERE: a test.sh line (comments stripped) that runs something
+# that tests. A test.sh matching none of it passes without testing anything.
+QUALITY_RUNNER_ERE='pytest|unittest|(npm|pnpm|yarn|bun)( run)? (test|vitest|jest|e2e|check)|npx [a-z@/-]*(vitest|jest|playwright)|vitest|jest|playwright|node --test|deno test|go test|swift test|xcodebuild[^#]* test|cargo test|bats |tox|nox|make test|python3? -m|run_step|run_suite|\./scripts?/test|bash [^#]*test[^#]*\.sh|shellcheck|ruff|mypy|tsc'
+# TESTS_CI_ERE: a workflow line that runs the repo's test.sh (directly, through
+# run.sh, or through a working-directory step that calls test.sh).
+TESTS_CI_ERE='(^|[^[:alnum:]_.-])(\./|bash +|sh +)?(test\.sh|run\.sh +test)([^[:alnum:]_.-]|$)'
+
 # GitHub workflow files that actionlint checks: the gate blocks new errors in
 # them, dotaudit warns on any (docs/design-decisions.md D79). Shellcheck and
 # pyflakes on `run:` blocks are off: style nits there are not broken CI.

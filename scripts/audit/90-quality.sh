@@ -24,8 +24,10 @@ TESTSH_LINT="${TESTSH_LINT:-$HOME/dev/skills/test-sh/scripts/testsh-lint.sh}"
 # What counts as a test file, across the stacks in this workspace.
 QUALITY_TEST_ERE='(^|/)(tests?|__tests__|spec|e2e)/|\.(test|spec)\.[a-z]+$|(^|/)test_[^/]+\.py$|_test\.(py|go)$|Tests?\.swift$|(^|/)[^/]+Tests/|\.bats$|(^|/)test-[^/]+\.(sh|py)$'
 
-# A test.sh line that runs something that tests. Comments are stripped first.
-QUALITY_RUNNER_ERE='pytest|unittest|(npm|pnpm|yarn|bun)( run)? (test|vitest|jest|e2e|check)|npx [a-z@/-]*(vitest|jest|playwright)|vitest|jest|playwright|node --test|deno test|go test|swift test|xcodebuild[^#]* test|cargo test|bats |tox|nox|make test|python3? -m|run_step|run_suite|\./scripts?/test|bash [^#]*test[^#]*\.sh|shellcheck|ruff|mypy|tsc'
+# QUALITY_RUNNER_ERE (a test.sh line that runs something that tests) and
+# PROJECT_MANIFEST_ERE live in security/patterns.sh, shared with the gate (D108).
+# shellcheck source=patterns.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/security/patterns.sh"
 
 # Last commit older than this is listed as possibly abandoned.
 QUALITY_STALE_DAYS="${QUALITY_STALE_DAYS:-365}"
@@ -45,7 +47,7 @@ audit_quality() {
     vet_exempt "$repo" "$name" >/dev/null && continue
 
     tracked="$(git_ro "$repo" -c core.quotepath=off ls-files | LC_ALL=C grep -vE '(^|/)(node_modules|vendor)/')" || true
-    # PROJECT_MANIFEST_ERE (20-policy.sh): a repo without a code manifest is
+    # PROJECT_MANIFEST_ERE (security/patterns.sh): a repo without a code manifest is
     # docs-only and owes none of this.
     printf '%s\n' "$tracked" | LC_ALL=C grep -qE -- "$PROJECT_MANIFEST_ERE" || continue
 
@@ -73,7 +75,7 @@ check_quality_tests() {
   [ -f "$repo/test.sh" ] || return 0
 
   if ! sed 's/#.*//' "$repo/test.sh" 2>/dev/null | LC_ALL=C grep -qE -- "$QUALITY_RUNNER_ERE"; then
-    finding "$sev" "$CAT" "$name" test-sh-shallow "test.sh runs no test command (pytest, npm test, go test, ...): it passes without testing anything"
+    finding WARN "$CAT" "$name" test-sh-shallow "test.sh runs no test command (pytest, npm test, go test, ...): it passes without testing anything; the gate blocks the next push (D108)"
   fi
 
   [ -f "$TESTSH_LINT" ] || return 0

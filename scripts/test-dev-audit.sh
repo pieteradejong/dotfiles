@@ -99,7 +99,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/local
-      - run: echo ok
+      - run: ./test.sh --ci
 YML
   printf '{"name":"x","license":"MIT","dependencies":{"a":"1.2.3","b":"workspace:*","c":"npm:d@4.5.6"},"devDependencies":{"e":"0.0.1-beta.2"},"peerDependencies":{"react":"^19.0.0"}}\n' > "$d/package.json"
   printf '{}\n' > "$d/package-lock.json"
@@ -768,10 +768,17 @@ assert_finding "$TSV12" WARN standards-bad   gitignore-gaps
 # no-project-scripts: a nested web/package.json counts as a code manifest; a
 # docs-only repo owes nothing; one missing script is still a finding and the
 # message names exactly which.
-assert_finding    "$TSV12" INFO standards-bad   no-project-scripts
+# A missing test.sh is WARN (the gate blocks the next push on it, D108).
+assert_finding    "$TSV12" WARN standards-bad   no-project-scripts
 assert_no_finding "$TSV12" docs-only            no-project-scripts
 assert_no_finding "$TSV12" clean-repo           no-project-scripts
-assert_finding    "$TSV12" INFO half-scripted   no-project-scripts
+assert_finding    "$TSV12" WARN half-scripted   no-project-scripts
+# no-tests-ci (D108): a repo with code and no workflow running ./test.sh; the
+# clean repo's ci.yml runs it; a docs-only repo owes nothing.
+assert_finding    "$TSV12" WARN standards-bad   no-tests-ci
+assert_finding    "$TSV12" WARN half-scripted   no-tests-ci
+assert_no_finding "$TSV12" clean-repo           no-tests-ci
+assert_no_finding "$TSV12" docs-only            no-tests-ci
 if LC_ALL=C grep -q '	half-scripted	no-project-scripts	missing: test.sh (' "$TSV12"; then
   pass "no-project-scripts names only the missing script"
 else

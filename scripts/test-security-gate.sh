@@ -624,6 +624,53 @@ expect 0 "a local non-GitHub backup remote is held to secrets and privacy only" 
 answer PRIVATE
 
 # ================================================================================
+header "standards at push: tests wired into CI (D108)"
+tests_ci() {
+  mkdir -p .github/workflows
+  printf 'on: push\njobs:\n  tests:\n    runs-on: ubuntu-latest\n    steps:\n      - run: ./test.sh --ci\n' > .github/workflows/ci.yml
+  git add .github; git commit -qm tests-ci >/dev/null 2>&1
+}
+newrepo tests-push
+answer PRIVATE
+own tests-push
+security_ci
+expect 0 "docs-only repo (no code manifest) owes no test.sh or tests CI" git push -q origin main
+out_lacks 'no-test-sh' "no no-test-sh for a docs-only repo"
+out_lacks 'no-tests-ci' "no no-tests-ci for a docs-only repo"
+printf 'requests==2.32.3\n' > requirements.txt; git add requirements.txt; git commit -qm code >/dev/null 2>&1
+expect 1 "a repo with code, no test.sh and no tests CI: push blocked" git push -q origin main
+out_has 'BLOCK no-test-sh' "no-test-sh finding"
+out_has 'BLOCK no-tests-ci' "no-tests-ci finding"
+printf '#!/usr/bin/env bash\n# pytest would go here\necho ok\n' > test.sh; git add test.sh; git commit -qm shallow >/dev/null 2>&1
+tests_ci
+expect 1 "a test.sh that runs no test command is blocked (a runner named only in a comment does not count)" git push -q origin main
+out_has 'BLOCK test-sh-shallow' "test-sh-shallow finding"
+out_lacks 'no-tests-ci' "the workflow running ./test.sh satisfies no-tests-ci"
+printf '#!/usr/bin/env bash\nset -euo pipefail\npython3 -m pytest -q\n' > test.sh; git add test.sh; git commit -qm real >/dev/null 2>&1
+printf 'on: push\njobs:\n  tests:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok  # ./test.sh later\n' > .github/workflows/ci.yml
+git add .github; git commit -qm commented >/dev/null 2>&1
+expect 1 "a workflow that names ./test.sh only in a comment does not count" git push -q origin main
+out_has 'BLOCK no-tests-ci' "no-tests-ci for a commented-out test.sh"
+tests_ci
+expect 0 "a repo with code, a real test.sh and a workflow running it: allowed" git push -q origin main
+out_lacks 'BLOCK' "no blocking findings once tests are wired into CI"
+
+newrepo tests-pdata
+answer PRIVATE
+own tests-pdata
+printf 'pieteradejong/tests-pdata\n' >> "$T/personal-data-repos.conf"
+printf 'requests==2.32.3\n' > requirements.txt; git add requirements.txt; git commit -qm code >/dev/null 2>&1
+expect 0 "listed PRIVATE personal-data repo is exempt from the tests rule too" git push -q origin main
+out_lacks 'no-test-sh' "no no-test-sh for a listed personal-data repo"
+
+newrepo tests-fork
+git remote add origin "$(bare github.com/someone-else/tests-fork.git)"
+printf 'requests==2.32.3\n' > requirements.txt; git add requirements.txt; git commit -qm code >/dev/null 2>&1
+expect 0 "the tests rule does not apply to someone else's repo" git push -q origin main
+out_lacks 'no-test-sh' "no no-test-sh for a fork"
+answer PRIVATE
+
+# ================================================================================
 header "ci mode (security-reusable.yml)"
 newrepo ci-mode
 own ci-mode

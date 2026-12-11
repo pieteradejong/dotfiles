@@ -314,13 +314,21 @@ class CiStatus(unittest.TestCase):
         self.repo("sec", [wf(1, "security")], [run(1, "security", "failure", "2026-11-10", rid=1)], jobs={1: []})
         self.repo("leaks", [wf(1, "Gitleaks")], [run(1, "Gitleaks", "failure", "2026-11-10", rid=2)], jobs={2: []})
         self.repo("app", [wf(1, "CI")], [run(1, "CI", "failure", "2026-11-10", rid=3)], jobs={3: []})
+        self.repo("lint", [wf(1, "Lint")], [run(1, "Lint", "failure", "2026-11-10", rid=4)], jobs={4: []})
+        tjobs = [{"name": "unit tests", "conclusion": "failure", "steps": []}]
+        self.repo("build", [wf(1, "Build")], [run(1, "Build", "failure", "2026-11-10", rid=5)], jobs={5: tjobs})
+        self.repo("latest", [wf(1, "Latest")], [run(1, "Latest", "failure", "2026-11-10", rid=6)], jobs={6: []})
         self.repo("fine", [wf(1, "CI")], [run(1, "CI", "success", "2026-11-10")])
         r = self.go("--summary")
         lines = r.stdout.strip().splitlines()
         self.assertIn("FAIL\tCI red: sec — security (failure)", lines)
         self.assertTrue(any(ln.startswith("FAIL\tCI red: leaks") for ln in lines))
-        self.assertTrue(any(ln.startswith("WARN\tCI red: app") for ln in lines))
-        self.assertEqual(lines[-1], "INFO\tCI: 3 red · 1 green (of 4 own repos)")
+        # D108: a red tests workflow, by workflow name or by failed job name, is a FAIL too
+        self.assertTrue(any(ln.startswith("FAIL\tCI red: app") for ln in lines))
+        self.assertTrue(any(ln.startswith("FAIL\tCI red: build") for ln in lines))
+        self.assertTrue(any(ln.startswith("WARN\tCI red: lint") for ln in lines))
+        self.assertTrue(any(ln.startswith("WARN\tCI red: latest") for ln in lines))  # 'test' inside a word is not a tests workflow
+        self.assertEqual(lines[-1], "INFO\tCI: 6 red · 1 green (of 7 own repos)")
         self.assertFalse(any("fine" in ln for ln in lines))
         for ln in lines:
             self.assertRegex(ln, r"^(FAIL|WARN|INFO)\t")
@@ -333,7 +341,7 @@ class CiStatus(unittest.TestCase):
         self.repo("wk", [wf(1, "CI")], [run(1, "CI", "failure", "2026-11-16", rid=21)], jobs={21: jobs})
         second = self.go("--summary").stdout
         self.assertEqual(first, second)
-        self.assertIn("WARN\tCI red: wk — CI (failure: tests → Run 2026-01-01 job)", first)  # a date in a step name stays
+        self.assertIn("FAIL\tCI red: wk — CI (failure: tests → Run 2026-01-01 job)", first)  # a date in a step name stays
         md = self.go().stdout
         self.assertIn("CI (failure, 2026-11-16: tests", md)   # the report keeps the date
 

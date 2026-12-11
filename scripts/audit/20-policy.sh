@@ -121,23 +121,32 @@ check_docs_dupes() {
   return 0
 }
 
-# --- init.sh / test.sh ----------------------------------------------------------
+# --- init.sh / test.sh / tests in CI --------------------------------------------
 # repo-standards.md § Scripts: every repo with code exposes init.sh and test.sh;
 # run.sh only where there is a default action, so it is not checked. A repo with
-# no code manifest is docs-only and owes nothing. INFO, not WARN: a missing
-# script leaks nothing; the finding is the to-do list for the sweep that adds
-# them. Audit-only pattern, so it lives here rather than in security/patterns.sh.
-# Nested manifests (web/package.json) count: the root scripts must step into them.
-PROJECT_MANIFEST_ERE='(^|/)(package\.json|pyproject\.toml|requirements[^/]*\.txt|Makefile|go\.mod|Cargo\.toml|[^/]+\.xcodeproj/[^/]+|[^/]+\.tf)$'
+# no code manifest is docs-only and owes nothing. A missing init.sh is INFO; a
+# missing test.sh is WARN, because the gate blocks the repo's next push on it
+# (no-test-sh, D108). no-tests-ci mirrors the gate's block of the same name, so a
+# repo that has not been pushed since D108 still shows up here.
+# PROJECT_MANIFEST_ERE and TESTS_CI_ERE live in security/patterns.sh, shared with
+# the gate. Nested manifests (web/package.json) count: the root scripts must
+# step into them.
 check_scripts() {
-  local repo="$1" name="$2" tracked="$3" missing=""
+  local repo="$1" name="$2" tracked="$3" missing="" sev=INFO wf found=""
   logs_exempt "$repo" >/dev/null && return 0
   printf '%s\n' "$tracked" | LC_ALL=C grep -vE '(^|/)(node_modules|vendor)/' \
     | LC_ALL=C grep -qE -- "$PROJECT_MANIFEST_ERE" || return 0
   [ -f "$repo/init.sh" ] || missing="$missing init.sh"
-  [ -f "$repo/test.sh" ] || missing="$missing test.sh"
+  [ -f "$repo/test.sh" ] || { missing="$missing test.sh"; sev=WARN; }
   [ -n "$missing" ] && \
-    finding INFO "$CAT" "$name" no-project-scripts "missing:$missing (repo-standards.md § Scripts)"
+    finding "$sev" "$CAT" "$name" no-project-scripts "missing:$missing (repo-standards.md § Scripts)"
+
+  for wf in "$repo"/.github/workflows/*.yml "$repo"/.github/workflows/*.yaml; do
+    [ -f "$wf" ] || continue
+    sed 's/#.*//' "$wf" 2>/dev/null | LC_ALL=C grep -qE -- "$TESTS_CI_ERE" && { found=1; break; }
+  done
+  [ -n "$found" ] || \
+    finding WARN "$CAT" "$name" no-tests-ci "no workflow runs ./test.sh — the gate blocks the next push (D108; repo-standards.md § Scripts)"
   return 0
 }
 
