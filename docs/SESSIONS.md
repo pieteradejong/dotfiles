@@ -4,6 +4,19 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-11 — Deploy canary blocked under launchd: PATH (D103)
+
+- **Changed:** the 2026-12-06 canary run, the first under launchd, was `blocked` ("vercel-project
+  init failed") because the plist's PATH lacks `~/.local/bin` (`vercel`, `node`). The plist now
+  adds it. The canary checks `vercel --version` before any phase and keeps each phase's `deploy`
+  log in `~/Library/Logs/deploy-canary/<run id>/`. 4 new test cases; branch `canary-launchd-path`
+  (`495ffc7`).
+- **Verified:** reproduced and fixed under launchd's environment; `test-deploy-canary.sh` 45/45,
+  and the old script fails exactly the 4 new cases. CI: the security jobs are green; `tests` was
+  cancelled at the 20-minute limit, as on every recent `tests-rule` run (D109, `TODO.md`).
+- **Open (`TODO.md`, D103 item):** merge into the live checkout, reinstall the plist, clear the
+  GitHub sweep finding that `deploy` refuses on, check the 2026-12-13 run.
+
 ## 2026-12-11 — Every `test.sh` run is verbose, with emoji (D111)
 
 **Asked:** "ensure all test.sh runs are quite verbose about what they're doing, including emojis";
