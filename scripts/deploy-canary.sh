@@ -28,14 +28,16 @@
 #   --dry-run   commit the good phase in the clone and run `deploy --dry-run`; push nothing
 #   --summary   LEVEL<TAB>text lines (for the audit and the daily report), not the report
 # Exit:   0 good green, bad held, fix green · 1 at least one phase red · 2 blocked, or a setup
-#         error (no repo, not PRIVATE, clone or fetch failed, run already in progress) ·
+#         error (no repo, not PRIVATE, clone or fetch failed, the vercel CLI does not run, run
+#         already in progress) ·
 #         3 the output directory is inside a git repo
 # Env:    CANARY_REMOTE (https://github.com/pieteradejong/deploy-canary.git; tests use a local
 #         bare repo) · CANARY_URL (https://deploy-canary-padj.vercel.app) · CANARY_HOME
 #         (~/Library/Caches/deploy-canary) · CANARY_SITE (canary/deploy-site next to this repo) ·
 #         CANARY_OUT (~/dev/audit-reports/deploy-canary) · CANARY_SETTLE (300 s) ·
 #         CANARY_POLL (15 s) · DEPLOY (bin/deploy next to this script) · GH (gh) ·
-#         TODAY (YYYY-MM-DD, tests)
+#         VERCEL (vercel) · CANARY_LOGS (~/Library/Logs/deploy-canary: deploy's log per phase,
+#         kept in <run id>/, mode 600) · TODAY (YYYY-MM-DD, tests)
 #
 # The repo is fixed: pieteradejong/deploy-canary, and only while gh says it is PRIVATE. Pieter's
 # standing OK for these weekly pushes (2026-11-28, D103) covers that repo and no other. Pushes
@@ -58,6 +60,8 @@ CANARY_SETTLE="${CANARY_SETTLE:-300}"
 CANARY_POLL="${CANARY_POLL:-15}"
 DEPLOY="${DEPLOY:-$REPO_ROOT/bin/deploy}"
 GH="${GH:-gh}"
+VERCEL="${VERCEL:-vercel}"   # deploy and vercel-project call `vercel`; checked here so launchd's PATH fails early
+CANARY_LOGS="${CANARY_LOGS:-$HOME/Library/Logs/deploy-canary}"
 TODAY="${TODAY:-$(date +%Y-%m-%d)}"
 
 DRY=0; SUMMARY=0
@@ -92,6 +96,8 @@ if inside_git "$OUT_ABS"; then
   echo "refused: $OUT_ABS is inside a git repo — audit output never goes there" >&2; exit 3
 fi
 for t in git jq curl rsync "$GH"; do command -v "$t" >/dev/null 2>&1 || setup_fail "$t is not on PATH"; done
+# `vercel --version`, not `command -v`: the CLI is a node script, so a PATH without node fails too.
+"$VERCEL" --version >/dev/null 2>&1 || setup_fail "the vercel CLI does not run (not on PATH, or no node): PATH=$PATH"
 [ -x "$DEPLOY" ] || setup_fail "deploy not found at $DEPLOY"
 [ -f "$CANARY_SITE/canary.txt" ] && [ -x "$CANARY_SITE/test.sh" ] || setup_fail "no canary site at $CANARY_SITE"
 
@@ -99,8 +105,16 @@ mkdir -p "$CANARY_HOME" || setup_fail "cannot create $CANARY_HOME"
 LOCK="$CANARY_HOME/run.lock"
 mkdir "$LOCK" 2>/dev/null || setup_fail "another run holds $LOCK (remove it if no run is going)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/deploy-canary.XXXXXX")"
-trap 'rm -rf "$WORK"; rmdir "$LOCK" 2>/dev/null' EXIT
 RUN_ID="$(date +%Y%m%d-%H%M%S)"
+# keep_logs — deploy's own output, per phase, outlives the run: a blocked row names the reason,
+# the log shows why (2026-12-06 lost it).
+# shellcheck disable=SC2329  # called from the EXIT trap below
+keep_logs() {
+  ls "$WORK"/deploy-*.log >/dev/null 2>&1 || return 0
+  mkdir -p "$CANARY_LOGS/$RUN_ID" 2>/dev/null && chmod 700 "$CANARY_LOGS/$RUN_ID" \
+    && cp "$WORK"/deploy-*.log "$CANARY_LOGS/$RUN_ID/" 2>/dev/null && chmod 600 "$CANARY_LOGS/$RUN_ID"/*.log
+}
+trap 'keep_logs; rm -rf "$WORK"; rmdir "$LOCK" 2>/dev/null' EXIT
 
 # ── the repo: the canary, PRIVATE, and nothing else ─────────────────────────
 if ! "$GH" repo view "$CANARY_REPO" --json visibility -q .visibility > "$WORK/vis" 2> "$WORK/vis.err"; then

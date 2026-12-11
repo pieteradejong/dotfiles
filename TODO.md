@@ -105,6 +105,13 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
       `~/dev/audit-reports/deploy-canary/`, `~/Library/Logs/deploy-canary/launchd.out` (the
       `gh` keychain login from a launch agent), and, after phase B, the daily report row and the
       control room.
+      **2026-12-11:** the 2026-12-06 run was `blocked`, "vercel-project init failed": launchd's PATH
+      has no `~/.local/bin`, where `vercel` and `node` live (reproduced: `vercel-project` exits 2,
+      "the vercel CLI is not on PATH"). Fixed on branch `canary-launchd-path` (D103 § 2026-12-11).
+      Left: (1) Pieter's OK to push and merge it into the live checkout; (2) reinstall the plist
+      (`launchctl bootout`/`bootstrap`) and add a launchd register Changes line; (3) the next real
+      run also needs `github-security-sweep.sh --check` green: 2 private repos lack Dependabot
+      alerts as of 2026-12-11; (4) check the 2026-12-13 run's report and kept log.
 
 - [ ] D70, 2026-11-14: check the first scheduled 07:00 run of `com.pieterdejong.dailyreport` (Sun
       2026-11-15): `~/dev/audit-reports/daily/daily-2026-11-15.md` exists, its window starts at the

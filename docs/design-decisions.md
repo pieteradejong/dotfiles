@@ -4287,6 +4287,35 @@ He chose (2026-11-28):
   - the daily report and flows entries (phase B);
   - the first Sunday 12:00 run under launchd, on 2026-12-06 (`TODO.md`).
 
+**2026-12-11 — the first launchd run was blocked by PATH.** The 2026-12-06 run reported
+`blocked`, "deploy refused: vercel-project init failed". The run was the first under launchd: the
+green runs had been started from a shell. The plist's PATH is `/opt/homebrew/bin:/usr/local/bin:
+/usr/bin:/bin` plus `dotfiles/bin`. The `vercel` CLI and `node` live in `~/.local/bin`, so
+`vercel-project check` exited 2, `deploy` took that for drift, and `init` failed the same way.
+`deploy`'s own output was lost, because the run's work directory is removed on exit.
+
+- **Chosen:** the plist puts `$HOME/.local/bin` on PATH. The canary runs `vercel --version` before
+  anything else: running the CLI, not `command -v`, also catches a missing `node`, which the CLI's
+  `#!/usr/bin/env node` needs. A failure is a setup error (exit 2) with the PATH in the message.
+  The canary also copies each phase's `deploy` log to `~/Library/Logs/deploy-canary/<run id>/`
+  (mode 600) on exit.
+- **Rejected:** an absolute path to `vercel` in `deploy` and `vercel-project`. It would tie
+  public scripts to one machine's layout, and `node` would still be missing. Also rejected:
+  making `deploy` tell "CLI missing" apart from drift. The canary's preflight already catches
+  this before `deploy` runs, and the kept log now shows any other cause.
+- **Verified:**
+  - Reproduced with launchd's PATH: `vercel-project check` → exit 2, "the vercel CLI is not on
+    PATH". With the plist's new PATH it gives exit 0, 7 ✓ and the production URL.
+  - `bash scripts/test-deploy-canary.sh` → 45 passed, 0 failed, with 4 new cases: no `vercel`,
+    a `vercel` whose interpreter is missing, logs kept per phase at mode 600, and a blocked run
+    whose kept log has `deploy`'s reason. Against the old script exactly those 4 fail (41/4).
+  - A `--dry-run` with launchd's environment and the new PATH passed origin, CI, `./test.sh`
+    and the Vercel tooling. It then stopped at a different, real precondition:
+    `github-security-sweep.sh --check` (2 private repos without Dependabot alerts). The kept log
+    showed that reason.
+- **NOT YET:** the plist reinstalled in `~/Library/LaunchAgents`, and a green Sunday run under
+  launchd (`TODO.md`, D103 item).
+
 ## D104 — The Slack connector is denied in settings, not removed from the synced plugins · 2026-12-01
 
 **Problem.** Two plugins synced from the claude.ai account, `engineering` and `productivity`

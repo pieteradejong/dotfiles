@@ -25,7 +25,7 @@
     <array>
         <string>/bin/bash</string>
         <string>-c</string>
-        <string>mkdir -p "$HOME/Library/Logs/deploy-canary" &amp;&amp; export PATH="$HOME/dev/dotfiles/bin:$PATH" &amp;&amp; exec "$HOME/dev/dotfiles/scripts/deploy-canary.sh" &gt;&gt; "$HOME/Library/Logs/deploy-canary/launchd.out" 2&gt;&amp;1</string>
+        <string>mkdir -p "$HOME/Library/Logs/deploy-canary" &amp;&amp; export PATH="$HOME/dev/dotfiles/bin:$HOME/.local/bin:$PATH" &amp;&amp; exec "$HOME/dev/dotfiles/scripts/deploy-canary.sh" &gt;&gt; "$HOME/Library/Logs/deploy-canary/launchd.out" 2&gt;&amp;1</string>
     </array>
     <key>EnvironmentVariables</key>
     <dict>

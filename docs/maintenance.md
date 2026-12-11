@@ -16,7 +16,7 @@ Replaces the old `weekly-cleanup.md` and `mac-maintenance.md`.
 | [New open-weight releases](#new-open-weight-releases-hugging-face) | `scripts/hf-models.sh` | section 9 of each audit (check only), `--quick` included | `scripts/hf-models.sh` | read-only always; never downloads | `~/dev/audit-reports/hf-models-YYYY-MM-DD.md` | `./test.sh hfmodels`, `shellcheck` | — | D90 |
 | [CI status](#ci-status) | `scripts/ci-status.py` | section 11 of each audit, `--quick` included | `scripts/ci-status.py --only REPO` | read-only always (`gh api` GETs) | `~/dev/audit-reports/ci-status/ci-status-YYYY-MM-DD.{md,tsv}` · the daily report's `## CI` | `./test.sh cistatus`, `ruff` | — | D79 |
 | [Template canary](#template-canary) | `scripts/template-canary.sh` | by hand, after a template change | `scripts/template-canary.sh --dry-run` | `--dry-run` pushes nothing; otherwise pushes `canary/*` branches to the private canary repo only | `~/dev/audit-reports/template-canary/template-canary-YYYY-MM-DD.{md,tsv}` | `./test.sh canary` | — | D79 |
-| [Deploy canary](#deploy-canary) | `scripts/deploy-canary.sh` | Sundays 12:00 (installed 2026-11-30) | `scripts/deploy-canary.sh --dry-run` | `--dry-run` pushes nothing; otherwise `deploy --yes` pushes 3 commits to the private canary repo only | `~/dev/audit-reports/deploy-canary/deploy-canary-YYYY-MM-DD.{md,tsv}` · `~/Library/Logs/deploy-canary/launchd.out` | `./test.sh deploycanary` | `macos/com.pieterdejong.deploycanary.plist` | D102, D103 |
+| [Deploy canary](#deploy-canary) | `scripts/deploy-canary.sh` | Sundays 12:00 (installed 2026-11-30) | `scripts/deploy-canary.sh --dry-run` | `--dry-run` pushes nothing; otherwise `deploy --yes` pushes 3 commits to the private canary repo only | `~/dev/audit-reports/deploy-canary/deploy-canary-YYYY-MM-DD.{md,tsv}` · `~/Library/Logs/deploy-canary/launchd.out` · `deploy`'s log per phase in `~/Library/Logs/deploy-canary/<run id>/` | `./test.sh deploycanary` | `macos/com.pieterdejong.deploycanary.plist` | D102, D103 |
 | [Daily report](#daily-report-and-web-app) | `scripts/daily-report.py` | daily 07:00 | `scripts/daily-report.py --stdout` | `--stdout`/`--json` write nothing | `~/dev/audit-reports/daily/daily-YYYY-MM-DD.{md,json}` · [notification and status line](#reports) · Drive via the nightly `dev` backup | `./test.sh daily`, `ruff` | `macos/com.pieterdejong.dailyreport.plist` | D70 |
 | [Control room: Maintenance tab](#daily-report-and-web-app) | `scripts/maintenance-app.py` (a module of the control room) | always on, in the control room | `maintenance-app` (opens the tab) | read-only always; `127.0.0.1:8750`, token in `~/.config/control-room/token` (600) | the control room's Maintenance tab; `/flows` serves the flows page | `./test.sh app`, `ruff` | — | D71, D95, D100 |
 | [Flows page](#flows-page) | `bin/flows` → `scripts/flows-map.py` (+ `scripts/flows-views.py`) | after each daily report, and on demand | `flows` | `--stdout`/`--json` write nothing | `~/dev/audit-reports/flows/flows.html` | `./test.sh flows`, `./test.sh views`, `ruff` | — (run by the daily report) | D89, D95 |
@@ -211,6 +211,10 @@ each taken by `deploy --yes --no-padj`:
 
 The report is `~/dev/audit-reports/deploy-canary/deploy-canary-YYYY-MM-DD.{md,tsv}` (mode 600),
 headed by one state line, for example `green — good green · bad held · fix green`.
+`deploy`'s own output for each phase is kept in `~/Library/Logs/deploy-canary/<run id>/`
+(mode 600): a `blocked` or `red` row names the reason, and that log shows the rest. Under
+launchd the `vercel` CLI and `node` come from `~/.local/bin`, which the plist puts on PATH. If
+`vercel --version` doesn't run, the canary stops with exit 2 before any phase.
 - **Exit 1, `red`:** the pipeline did the wrong thing. Production took the red commit, no build
   of it appeared, or a good commit didn't go live.
 - **Exit 2, `blocked`:** one of `deploy`'s own preconditions refused before anything was pushed.

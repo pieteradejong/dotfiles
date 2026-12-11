@@ -108,13 +108,17 @@ cat > "$T/bin/curl" <<EOF
 #!/bin/bash
 printf '<html><head><meta name="build-commit" content="%s"></head></html>\n' "\$(cat "$T/served" 2>/dev/null)"
 EOF
+# vercel: the canary only asks for --version (the real CLI is a node script).
+printf '#!/bin/bash\necho "Vercel CLI 0.0.0-test"\n' > "$T/bin/vercel"
+# a vercel whose interpreter is missing: the launchd failure of 2026-12-06 (node not on PATH).
+printf '#!/nonexistent/node\n' > "$T/vercel-no-node"
 chmod +x "$T/bin"/*
 export PATH="$T/bin:$PATH"
 
 # fresh [seed] — a new bare remote (seeded with one good commit unless "empty"), a fresh
 # CANARY_HOME, no behaviours, production serving the seed commit.
 fresh() {
-  rm -rf "$T/remotes" "$T/canary-home" "$T/reports" "$T/seed" "$CALLS" "$T/behave" "$T/served" "$T/deps" "$T/vis" "$T/push.log"
+  rm -rf "$T/remotes" "$T/canary-home" "$T/reports" "$T/logs" "$T/seed" "$CALLS" "$T/behave" "$T/served" "$T/deps" "$T/vis" "$T/push.log"
   mkdir -p "$(dirname "$BARE")" "$T/behave" "$T/reports"
   git init -q --bare "$BARE"
   if [ "${1:-seed}" = seed ]; then
@@ -129,13 +133,13 @@ fresh() {
 }
 run() { # [env assignments…] — runs the canary into $OUT, sets RC
   env CANARY_REMOTE="$BARE" CANARY_URL=https://canary.test CANARY_HOME="$T/canary-home" \
-      CANARY_OUT="$T/reports" CANARY_SETTLE=2 CANARY_POLL=1 DEPLOY="$T/bin/deploy" TODAY=2026-11-29 \
+      CANARY_OUT="$T/reports" CANARY_LOGS="$T/logs" CANARY_SETTLE=2 CANARY_POLL=1 DEPLOY="$T/bin/deploy" TODAY=2026-11-29 \
       "$@" bash "$CANARY" > "$OUT" 2>&1
   RC=$?
 }
 run_args() { # <args…> — as run, with script arguments
   env CANARY_REMOTE="$BARE" CANARY_URL=https://canary.test CANARY_HOME="$T/canary-home" \
-      CANARY_OUT="$T/reports" CANARY_SETTLE=2 CANARY_POLL=1 DEPLOY="$T/bin/deploy" TODAY=2026-11-29 \
+      CANARY_OUT="$T/reports" CANARY_LOGS="$T/logs" CANARY_SETTLE=2 CANARY_POLL=1 DEPLOY="$T/bin/deploy" TODAY=2026-11-29 \
       bash "$CANARY" "$@" > "$OUT" 2>&1
   RC=$?
 }
@@ -171,6 +175,10 @@ grep -q 'CI=true' "$CALLS" && fail "deploy saw CI set: the site's test.sh would 
 [ "$(cat "$T/served")" = "$(git --git-dir="$BARE" rev-parse main)" ] && pass "production serves main's head" || fail "production serves another commit"
 p1="$(stat -f %Lp "$MD" 2>/dev/null || stat -c %a "$MD")"; p2="$(stat -f %Lp "$TSV" 2>/dev/null || stat -c %a "$TSV")"
 [ "$p1" = 600 ] && [ "$p2" = 600 ] && pass "both reports are mode 600" || fail "report modes $p1 $p2"
+n="$(find "$T/logs" -name 'deploy-*.log' 2>/dev/null | grep -c '/deploy-\(good\|bad\|fix\)\.log$')"
+p3="$(stat -f %Lp "$T/logs"/*/deploy-good.log 2>/dev/null || stat -c %a "$T/logs"/*/deploy-good.log 2>/dev/null)"
+[ "$n" = 3 ] && [ "$p3" = 600 ] \
+  && pass "deploy's log per phase is kept in CANARY_LOGS/<run>/, mode 600" || fail "kept logs: n=$n mode=$p3"
 [ "$(git -C "$CLONE" config --get-all credential.helper | tr '\n' '|')" = '|!gh auth git-credential|' ] \
   && pass "the clone resets the helper list and uses gh's login only" || fail "helpers: $(git -C "$CLONE" config --get-all credential.helper | tr '\n' '|')"
 [ -z "$(git -C "$CLONE" status --porcelain)" ] && pass "the clone ends clean" || fail "clone dirty"
@@ -226,6 +234,8 @@ fresh; echo blocked > "$T/behave/good"; before="$(remote_count)"; run
   && pass "a refused precondition is blocked (exit 2), not red, and nothing after it runs" || fail "blocked rc=$RC good=$(verdict good)"
 [ "$(remote_count)" = "$before" ] && [ "$(git -C "$CLONE" rev-parse HEAD)" = "$(git --git-dir="$BARE" rev-parse main)" ] \
   && pass "nothing pushed, and the unpushed commit is reset away" || fail "blocked left a commit behind"
+grep -q 'newest security audit is 9 days old' "$T/logs"/*/deploy-good.log 2>/dev/null \
+  && pass "a blocked run keeps deploy's log, with deploy's own reason" || fail "blocked run kept no log with the reason"
 # shellcheck disable=SC2016 # the backticks are markdown code spans
 grep -q '| good | blocked | `[0-9a-f]\{12\}` | [0-9]* | deploy refused: newest security audit is 9 days old |' "$MD" \
   && pass "a blocked row names deploy's reason (its ✗ line), not its closing line" || fail "blocked reason: $(grep '| good |' "$MD")"
@@ -262,6 +272,13 @@ printf 'keep\n' > "$CLONE/marker"; git -C "$CLONE" add marker; git -C "$CLONE" c
 run
 [ "$RC" = 2 ] && [ "$(deploys)" = 0 ] && grep -q 'it is not reset' "$OUT" && [ -f "$CLONE/marker" ] \
   && pass "a clone whose origin is not the canary is refused and left alone" || fail "foreign clone rc=$RC"
+
+fresh; run VERCEL="$T/nope"
+[ "$RC" = 2 ] && [ "$(deploys)" = 0 ] && grep -q 'vercel CLI does not run' "$OUT" \
+  && pass "no vercel CLI on PATH is a setup error before any deploy" || fail "no vercel rc=$RC deploys=$(deploys)"
+chmod +x "$T/vercel-no-node"; fresh; run VERCEL="$T/vercel-no-node"
+[ "$RC" = 2 ] && [ "$(deploys)" = 0 ] && grep -q 'vercel CLI does not run' "$OUT" \
+  && pass "a vercel CLI that cannot find node is a setup error (2026-12-06)" || fail "no node rc=$RC deploys=$(deploys)"
 
 fresh; mkdir -p "$T/canary-home/run.lock"; run
 [ "$RC" = 2 ] && [ "$(deploys)" = 0 ] && grep -q 'another run holds' "$OUT" && pass "a held lock stops a second run" || fail "lock rc=$RC"
