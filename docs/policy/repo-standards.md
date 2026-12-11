@@ -155,12 +155,21 @@ Production-shaped projects add `prod`, `debug`, `type-check`.
   every step, the counts and the total time. `./test.sh --list` prints the steps and what each
   proves without running anything; `./test.sh <step>` runs one. The one-line descriptions live in
   one function (`step_what`), not at the call sites.
+- **`test.sh` is verbose, with state emoji** (D111). On top of D67: a preamble before the first
+  step (project, `branch @ sha` and the uncommitted count, mode, tool versions, log dir, the planned
+  steps), `[n/N]` on every step line, the function a step calls when it is not a command, the last
+  3 output lines of a passing step, `-v`/`--verbose` to stream every step (the default under CI),
+  `-q` for one line. Emoji sit beside the symbols: 🧪 suite, 🔵 step, ⏳ heartbeat, `✅ ✓ pass`,
+  `❌ ✗ FAIL`, `⚠️ ▷` skip, 🟢/🔴/🟡 in the table and the closing line; on by default,
+  `NO_EMOJI=1` off. The runner to copy whole is `~/dev/skills/test-sh/references/verbose-test.sh`;
+  `testsh-lint` checks `verbose`, `position`, `preamble` and `emoji`.
 - **Colour means one thing each, and is decided once.** Bold cyan for a step header, dim for the
   command, timing and detail, green for pass, bold red for fail, yellow for skip. Off when
   `NO_COLOR` is set; on when `FORCE_COLOR` is set or under GitHub Actions; otherwise on only when
-  stdout is a terminal. A script never writes an escape code outside that switch. The block to
-  copy is the top of `templates/vercel-stack/test.sh` (captured output) or
-  `templates/py-fastapi/minimal-mvp/test.sh` (output streams); a repo gets it when its `test.sh`
+  stdout is a terminal. A script never writes an escape code outside that switch. For `test.sh`
+  the block to copy is the top of `~/dev/skills/test-sh/references/verbose-test.sh` (D111); for
+  other scripts, the top of `templates/vercel-stack/test.sh` (captured output) or
+  `templates/py-fastapi/minimal-mvp/test.sh` (output streams). A repo gets it when its `test.sh`
   is next touched. The same scheme holds for every script, not only `test.sh` (D93), and for
   Claude's own updates (`claude/CLAUDE.md` § Progress you can see at a glance).
 - **No script goes quiet for more than 10 s** (D93). This holds for any script or step that can
@@ -173,10 +182,12 @@ Production-shaped projects add `prod`, `debug`, `type-check`.
     steady.
   - Every result line carries the elapsed time. A run of more than one step ends with a table and
     the ✓/⚠/✗ counts.
-  - Emoji are allowed in a terminal header only where they name a category (🧪 📦 🔒 🚀 💾 🐳 🧠 ☁️ 🧹), only
-    when colour is on, and always next to the word. `✓ ✗ ⚠ ▷ ▶ …` stay the state symbols, because
-    tests and logs grep for them.
-  - The heartbeat helper to copy is `run_step` in `templates/vercel-stack/test.sh`. Scripts are
+  - Emoji in a terminal header name a category (🧪 📦 🔒 🚀 💾 🐳 🧠 ☁️ 🧹), always next to the word.
+    State emoji (🔵 ⏳ ✅ ❌ ⚠️ 🟢 🔴 🟡) go beside the state symbol, never instead of it:
+    `✓ ✗ ⚠ ▷ ▶ …` stay, because tests and logs grep for them. In `test.sh` emoji are on by default,
+    pipes and logs included, and `NO_EMOJI=1` turns them off (D111, superseding D93's "only when
+    colour is on" for `test.sh`); other scripts keep D93's rule until they adopt the runner.
+  - The heartbeat helper to copy is `run_step` in `~/dev/skills/test-sh/references/verbose-test.sh`. Scripts are
     converted when next touched; forks and do-not-touch repos are left alone.
 - **Back up before anything destructive**, and log what happened.
 - **Prefer conventions that fail loudly.** A broken script fails today; a wrong architecture doc

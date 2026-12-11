@@ -4,6 +4,24 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-11 — Every `test.sh` run is verbose, with emoji (D111)
+
+**Asked:** "ensure all test.sh runs are quite verbose about what they're doing, including emojis";
+then document everything, commit and push.
+
+**Done:**
+- Skills repo, branch `verbose-testsh`: `test-sh/references/verbose-test.sh`, the whole runner to
+  copy. `testsh-lint` gains `verbose`, `position`, `preamble` and `emoji`. The skills repo's own
+  `test.sh` was ported onto the runner. Skills decision #4.
+- Here: D111, `repo-standards.md` § Scripts (the verbose bullet, the colour and heartbeat blocks
+  to copy, the emoji rule), one CHANGELOG line.
+- Lint of all 114 in-scope `test.sh` files under `~/dev`: 8 pass, 106 fail. Worktrees, backups,
+  `audit-reports/` and the memorial site were left out.
+
+**Open (TODO):** converting the other ~105 repos needs Pieter's go-ahead for a multi-agent run.
+`templates/*/test.sh` is not under git, and `projects/forparents` held another session's
+uncommitted `test.sh` edits; neither was converted.
+
 ## 2026-12-11 — Instruction files tuned for speed; every task ends pushed (D110)
 
 **Asked:** does CLAUDE.md make sure every change is committed and pushed; then tune the instruction

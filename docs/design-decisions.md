@@ -4600,3 +4600,49 @@ Verified: `bash scripts/test-logs.sh` → 322 passed, 0 failed (11 new in § 8d)
 `shellcheck -S warning claude/hooks/stop-git-check.sh` clean; `./test.sh docs` and `claudecfg`
 green with the live settings registering the hook; `wc -l claude/CLAUDE.md claude/dev-CLAUDE.md` →
 199, 193; the skills repo's `./test.sh` → 9/9. Full `./test.sh` before the commit: see the commit.
+
+## D111 — Every `test.sh` run is verbose, with state emoji, from one copied runner · 2026-12-11
+
+**Problem.** Pieter asked that every `test.sh` run be "quite verbose about what it's doing,
+including emojis". D67 already announces each step and its result, but on 2026-12-11 `testsh-lint`
+failed 106 of the 114 in-scope `test.sh` files under `~/dev`. Most have no `step_what`, `--list`,
+colour switch or summary table. Even conforming ones did not say what was under test (branch,
+commit, tools), where a step stood in the run, or what a passing step concluded beyond one line.
+D93 allowed emoji in a terminal only as category headers and only when colour is on, and colour
+is off in the captured pipes where most runs here are read (Claude's shell).
+
+**Decision.** One runner, `~/dev/skills/test-sh/references/verbose-test.sh`, that a repo copies
+whole and fills with its step bodies (skills decision #4). On top of D67 it prints:
+- a preamble: project, `branch @ sha` with the uncommitted count, mode, tool versions, log dir,
+  and the planned steps with how many will be skipped;
+- `[n/N]` on every step line (the suite runs once with `PHASE=plan` to count);
+- the function a step calls when it is not a command;
+- the last 3 output lines of a passing step.
+
+`-v`/`--verbose` streams every step, and is on by default under CI, whose logs are read later by
+someone who was not watching. `-q` cuts a step to one line.
+State emoji sit beside the symbols: 🧪 suite, 🔵 step, ⏳ heartbeat, ✅/❌/⚠️ results, and 🟢/🔴/🟡 in
+the table and the closing line. They are on by default, `NO_EMOJI=1` turns them off. The skill's
+`testsh-lint` fails a `test.sh` that lacks `verbose`, `position`, `preamble` or `emoji`, so
+dotaudit's `test-sh-shape` reports them too. `repo-standards.md` § Scripts points to the runner.
+This supersedes D93's "emoji only when colour is on" for `test.sh`. Other scripts keep D93 until
+they adopt the runner.
+
+**Rejected.**
+- *Emoji only when colour is on* (D93): in a pipe they would never show, and the owner asked for
+  them. The `✓ ✗ ▷ ▶` symbols stay on every line, so grep and tests that look for them still work.
+- *Streaming every step by default on a terminal.* Hundreds of `ok` lines scroll the step lines
+  away; locally the default is the last 3 lines, and `-v` or CI streams.
+- *A sourced helper shared across repos.* A clone must run `./test.sh` on its own (§ Scripts,
+  Self-contained); a copied block is the existing convention.
+- *Counting the plan by re-running `./test.sh --list`.* A second process, and every flag passed
+  through; running `suite()` twice in-process costs nothing.
+- *Converting all ~105 remaining repos in the same session.* One port, test run, commit, push and
+  CI watch per repo; that waits for Pieter's go-ahead on a multi-agent run (TODO).
+
+**Verified:** skills `./test.sh` lint step (75 assertions). The reference lints clean and passes,
+and prints the plan, `[2/3]`, `✅ ✓ pass`, the step's output and `🟢 PASS`. `NO_EMOJI=1` leaves
+no emoji and keeps the symbols. A failing step exits 1 with `❌ ✗ FAIL  unit exited 4` and a rerun
+line. Each new lint id trips on its own broken variant. The suite also passed under
+`GITHUB_ACTIONS=true`, which caught colour leaking into nested runs (fixed). Skills CI on
+`verbose-testsh` (8e2ec1f) was green: CI and security.
