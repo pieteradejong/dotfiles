@@ -16,7 +16,7 @@ then document everything, commit and push.
 - Here: D111, `repo-standards.md` § Scripts (the verbose bullet, the colour and heartbeat blocks
   to copy, the emoji rule), one CHANGELOG line.
 - Lint of all 114 in-scope `test.sh` files under `~/dev`: 8 pass, 106 fail. Worktrees, backups,
-  `audit-reports/` and the memorial site were left out.
+  `audit-reports/` and do-not-touch repos were left out.
 
 **Open (TODO):** converting the other ~105 repos needs Pieter's go-ahead for a multi-agent run.
 `templates/*/test.sh` is not under git, and `projects/forparents` held another session's
