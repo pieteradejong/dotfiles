@@ -100,7 +100,7 @@ die()  { # <exit> <text>
 
 T0=$(date +%s)
 STAMP="$(date +%Y-%m-%dT%H:%M:%S)"
-REPORT=""
+REPORT=""; REPORT_WRITTEN=0
 N_TOTAL=0; N_OK=0; N_CREATED=0; N_FAILED=0; N_DRIFT=0; N_EMPTY=0
 
 log_run() { # <exit> [note] — one line per run in runs.log (not for --list)
@@ -108,7 +108,7 @@ log_run() { # <exit> [note] — one line per run in runs.log (not for --list)
   mkdir -p "$GM_LOG_DIR" 2>/dev/null && chmod 700 "$GM_LOG_DIR" 2>/dev/null
   printf '%s trigger=%s mode=%s only=%s repos=%s ok=%s created=%s empty=%s failed=%s drift=%s exit=%s secs=%s report=%s%s\n' \
     "$STAMP" "$GM_TRIGGER" "$MODE" "${ONLY:--}" "$N_TOTAL" "$N_OK" "$N_CREATED" "$N_EMPTY" "$N_FAILED" "$N_DRIFT" \
-    "$1" "$(( $(date +%s) - T0 ))" "${REPORT:--}" "${2:+ note=\"$2\"}" >> "$GM_LOG_DIR/runs.log" 2>/dev/null || true
+    "$1" "$(( $(date +%s) - T0 ))" "$( [ "$REPORT_WRITTEN" = 1 ] && echo "$REPORT" || echo -)" "${2:+ note=\"$2\"}" >> "$GM_LOG_DIR/runs.log" 2>/dev/null || true
 }
 
 inside_git() { # <dir>: true when the dir or an ancestor holds .git
@@ -327,7 +327,7 @@ step "[2/2] Writing the report"
   printf '\nExcluded (%s): forks and the private exclude list; `git-mirror --list` names them.\n' \
     "$(printf '%s' "$EXCLUDED" | grep -c . || true)"
 } > "$REPORT"
-chmod 600 "$REPORT"
+chmod 600 "$REPORT"; REPORT_WRITTEN=1
 log_run "$EXIT"
 
 if [ "$SUMMARY" = 1 ]; then

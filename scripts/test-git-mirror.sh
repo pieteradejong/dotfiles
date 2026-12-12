@@ -217,6 +217,7 @@ header "setup errors"
 touch "$T/no-token"
 run; rc=$?
 [ "$rc" = 2 ] && grep -q 'no GitLab token' "$OUT" && pass "no Keychain token → exit 2" || fail "no Keychain token → exit 2 (got $rc)"
+tail -n 1 "$T/logs/runs.log" | grep -q 'report=- ' && pass "a run refused at setup logs report=- (no report is written)" || fail "a run refused at setup logs report=-"
 rm -f "$T/no-token"
 mkdir "$T/cache/.lock"
 run; rc=$?
