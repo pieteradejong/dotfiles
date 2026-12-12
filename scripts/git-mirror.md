@@ -96,6 +96,7 @@ Every run is recorded, by hand or by launchd, so the history can be read later:
 | You see | It means | Do |
 |---|---|---|
 | `exit=0 … canary=ok` | every repo in scope matches GitLab, and the canary came back intact | nothing |
+| `exit=1 … failed=N … canary=ok` | the backup works; N repos were refused, usually by the gate. Since the first run (2026-12-12) a handful have been refused for old secrets that are open findings, so exit 1 is the normal weekly state until they are cleared | clear the findings one repo at a time (the next row). The private findings register lists them |
 | `✗ failed … BLOCK gitleaks` | the gate found a secret in that repo's history | rotate the key, or show it is dead or a false positive. Record it in the private findings register and acknowledge its fingerprint. The next run pushes it. |
 | `✗ failed … HTTP 401`, or exit 2 `group … not reachable` | the token expired or was revoked | make a new token, then `security add-generic-password -U -s git-mirror-gitlab -a pieteradejong -w` |
 | `🟡 drift` | GitLab's refs differ from the cache after a push | rerun `git-mirror --only <repo>`. If it persists, check the GitLab project's protected branches. |

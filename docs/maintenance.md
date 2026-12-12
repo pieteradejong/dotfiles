@@ -17,7 +17,7 @@ Replaces the old `weekly-cleanup.md` and `mac-maintenance.md`.
 | [CI status](#ci-status) | `scripts/ci-status.py` | section 11 of each audit, `--quick` included | `scripts/ci-status.py --only REPO` | read-only always (`gh api` GETs) | `~/dev/audit-reports/ci-status/ci-status-YYYY-MM-DD.{md,tsv}` · the daily report's `## CI` | `./test.sh cistatus`, `ruff` | — | D79 |
 | [Template canary](#template-canary) | `scripts/template-canary.sh` | by hand, after a template change | `scripts/template-canary.sh --dry-run` | `--dry-run` pushes nothing; otherwise pushes `canary/*` branches to the private canary repo only | `~/dev/audit-reports/template-canary/template-canary-YYYY-MM-DD.{md,tsv}` | `./test.sh canary` | — | D79 |
 | [Deploy canary](#deploy-canary) | `scripts/deploy-canary.sh` | Sundays 12:00 (installed 2026-11-30) | `scripts/deploy-canary.sh --dry-run` | `--dry-run` pushes nothing; otherwise `deploy --yes` pushes 3 commits to the private canary repo only | `~/dev/audit-reports/deploy-canary/deploy-canary-YYYY-MM-DD.{md,tsv}` · `~/Library/Logs/deploy-canary/launchd.out` | `./test.sh deploycanary` | `macos/com.pieterdejong.deploycanary.plist` | D102, D103 |
-| [GitLab backup mirror](#gitlab-backup-mirror) | `bin/git-mirror` | Sundays 11:00 (plist written, install after the token is in the Keychain) | `git-mirror --list`, `git-mirror --check` | `--list` and `--check` change nothing; otherwise creates private GitLab projects and pushes heads and tags | `~/Library/Logs/git-mirror/runs.log` (one line per run) · `~/dev/audit-reports/git-mirror/git-mirror-YYYY-MM-DD-HHMM.md` · `~/Library/Logs/git-mirror/launchd.out` | `./test.sh gitmirror` | `macos/com.pieterdejong.gitmirror.plist` | D112 |
+| [GitLab backup mirror](#gitlab-backup-mirror) | `bin/git-mirror` | Sundays 11:00 (installed 2026-12-12) | `git-mirror --list`, `git-mirror --check` | `--list` and `--check` change nothing; otherwise creates private GitLab projects and pushes heads and tags | `~/Library/Logs/git-mirror/runs.log` (one line per run) · `~/dev/audit-reports/git-mirror/git-mirror-YYYY-MM-DD-HHMM.md` · `~/Library/Logs/git-mirror/launchd.out` | `./test.sh gitmirror` | `macos/com.pieterdejong.gitmirror.plist` | D112 |
 | [Daily report](#daily-report-and-web-app) | `scripts/daily-report.py` | daily 07:00 | `scripts/daily-report.py --stdout` | `--stdout`/`--json` write nothing | `~/dev/audit-reports/daily/daily-YYYY-MM-DD.{md,json}` · [notification and status line](#reports) · Drive via the nightly `dev` backup | `./test.sh daily`, `ruff` | `macos/com.pieterdejong.dailyreport.plist` | D70 |
 | [Control room: Maintenance tab](#daily-report-and-web-app) | `scripts/maintenance-app.py` (a module of the control room) | always on, in the control room | `maintenance-app` (opens the tab) | read-only always; `127.0.0.1:8750`, token in `~/.config/control-room/token` (600) | the control room's Maintenance tab; `/flows` serves the flows page | `./test.sh app`, `ruff` | — | D71, D95, D100 |
 | [Flows page](#flows-page) | `bin/flows` → `scripts/flows-map.py` (+ `scripts/flows-views.py`) | after each daily report, and on demand | `flows` | `--stdout`/`--json` write nothing | `~/dev/audit-reports/flows/flows.html` | `./test.sh flows`, `./test.sh views`, `ruff` | — (run by the daily report) | D89, D95 |
@@ -658,7 +658,7 @@ git-mirror --only repo-a,repo-b      # a first real run on a few repos
 git-mirror                           # all repos in scope
 git-mirror --check                   # GitHub vs GitLab by ls-remote; exit 1 on drift, changes nothing
 tail -n 5 ~/Library/Logs/git-mirror/runs.log
-launchctl kickstart gui/$(id -u)/com.pieterdejong.gitmirror   # once installed
+launchctl kickstart gui/$(id -u)/com.pieterdejong.gitmirror   # run the weekly job now
 ```
 
 Setup, once (Pieter's steps; the token never passes through a session):
@@ -667,7 +667,7 @@ Setup, once (Pieter's steps; the token never passes through a session):
    branch or a rewritten history can be mirrored.
 2. Create a personal access token with scopes `api` and `write_repository` and an expiry date.
 3. Store it: `security add-generic-password -s git-mirror-gitlab -a pieteradejong -w` (prompts for it).
-4. Run `git-mirror --only <3 repos>`, then the full run, then install the plist
+4. Run `git-mirror --only <3 repos>`, then the full run, then install the plist (done 2026-12-12)
    (`macos/com.pieterdejong.gitmirror.plist`, install lines in its header) and update the launchd
    register.
 

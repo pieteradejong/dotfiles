@@ -4,6 +4,20 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-12 (later) — Full GitLab mirror, weekly canary, launchd install (D112, D113)
+
+**Asked:** a small test that the backup works ("maybe a canary?"). Then a plan to mirror all repos and run the job weekly; Pieter chose a staged rollout, keeping all 7 exclusions, and a weekly canary. Later: "maintain security and privacy gates" while fixing the gate's refusals, and "add a markdown note to my maintenance scripts folder".
+
+**Done:**
+- Canary repo `mirror-canary`: mirrored, then restored from GitLab, and identical.
+- The gate learned GitLab visibility, and treats the mirror group as a personal-data destination (D113).
+- Rollout: stage 1 passed 10/10. The full run covered 173 repos: 163 in sync, 1 empty, 9 refused by the gate (old secrets, all already open findings).
+- Every full run now has a canary restore phase; `canary=` is in `runs.log`, the report and the daily report.
+- `scripts/git-mirror.md`, a how-it-works note.
+- The plist is installed, and a `launchctl kickstart` run passed with `canary=ok`.
+
+**Open (TODO):** clear the 9 refused repos (Pieter); read the first scheduled Sunday run; renew the token before 2027-01-11; review the exclude list.
+
 ## 2026-12-12 — GitLab backup mirror of every own GitHub repo (D112)
 
 **Asked:** "suggest some alternatives to github where i can mirror my current github repos". In plan
