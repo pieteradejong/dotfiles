@@ -628,6 +628,8 @@ followed and unfollowed since last week to its log. It used to email this throug
 
 ## GitLab backup mirror
 
+How it all fits together, failure handling and restore: [`scripts/git-mirror.md`](../scripts/git-mirror.md).
+
 [`bin/git-mirror`](../bin/git-mirror) keeps a private copy of every own GitHub repo on GitLab.com,
 in the group `github-mirror2026` (D112). GitHub stays primary: CI, deploys and the security
 workflow do not change. Each run fetches every repo's branches and tags into a bare cache

@@ -11,12 +11,20 @@
 # can never send an excluded repo out. Format: one repo name per line, a reason after it, `#`
 # comments. Only refs/heads/* and refs/tags/* are mirrored, never GitHub's refs/pull/*.
 #
-# Usage:  bin/git-mirror [--list] [--check] [--only a,b,c] [--summary]
+# Usage:  bin/git-mirror [--list] [--check] [--only a,b,c] [--no-canary] [--summary]
 #   (none)      fetch, create missing projects, push, verify each repo against its GitLab copy
 #   --list      print what is in scope and what is excluded, and why; no network beyond gh
 #   --check     compare GitHub with GitLab by `git ls-remote`, change nothing; exit 1 on drift
 #   --only      limit the run to these repo names (comma-separated)
+#   --no-canary skip the canary phase of a full run
 #   --summary   LEVEL<TAB>text lines (for the daily report), not the progress output
+#
+# Canary (a full run only, not --only or --check): before the loop, a fresh UTC timestamp is
+# committed to the private repo $GM_CANARY in its clone $GM_CANARY_DIR and pushed to GitHub
+# (through the security gate, over HTTPS with gh). After the loop, the canary is cloned back
+# from GitLab and must match GitHub ref for ref, hold that timestamp and pass `git fsck`.
+# That restore is the weekly proof that the backup can be read back. canary=ok|fail|skipped
+# goes in runs.log and the report; a failed canary makes the run exit 1.
 #
 # Every run except --list is logged (the launchd agent's runs included):
 #   ~/Library/Logs/git-mirror/runs.log   one line per run: time, trigger, mode, counts, exit, report
@@ -38,6 +46,7 @@
 #         (~/Library/Caches/git-mirror) · GM_LOG_DIR (~/Library/Logs/git-mirror) · GM_REPORT_DIR
 #         (~/dev/audit-reports/git-mirror) · GM_TRIGGER (manual; the plist sets launchd) ·
 #         GITHUB_GIT_BASE (https://github.com) · GITLAB_GIT_BASE (https://gitlab.com) ·
+#         GM_CANARY (mirror-canary) · GM_CANARY_DIR (~/Library/Caches/mirror-canary/mirror-canary) ·
 #         GH, CURL, SECURITY (tools; tests stub them) · NO_COLOR / FORCE_COLOR
 #
 # bash 3.2 compatible (macOS /bin/bash).
@@ -62,8 +71,10 @@ GITLAB_GIT_BASE="${GITLAB_GIT_BASE:-https://gitlab.com}"
 GH="${GH:-gh}"
 CURL="${CURL:-curl}"
 SECURITY="${SECURITY:-security}"
+GM_CANARY="${GM_CANARY:-mirror-canary}"
+GM_CANARY_DIR="${GM_CANARY_DIR:-$HOME/Library/Caches/mirror-canary/mirror-canary}"
 
-MODE=push; ONLY=""; SUMMARY=0
+MODE=push; ONLY=""; SUMMARY=0; NO_CANARY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --list)    MODE=list ;;
@@ -71,6 +82,7 @@ while [ $# -gt 0 ]; do
     --only)    shift; ONLY="${1:-}"; [ -n "$ONLY" ] || { echo "--only needs a value" >&2; exit 2; } ;;
     --only=*)  ONLY="${1#--only=}" ;;
     --summary) SUMMARY=1 ;;
+    --no-canary) NO_CANARY=1 ;;
     -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0 ;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2 ;;
   esac
@@ -100,15 +112,15 @@ die()  { # <exit> <text>
 
 T0=$(date +%s)
 STAMP="$(date +%Y-%m-%dT%H:%M:%S)"
-REPORT=""; REPORT_WRITTEN=0
+REPORT=""; REPORT_WRITTEN=0; CANARY=skipped; CANARY_DETAIL=""
 N_TOTAL=0; N_OK=0; N_CREATED=0; N_FAILED=0; N_DRIFT=0; N_EMPTY=0
 
 log_run() { # <exit> [note] — one line per run in runs.log (not for --list)
   [ "$MODE" = list ] && return 0
   mkdir -p "$GM_LOG_DIR" 2>/dev/null && chmod 700 "$GM_LOG_DIR" 2>/dev/null
-  printf '%s trigger=%s mode=%s only=%s repos=%s ok=%s created=%s empty=%s failed=%s drift=%s exit=%s secs=%s report=%s%s\n' \
+  printf '%s trigger=%s mode=%s only=%s repos=%s ok=%s created=%s empty=%s failed=%s drift=%s exit=%s secs=%s report=%s canary=%s%s\n' \
     "$STAMP" "$GM_TRIGGER" "$MODE" "${ONLY:--}" "$N_TOTAL" "$N_OK" "$N_CREATED" "$N_EMPTY" "$N_FAILED" "$N_DRIFT" \
-    "$1" "$(( $(date +%s) - T0 ))" "$( [ "$REPORT_WRITTEN" = 1 ] && echo "$REPORT" || echo -)" "${2:+ note=\"$2\"}" >> "$GM_LOG_DIR/runs.log" 2>/dev/null || true
+    "$1" "$(( $(date +%s) - T0 ))" "$( [ "$REPORT_WRITTEN" = 1 ] && echo "$REPORT" || echo -)" "$CANARY" "${2:+ note=\"$2\"}" >> "$GM_LOG_DIR/runs.log" 2>/dev/null || true
 }
 
 inside_git() { # <dir>: true when the dir or an ancestor holds .git
@@ -275,7 +287,7 @@ mirror_one() { # <name> <default-branch>: returns 0 in sync, 1 failed, 2 drift
 
   # 3. push heads and tags, prune what GitHub no longer has
   heartbeat "pushing $name" "$WORK/err" gl_git -C "$m" push --prune --quiet "$gl" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' \
-    || { row "$name" "✗ failed" "GitLab push: $(tail -n 1 "$WORK/err" | tr '|' '/')"; return 1; }
+    || { row "$name" "✗ failed" "GitLab push: $( { grep -m3 '^BLOCK' "$WORK/err" | sed 's/ — .*//' | tr '|' '/' | paste -sd ';' -; } | grep . || tail -n 1 "$WORK/err" | tr '|' '/')"; return 1; }
   if [ "$created" = 1 ] && [ -n "$branch" ]; then
     api PUT "/projects/$(urlenc "$GITLAB_GROUP/$name")" --data-urlencode "default_branch=$branch" >/dev/null
   fi
@@ -290,6 +302,57 @@ mirror_one() { # <name> <default-branch>: returns 0 in sync, 1 failed, 2 drift
   fi
   row "$name" "🟡 drift" "$(comm -3 "$have" "$want" | grep -c .) ref(s) differ after push"; return 2
 }
+
+# --- canary ---------------------------------------------------------------------------------------
+CANARY_STAMP=""
+canary_fail() { CANARY=fail; CANARY_DETAIL="$1"; [ "$TTY" = 1 ] && printf '\n' >&2; bad "canary: $1"; return 1; }
+
+canary_commit() { # before the loop: a fresh timestamp committed and pushed to GitHub
+  local d="$GM_CANARY_DIR" url vis gh_url="$GITHUB_GIT_BASE/$GM_OWNER/$GM_CANARY.git"
+  [ -d "$d/.git" ] || { canary_fail "no clone at $d"; return 1; }
+  url="$(git -C "$d" remote get-url origin 2>/dev/null)"
+  case "$url" in *"$GM_OWNER/$GM_CANARY"|*"$GM_OWNER/$GM_CANARY.git") ;; *) canary_fail "clone's origin is not $GM_OWNER/$GM_CANARY"; return 1 ;; esac
+  vis="$(printf '%s' "$REPOS_JSON" | jq -r --arg n "$GM_CANARY" '.[] | select(.name == $n) | .visibility')"
+  [ "$vis" = PRIVATE ] || { canary_fail "$GM_OWNER/$GM_CANARY is not PRIVATE on GitHub (${vis:-missing})"; return 1; }
+  case "
+$(printf '%s' "$SCOPE" | cut -f1)
+" in *"
+$GM_CANARY
+"*) ;; *) canary_fail "$GM_CANARY is not in scope"; return 1 ;; esac
+  [ -z "$(git -C "$d" status --porcelain 2>/dev/null)" ] || { canary_fail "the canary clone has uncommitted changes"; return 1; }
+  if ! { gh_git -C "$d" fetch --quiet "$gh_url" main && git -C "$d" checkout --quiet main \
+         && git -C "$d" reset --quiet --hard FETCH_HEAD; } 2>"$WORK/err"; then
+    canary_fail "fetch from GitHub: $(tail -n 1 "$WORK/err")"; return 1
+  fi
+  CANARY_STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ) $$"
+  printf '%s\n' "$CANARY_STAMP" > "$d/canary.txt"
+  git -C "$d" commit --quiet -am "mirror canary $CANARY_STAMP" 2>"$WORK/err" \
+    || { canary_fail "commit: $(tail -n 1 "$WORK/err")"; return 1; }
+  heartbeat "pushing the canary to GitHub" "$WORK/err" gh_git -C "$d" push --quiet "$gh_url" HEAD:main \
+    || { git -C "$d" reset --quiet --hard HEAD~1; canary_fail "push to GitHub: $(grep -m1 BLOCK "$WORK/err" || tail -n 1 "$WORK/err")"; return 1; }
+  ok "canary: committed $CANARY_STAMP and pushed to GitHub"
+}
+
+canary_restore() { # after the loop: clone back from GitLab and compare with GitHub
+  local r="$WORK/restore.git" got
+  gl_git clone --quiet --mirror "$GITLAB_GIT_BASE/$GITLAB_GROUP/$GM_CANARY.git" "$r" 2>"$WORK/err" \
+    || { canary_fail "clone from GitLab: $(tail -n 1 "$WORK/err")"; return 1; }
+  gh_git ls-remote "$GITHUB_GIT_BASE/$GM_OWNER/$GM_CANARY.git" 2>/dev/null | refs_of > "$WORK/canary-gh"
+  git -C "$r" for-each-ref --format='%(objectname) %(refname)' refs/heads refs/tags | sort > "$WORK/canary-gl"
+  cmp -s "$WORK/canary-gh" "$WORK/canary-gl" || { canary_fail "restored refs differ from GitHub"; return 1; }
+  got="$(git -C "$r" show main:canary.txt 2>/dev/null)"
+  [ "$got" = "$CANARY_STAMP" ] || { canary_fail "restored canary.txt is not this run's timestamp"; return 1; }
+  git -C "$r" fsck --full --no-progress >/dev/null 2>&1 || { canary_fail "git fsck failed on the restored copy"; return 1; }
+  CANARY=ok; CANARY_DETAIL="restored from GitLab: $(grep -c . "$WORK/canary-gl") refs, timestamp and fsck match"
+  ok "canary: $CANARY_DETAIL"
+}
+
+DO_CANARY=0
+[ "$MODE" = push ] && [ -z "$ONLY" ] && [ "$NO_CANARY" = 0 ] && DO_CANARY=1
+if [ "$DO_CANARY" = 1 ]; then
+  step "[0/2] Canary: a fresh commit to $GM_OWNER/$GM_CANARY"
+  canary_commit || DO_CANARY=0
+fi
 
 # --- run ------------------------------------------------------------------------------------------
 step "[1/2] $( [ "$MODE" = check ] && echo "Checking" || echo "Mirroring") $N_TOTAL repo(s) to $GITLAB_URL/$GITLAB_GROUP"
@@ -311,7 +374,9 @@ $SCOPE
 EOF
 progress "$N_TOTAL" "$N_TOTAL" "done"
 
+[ "$DO_CANARY" = 1 ] && canary_restore
 EXIT=0; [ $((N_FAILED + N_DRIFT)) -gt 0 ] && EXIT=1
+[ "$CANARY" = fail ] && EXIT=1
 SECS=$(( $(date +%s) - T0 ))
 
 # --- report ---------------------------------------------------------------------------------------
@@ -321,6 +386,7 @@ step "[2/2] Writing the report"
   printf -- '- Mode: %s · trigger: %s · target: %s/%s (private)\n' "$MODE" "$GM_TRIGGER" "$GITLAB_URL" "$GITLAB_GROUP"
   printf -- '- %s repo(s): %s in sync (%s created), %s empty, %s failed, %s drift · %ss · exit %s\n\n' \
     "$N_TOTAL" "$N_OK" "$N_CREATED" "$N_EMPTY" "$N_FAILED" "$N_DRIFT" "$SECS" "$EXIT"
+  printf -- '- Canary: %s%s\n\n' "$CANARY" "${CANARY_DETAIL:+ ($CANARY_DETAIL)}"
   printf '| Repo | State | Detail |\n|---|---|---|\n'
   cat "$ROWS"
   # shellcheck disable=SC2016 # markdown backticks

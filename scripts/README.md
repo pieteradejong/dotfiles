@@ -127,6 +127,13 @@ flowchart LR
 `dev-audit.sh` is the model to copy: small modules with one question each, a shared lib, checks
 that write TSV, and a separate renderer that can re-render an old TSV without re-running the sweep.
 
+### How-it-works notes
+
+Longer notes on how a whole system fits together, kept beside the scripts for the long term:
+
+- [`git-mirror.md`](git-mirror.md): the weekly GitLab backup mirror (`bin/git-mirror`, D112, D113):
+  flow, parts, safety rules, records, how to read a result, how to get a repo back, recurring care.
+
 ## Audit against the objective — 2026-09-24
 
 **Already in line:** `dev-audit.sh` + `audit/`, `github-security-sweep.sh`, `containers-doctor.sh`

@@ -19,7 +19,7 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DOTFILES_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-GM="$DOTFILES_DIR/bin/git-mirror"
+GM="${GM_SCRIPT:-$DOTFILES_DIR/bin/git-mirror}"
 VERBOSE=false
 [ "${1:-}" = "--verbose" ] && VERBOSE=true
 
@@ -38,6 +38,7 @@ export HOME="$T/home"
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL="$HOME/.gitconfig"
 export NO_COLOR=1
+export TMPDIR="$T/tmp"; mkdir -p "$TMPDIR"   # the script's mktemp stays inside the sandbox
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 mkdir -p "$HOME" "$T/bin" "$T/api" "$T/github/pieteradejong" "$T/gitlab/pieteradejong-mirror" "$T/reports"
 cat > "$GIT_CONFIG_GLOBAL" <<'EOF'
@@ -144,7 +145,7 @@ run() { "$GM" "$@" > "$OUT" 2>&1; }
 
 # --- tests ----------------------------------------------------------------------------------------
 header "safety: refuses to run without the exclude list"
-run; rc=$?
+run --no-canary; rc=$?
 [ "$rc" = 2 ] && grep -q 'exclude list missing' "$OUT" && pass "no exclude list → exit 2" || fail "no exclude list → exit 2 (got $rc)"
 [ -z "$(ls "$T/gitlab/pieteradejong-mirror")" ] && pass "nothing created or pushed" || fail "nothing created or pushed"
 grep -q 'exit=2 .*note="setup: exclude list missing' "$T/logs/runs.log" && pass "the refused run is logged in runs.log" || fail "the refused run is logged in runs.log"
@@ -159,7 +160,7 @@ grep -Eq 'fork-c +fork' "$OUT" && grep -Eq 'secret-d +family content' "$OUT" && 
 [ ! -e "$T/curl.argv" ] && [ ! -d "$T/cache" ] && pass "--list makes no API call and no cache" || fail "--list makes no API call and no cache"
 
 header "first run: creates private projects, pushes heads and tags, verifies"
-run; rc=$?
+run --no-canary; rc=$?
 [ "$rc" = 0 ] && pass "exit 0" || fail "exit 0 (got $rc)"
 for n in repo-a repo-b; do
   [ "$(gl_refs $n)" = "$(gh_refs $n)" ] && pass "$n: GitLab refs equal GitHub heads+tags" || fail "$n: GitLab refs equal GitHub heads+tags"
@@ -186,7 +187,7 @@ header "second run: idempotent, follows deletes and new commits"
 rm -rf "$T/reports/"*; sleep 1
 git -C "$T/github/pieteradejong/repo-a.git" update-ref -d refs/heads/feature
 (cd "$W/repo-b" && echo three >> f && git commit --quiet -am three && git push --quiet "$T/github/pieteradejong/repo-b.git" main)
-run; rc=$?
+run --no-canary; rc=$?
 [ "$rc" = 0 ] && pass "exit 0" || fail "exit 0 (got $rc)"
 grep -q 'created=0' "$T/logs/runs.log" && [ "$(tail -n 1 "$T/logs/runs.log" | grep -c 'created=0')" = 1 ] && pass "no project created twice" || fail "no project created twice"
 [ -d "$T/gitlab/pieteradejong-mirror/repo-a.git" ] && ! gl_refs repo-a | grep -q refs/heads/feature && pass "deleted branch pruned on GitLab" || fail "deleted branch pruned on GitLab"
@@ -215,18 +216,54 @@ tail -n 1 "$T/logs/runs.log" | grep -q 'only=repo-b repos=1' && pass "--only lim
 
 header "setup errors"
 touch "$T/no-token"
-run; rc=$?
+run --no-canary; rc=$?
 [ "$rc" = 2 ] && grep -q 'no GitLab token' "$OUT" && pass "no Keychain token → exit 2" || fail "no Keychain token → exit 2 (got $rc)"
 tail -n 1 "$T/logs/runs.log" | grep -q 'report=- ' && pass "a run refused at setup logs report=- (no report is written)" || fail "a run refused at setup logs report=-"
 rm -f "$T/no-token"
 mkdir "$T/cache/.lock"
-run; rc=$?
+run --no-canary; rc=$?
 [ "$rc" = 2 ] && grep -q 'another run is in progress' "$OUT" && pass "a held lock → exit 2" || fail "a held lock → exit 2 (got $rc)"
 [ -d "$T/cache/.lock" ] && pass "someone else's lock is left alone" || fail "someone else's lock is left alone"
 rmdir "$T/cache/.lock"
 mkdir -p "$T/repo/.git" "$T/repo/reports"
 GM_REPORT_DIR="$T/repo/reports" run; rc=$?
 [ "$rc" = 3 ] && pass "report dir inside a git repo → exit 3" || fail "report dir inside a git repo → exit 3 (got $rc)"
+
+header "canary: commit, mirror, restore from GitLab"
+git init -q --bare "$T/github/pieteradejong/mirror-canary.git"
+git clone -q "$T/github/pieteradejong/mirror-canary.git" "$T/canary-clone" 2>/dev/null
+(cd "$T/canary-clone" && git checkout -q -B main && echo start > canary.txt && git add canary.txt \
+  && git commit -qm start && git push -q origin main)
+jq '. + [{"name":"mirror-canary","isFork":false,"visibility":"PRIVATE","defaultBranchRef":{"name":"main"}}]' \
+  "$T/repos.json" > "$T/repos.new" && mv "$T/repos.new" "$T/repos.json"
+export GM_CANARY_DIR="$T/canary-clone"
+canary_line() { tail -n 1 "$T/logs/runs.log"; }
+run; rc=$?
+[ "$rc" = 0 ] && canary_line | grep -q 'canary=ok' && pass "full run: canary committed, mirrored and restored (canary=ok)" || fail "full run: canary=ok (got $rc: $(canary_line | grep -o 'canary=[a-z]*'))"
+stamp="$(git -C "$T/github/pieteradejong/mirror-canary.git" show main:canary.txt)"
+[ "$(git -C "$T/gitlab/pieteradejong-mirror/mirror-canary.git" show main:canary.txt 2>/dev/null)" = "$stamp" ] && [ "$stamp" != start ] \
+  && pass "GitLab holds this run's new canary timestamp" || fail "GitLab holds this run's new canary timestamp"
+grep -q '^- Canary: ok (restored from GitLab' "$(find "$T/reports" -name '*.md' | sort | tail -n 1)" && pass "the report states the canary result" || fail "the report states the canary result"
+
+printf public > "$T/api/mirror-canary.vis"
+run; rc=$?
+[ "$rc" = 1 ] && canary_line | grep -q 'canary=fail' && pass "a GitLab copy that was not updated fails the canary, exit 1" || fail "stale GitLab copy → canary=fail, exit 1 (got $rc)"
+printf private > "$T/api/mirror-canary.vis"
+
+run --only repo-a; canary_line | grep -q 'canary=skipped' && pass "--only skips the canary" || fail "--only skips the canary"
+run --check; canary_line | grep -q 'canary=skipped' && pass "--check skips the canary" || fail "--check skips the canary"
+before="$(git -C "$T/github/pieteradejong/mirror-canary.git" rev-parse main)"
+run --no-canary; canary_line | grep -q 'canary=skipped' && [ "$(git -C "$T/github/pieteradejong/mirror-canary.git" rev-parse main)" = "$before" ] \
+  && pass "--no-canary skips it and commits nothing" || fail "--no-canary skips it and commits nothing"
+
+jq 'map(if .name == "mirror-canary" then .visibility = "PUBLIC" else . end)' "$T/repos.json" > "$T/repos.new" && mv "$T/repos.new" "$T/repos.json"
+run; rc=$?
+[ "$rc" = 1 ] && grep -q 'not PRIVATE on GitHub' "$OUT" && [ "$(git -C "$T/github/pieteradejong/mirror-canary.git" rev-parse main)" = "$before" ] \
+  && pass "a public canary repo is refused and nothing is pushed to it" || fail "a public canary repo is refused (got $rc)"
+jq 'map(if .name == "mirror-canary" then .visibility = "PRIVATE" else . end)' "$T/repos.json" > "$T/repos.new" && mv "$T/repos.new" "$T/repos.json"
+
+GM_CANARY_DIR="$W/repo-a" run; rc=$?
+[ "$rc" = 1 ] && grep -q "origin is not pieteradejong/mirror-canary" "$OUT" && pass "a clone whose origin is another repo is refused" || fail "wrong-origin clone is refused (got $rc)"
 
 echo ""
 echo -e "${BOLD}git-mirror: $PASS_COUNT passed, $FAIL_COUNT failed${NC}"
