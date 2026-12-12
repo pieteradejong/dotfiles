@@ -115,7 +115,7 @@ export PATH="$T/bin:$PATH"
 export GH="$T/bin/gh" CURL="$T/bin/curl" SECURITY="$T/bin/security"
 export GM_EXCLUDE="$T/exclude.txt" GM_CACHE="$T/cache" GM_LOG_DIR="$T/logs" GM_REPORT_DIR="$T/reports"
 export GITHUB_GIT_BASE="$T/github" GITLAB_GIT_BASE="$T/gitlab" GITLAB_URL="https://gitlab.test"
-export GM_TRIGGER=test
+export GM_TRIGGER=test GITLAB_GROUP=pieteradejong-mirror   # the stub API serves this group name
 
 cd "$T" || exit 1
 # --- fixture repos --------------------------------------------------------------------------------

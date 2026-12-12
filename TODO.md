@@ -6,7 +6,7 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
 
 ## Verify after the next scheduled runs
 
-- [ ] 2026-12-12, D112 (Pieter): create the GitLab.com account and the private group `pieteradejong-mirror`, with initial default branch protection *not protected*. Make a token (`api`, `write_repository`, with an expiry) and store it with `security add-generic-password -s git-mirror-gitlab -a pieteradejong -w`. Steps in `docs/maintenance.md` § GitLab backup mirror.
+- [ ] 2026-12-12, D112 (Pieter): create the GitLab.com account and the private group `github-mirror2026`, with initial default branch protection *not protected*. Make a token (`api`, `write_repository`, with an expiry) and store it with `security add-generic-password -s git-mirror-gitlab -a pieteradejong -w`. Steps in `docs/maintenance.md` § GitLab backup mirror.
 - [ ] 2026-12-12, D112: after the token exists, run `git-mirror --only` on 3 repos (one private, one public, one with tags). Check that the GitLab projects are private and `git-mirror --check` is clean, which verifies the `GIT_ASKPASS` path over HTTPS. Then do the full run and fill in D112's `Verified:`.
 - [ ] 2026-12-12, D112: once the full run is green, install `macos/com.pieterdejong.gitmirror.plist`, update the private launchd register (Installed `yes`, a Changes line), and after the first Sunday run read `~/Library/Logs/git-mirror/runs.log`.
 - [ ] 2026-12-12, D112 (Pieter): review the private exclude list (`private/registers/git-mirror-exclude.txt`, private decision #19). Two repos on it hold code only and may be safe to mirror.

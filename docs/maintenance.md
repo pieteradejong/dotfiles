@@ -629,7 +629,7 @@ followed and unfollowed since last week to its log. It used to email this throug
 ## GitLab backup mirror
 
 [`bin/git-mirror`](../bin/git-mirror) keeps a private copy of every own GitHub repo on GitLab.com,
-in the group `pieteradejong-mirror` (D112). GitHub stays primary: CI, deploys and the security
+in the group `github-mirror2026` (D112). GitHub stays primary: CI, deploys and the security
 workflow do not change. Each run fetches every repo's branches and tags into a bare cache
 (`~/Library/Caches/git-mirror/`, never GitHub's `refs/pull/*`). It creates any missing GitLab
 project with `visibility=private`, pushes with `--prune`, then checks that GitLab's refs equal the
@@ -660,7 +660,7 @@ launchctl kickstart gui/$(id -u)/com.pieterdejong.gitmirror   # once installed
 ```
 
 Setup, once (Pieter's steps; the token never passes through a session):
-1. Create the GitLab.com account and the group `pieteradejong-mirror`, private. Under the group's
+1. Create the GitLab.com account and the group `github-mirror2026`, private. Under the group's
    Settings → Repository, set the initial default branch protection to *not protected*, so a pruned
    branch or a rewritten history can be mirrored.
 2. Create a personal access token with scopes `api` and `write_repository` and an expiry date.

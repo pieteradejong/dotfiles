@@ -4699,3 +4699,5 @@ nothing. A non-private project is never pushed to. The token is absent from curl
 `git-mirror --list` against the real account: 172 in scope, 24 excluded (17 forks, 7 listed).
 NOT YET: the `GIT_ASKPASS` path over HTTPS and the real GitLab API. They need Pieter's token, then
 a first `--only` run (TODO).
+
+*Addendum 2026-12-12:* the group Pieter created is `github-mirror2026`, the URL path, with display name `github-mirror`, not `pieteradejong-mirror`. `GITLAB_GROUP` now defaults to that, and private decision #19 means this group. **Verified:** `./test.sh gitmirror` green after the change (the test sets its own group name for the stub API).

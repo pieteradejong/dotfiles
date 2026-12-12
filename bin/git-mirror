@@ -33,7 +33,7 @@
 # stored. GitHub is read over HTTPS with gh as the credential helper: launchd has no SSH agent.
 #
 # Env:    GM_OWNER (pieteradejong) · GITLAB_URL (https://gitlab.com) · GITLAB_GROUP
-#         (pieteradejong-mirror) · GM_KEYCHAIN_SERVICE (git-mirror-gitlab) · GM_EXCLUDE
+#         (github-mirror2026) · GM_KEYCHAIN_SERVICE (git-mirror-gitlab) · GM_EXCLUDE
 #         (private/registers/git-mirror-exclude.txt next to this repo) · GM_CACHE
 #         (~/Library/Caches/git-mirror) · GM_LOG_DIR (~/Library/Logs/git-mirror) · GM_REPORT_DIR
 #         (~/dev/audit-reports/git-mirror) · GM_TRIGGER (manual; the plist sets launchd) ·
@@ -50,7 +50,7 @@ REPO_ROOT="$(cd "$SELF_DIR/.." && pwd)"
 
 GM_OWNER="${GM_OWNER:-pieteradejong}"
 GITLAB_URL="${GITLAB_URL:-https://gitlab.com}"
-GITLAB_GROUP="${GITLAB_GROUP:-pieteradejong-mirror}"
+GITLAB_GROUP="${GITLAB_GROUP:-github-mirror2026}"
 GM_KEYCHAIN_SERVICE="${GM_KEYCHAIN_SERVICE:-git-mirror-gitlab}"
 GM_EXCLUDE="${GM_EXCLUDE:-$REPO_ROOT/private/registers/git-mirror-exclude.txt}"
 GM_CACHE="${GM_CACHE:-$HOME/Library/Caches/git-mirror}"
