@@ -4709,3 +4709,39 @@ README, a timestamp, the security workflow, one extra branch, one tag), was the 
 through a Keychain `GIT_ASKPASS` helper is identical to GitHub's mirror (3 refs, `diff` empty), and
 `git fsck --full` is clean. `--check` exits 0. This covers the D112 `NOT YET` items (the HTTPS askpass
 path and the real API) for one repo. The full run is still open (TODO).
+
+## D113 — The gate asks gitlab.com for visibility, and treats the private mirror group as a personal-data destination · 2026-12-12
+
+**Problem.** The first staged run of `bin/git-mirror` (D112) had 9 of 10 pushes refused by the gate.
+The gate could get a visibility answer only from GitHub, so every GitLab remote was UNKNOWN and treated
+as public. Also, personal data blocks even on a PRIVATE remote unless the repo is in the private
+personal-data list. A mirror's first push re-checks the whole history, and older commits carry the
+pre-noreply author address. So most older repos could not be mirrored without changing the gate.
+Bypassing it was ruled out. Pieter: "maintain security and privacy gates".
+
+**Decision.**
+- `security/lib/visibility.sh` gains `gl_path_from_url` and `gitlab_visibility`. **Only for gitlab.com**,
+  it asks `GET /api/v4/projects/:path` with the token from the Keychain item `git-mirror-gitlab`. That
+  name is a constant, not an environment setting. curl gets the token on stdin.
+  - `private` gives PRIVATE.
+  - `public` or `internal` gives PUBLIC.
+  - No token, an error, a timeout or any other host gives UNKNOWN, which still blocks.
+  - Answers share the GitHub cache under a `gitlab.com/` prefix: PRIVATE for 1 h, PUBLIC for 24 h.
+- `is_personal_data_repo` in `security/gate.sh` also matches `gitlab.com/<group>/*` and
+  `gitlab.com/<group>/<project>` lines. The private list now holds `gitlab.com/github-mirror2026/*`. As
+  for GitHub repos, the exemption applies only when visibility is PRIVATE. Personal data then warns
+  instead of blocking. Secrets, large files and every other check still block.
+
+**Rejected.**
+- *Trust the group by name, without asking GitLab.* The gate would keep calling it private even if the
+  group were made public.
+- *Scan only commits GitHub already has.* Secrets in old history would then reach GitLab unchecked.
+- *Mirror only repos whose whole history passes.* That would leave most older repos without a backup.
+- *Bypass the gate for mirror pushes, or switch hooks off in the cache.* That breaks a hard rule.
+
+**Verified:** `./test.sh gate` passes, including 20 new cases. A listed private group warns on
+personal data. An unlisted private project blocks, and so do public, internal, an API error and a
+missing token. No API call is made, so no token is sent, for `gitlab.example.com`. The token is never in
+curl's argv or the gate's output, and does reach curl on stdin. The answer is cached. A secret still
+blocks on the listed private group. Real run: `git-mirror --only` on the 10 smallest repos went from
+1 of 10 to 10 of 10 in sync (report `git-mirror-2026-12-12-1511.md`).

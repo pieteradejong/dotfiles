@@ -225,6 +225,34 @@ class DailyReport(unittest.TestCase):
         self.assertTrue(any("Expo on latest stable: 1 applied" in a for a in data["needs_action"]))
         self.assertNotIn("secret-app", md + json.dumps(data))
 
+    def test_git_mirror_counts_only_and_acts_on_failure(self):
+        t = Path(self.env["LAUNCHD_REGISTER"]).parent
+        (t / "register.md").write_text(REGISTER + "| `com.pieterdejong.gitmirror` | yes | Sundays 11:00 | gm | `x` | - | - |\n")
+        (t / "lc.txt").write_text(self.lc_out + "-\t0\tcom.pieterdejong.gitmirror\n")
+        log = t / "runs.log"
+        env = dict(self.env, GIT_MIRROR_LOG=str(log))
+        log.write_text(
+            "2026-11-13T11:00:00 trigger=launchd mode=push only=- repos=172 ok=172 created=0 empty=0 failed=0 drift=0 "
+            "exit=0 secs=300 report=/x/git-mirror-2026-11-13-1100.md canary=ok\n"
+            "2026-11-13T12:00:00 trigger=manual mode=push only=secret-repo repos=1 ok=0 created=0 empty=0 failed=1 drift=0 "
+            "exit=1 secs=3 report=- canary=skipped\n")
+        self.run_report("--no-notify", env=env)
+        data = json.loads((self.dev / "audit-reports/daily/daily-2026-11-14.json").read_text())
+        job = self.job(data, "gitmirror")
+        self.assertEqual(job["result"], "172/172 in sync · 0 failed · 0 drift · canary ok", "an --only run is not the weekly run")
+        self.assertNotEqual(job["status"], "failed")
+        self.assertFalse(any("GitLab mirror" in a for a in data["needs_action"]))
+        with log.open("a") as f:
+            f.write("2026-11-13T13:00:00 trigger=launchd mode=push only=- repos=172 ok=170 created=0 empty=0 failed=1 "
+                    "drift=1 exit=1 secs=300 report=/x/r.md canary=fail\n")
+        (t / "state/state.json").unlink()  # same 24 h window again
+        self.run_report("--no-notify", env=env)
+        md = (self.dev / "audit-reports/daily/daily-2026-11-14.md").read_text()
+        data = json.loads((self.dev / "audit-reports/daily/daily-2026-11-14.json").read_text())
+        self.assertEqual(self.job(data, "gitmirror")["status"], "failed")
+        self.assertTrue(any("GitLab mirror: exit 1" in a and "canary fail" in a for a in data["needs_action"]))
+        self.assertNotIn("secret-repo", md + json.dumps(data))
+
     def ci_report(self, name, rows, ts):
         out = self.dev / "audit-reports/ci-status"
         out.mkdir(parents=True, exist_ok=True)

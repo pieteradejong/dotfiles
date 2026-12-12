@@ -69,6 +69,7 @@ CLEANUP_REPORTS = Path(os.environ.get("CLEANUP_REPORTS") or DEV_ROOT / "audit-re
 BACKUP_REPORT = Path(os.environ.get("BACKUP_REPORT") or HOME / "docs/.backup/reports/latest.md")
 BACKUP_REGISTER = Path(os.environ.get("BACKUP_REGISTER") or REPO / "private" / "registers" / "backup-state.md")
 LATEST_DEPS_OUT = Path(os.environ.get("LATEST_DEPS_OUT") or DEV_ROOT / "audit-reports" / "latest-deps")
+GIT_MIRROR_LOG = Path(os.environ.get("GIT_MIRROR_LOG") or HOME / "Library/Logs/git-mirror/runs.log")
 CI_STATUS_OUT = Path(os.environ.get("CI_STATUS_OUT") or DEV_ROOT / "audit-reports" / "ci-status")
 BACKUP_STALE = timedelta(hours=36)
 BACKUP_BAD = ("failed", "missing", "stale")
@@ -315,6 +316,34 @@ def ev_backup():
     return ev
 
 
+def ev_gitmirror():
+    """The newest full run in git-mirror's runs.log (D112): counts and the canary only, never repo names."""
+    runs = []
+    for ln in read(GIT_MIRROR_LOG).splitlines():
+        parts = ln.split(" ", 1)
+        if len(parts) < 2:
+            continue
+        kv = dict(re.findall(r'(\w+)=("[^"]*"|\S+)', parts[1]))
+        try:
+            kv["_ran"] = datetime.strptime(parts[0], "%Y-%m-%dT%H:%M:%S")
+        except ValueError:
+            continue
+        runs.append(kv)
+    full = [r for r in runs if r.get("mode") == "push" and r.get("only") == "-"]
+    if not full:
+        return {"ran": None, "result": "no full run yet"}
+    r = full[-1]
+    canary = r.get("canary", "-")
+    ev = {"ran": r["_ran"],
+          "result": f"{r.get('ok', '?')}/{r.get('repos', '?')} in sync · {r.get('failed', '?')} failed · "
+                    f"{r.get('drift', '?')} drift · canary {canary}"}
+    if r.get("exit") != "0" or canary == "fail":
+        ev["failed"] = True
+        why = r.get("note", "").strip('"') or f"{r.get('failed')} failed, {r.get('drift')} drift, canary {canary}"
+        ev["act"] = f"GitLab mirror: exit {r.get('exit')} ({why}) — ~/Library/Logs/git-mirror/runs.log"
+    return ev
+
+
 def ev_latestdeps():
     """The newest latest-deps report (D76): verdict counts only, never project names."""
     reps = sorted(LATEST_DEPS_OUT.glob("latest-deps-????-??-??.tsv"))
@@ -430,7 +459,8 @@ def job_status(row, lc, since, until, incomplete):
         return job, f"{short}: installed but not loaded"
     sources = {"securityaudit": (AUDIT_LOG, ev_audit), "weeklycleanup": (CLEANUP_LOG, ev_cleanup),
                "docsbackup": (BACKUP_REPORT, ev_backup),
-               "latestdeps": (LATEST_DEPS_OUT, ev_latestdeps)}
+               "latestdeps": (LATEST_DEPS_OUT, ev_latestdeps),
+               "gitmirror": (GIT_MIRROR_LOG, ev_gitmirror)}
     try:
         if short in sources:
             src, fn = sources[short]

@@ -39,6 +39,58 @@ gh_slug_from_url() {
   esac
 }
 
+# gl_path_from_url <url> — prints group/.../project for a gitlab.com remote, fails otherwise.
+#
+# gitlab.com ONLY: the visibility lookup sends the GitLab token, so any other host
+# (a self-hosted GitLab, a look-alike domain) gets no answer and stays UNKNOWN.
+# Like gh_slug_from_url it accepts a local path containing /gitlab.com/<group>/<project>
+# for the test suite; the answer still comes from the gitlab.com API.
+gl_path_from_url() {
+  local u="$1" s
+  case "$u" in
+    git@gitlab.com:*)          s="${u#git@gitlab.com:}" ;;
+    ssh://git@gitlab.com/*)    s="${u#ssh://git@gitlab.com/}" ;;
+    https://gitlab.com/*)      s="${u#https://gitlab.com/}" ;;
+    https://*@gitlab.com/*)    s="${u#https://*@gitlab.com/}" ;;
+    /*/gitlab.com/*/*)         s="${u##*/gitlab.com/}" ;;
+    *) return 1 ;;
+  esac
+  s="${s%/}"; s="${s%.git}"
+  case "$s" in
+    /*|*/|*//*|*[!A-Za-z0-9._/-]*) return 1 ;;
+    */*) printf '%s' "$s" ;;
+    *) return 1 ;;
+  esac
+}
+
+# The Keychain item bin/git-mirror uses (D112). A constant, not an environment setting.
+GITLAB_KEYCHAIN_SERVICE="git-mirror-gitlab"
+
+# gitlab_visibility <group/.../project> — PRIVATE, PUBLIC or UNKNOWN from the gitlab.com API.
+#
+# The token comes from the login Keychain and reaches curl on stdin, never argv. Only
+# "private" is PRIVATE; "internal" (every GitLab user can read it) counts as PUBLIC; no
+# token, an error, a timeout or a missing project is UNKNOWN, which the push treats as public.
+gitlab_visibility() {
+  local path="$1" tok enc v
+  if ! { command -v security && command -v curl && command -v jq; } >/dev/null 2>&1; then
+    printf 'UNKNOWN'; return 0
+  fi
+  tok="$(with_timeout 10 security find-generic-password -s "$GITLAB_KEYCHAIN_SERVICE" -w 2>/dev/null)" \
+    || { printf 'UNKNOWN'; return 0; }
+  [ -n "$tok" ] || { printf 'UNKNOWN'; return 0; }
+  enc="$(jq -rn --arg s "$path" '$s | @uri')"
+  v="$(printf 'header = "PRIVATE-TOKEN: %s"\n' "$tok" \
+        | with_timeout 15 curl -sf --config - "https://gitlab.com/api/v4/projects/$enc" 2>/dev/null \
+        | jq -r '.visibility // empty' 2>/dev/null)" || v=""
+  tok=""
+  case "$v" in
+    private)         printf 'PRIVATE' ;;
+    public|internal) printf 'PUBLIC' ;;
+    *)               printf 'UNKNOWN' ;;
+  esac
+}
+
 # with_timeout <seconds> <cmd...> — macOS has no `timeout`; perl is always there.
 with_timeout() {
   local secs="$1"; shift
@@ -48,7 +100,11 @@ with_timeout() {
 # remote_visibility <url> — prints PUBLIC, PRIVATE or UNKNOWN.
 remote_visibility() {
   local url="$1" slug cache now line vis ts ttl tmp
-  slug="$(gh_slug_from_url "$url")" || { printf 'UNKNOWN'; return 0; }
+  local glpath=""
+  if ! slug="$(gh_slug_from_url "$url")"; then
+    glpath="$(gl_path_from_url "$url")" || { printf 'UNKNOWN'; return 0; }
+    slug="gitlab.com/$glpath"
+  fi
   cache="$SECURITY_GATE_CACHE_DIR/visibility.tsv"
   now="$(date +%s)"
 
@@ -65,8 +121,12 @@ remote_visibility() {
     fi
   fi
 
-  command -v gh >/dev/null 2>&1 || { printf 'UNKNOWN'; return 0; }
-  vis="$(with_timeout 10 gh repo view "$slug" --json visibility --jq .visibility 2>/dev/null)" || vis=""
+  if [ -n "$glpath" ]; then
+    vis="$(gitlab_visibility "$glpath")"
+  else
+    command -v gh >/dev/null 2>&1 || { printf 'UNKNOWN'; return 0; }
+    vis="$(with_timeout 10 gh repo view "$slug" --json visibility --jq .visibility 2>/dev/null)" || vis=""
+  fi
   case "$vis" in
     PUBLIC|PRIVATE) ;;
     *) printf 'UNKNOWN'; return 0 ;;   # INTERNAL, offline, no auth, no access

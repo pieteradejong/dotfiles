@@ -304,10 +304,24 @@ is_own_url() {
 
 # is_personal_data_repo <url> — listed in the private personal-data-repos file.
 is_personal_data_repo() {
-  local slug
-  slug="$(gh_slug_from_url "$1" 2>/dev/null)" || return 1
+  local slug glpath line
   [ -f "$PERSONAL_DATA_REPOS_FILE" ] || return 1
-  grep -vE '^[[:space:]]*(#|$)' "$PERSONAL_DATA_REPOS_FILE" 2>/dev/null | tr -d ' \t\r' | grep -qxF -- "$slug"
+  if slug="$(gh_slug_from_url "$1" 2>/dev/null)"; then
+    grep -vE '^[[:space:]]*(#|$)' "$PERSONAL_DATA_REPOS_FILE" 2>/dev/null | tr -d ' \t\r' | grep -qxF -- "$slug"
+    return
+  fi
+  # A gitlab.com backup mirror (D112): `gitlab.com/<group>/*` lists a whole mirror group,
+  # `gitlab.com/<group>/<project>` one project. Callers only ask after GitLab confirmed PRIVATE.
+  glpath="$(gl_path_from_url "$1" 2>/dev/null)" || return 1
+  while IFS= read -r line; do
+    line="$(printf '%s' "$line" | tr -d ' \t\r')"
+    case "$line" in
+      ''|'#'*) continue ;;
+      gitlab.com/?*/\*) [ "gitlab.com/${glpath%/*}/*" = "$line" ] && return 0 ;;
+      gitlab.com/?*/?*) [ "gitlab.com/$glpath" = "$line" ] && return 0 ;;
+    esac
+  done < "$PERSONAL_DATA_REPOS_FILE"
+  return 1
 }
 
 # show_at <tree-ish|INDEX|EMPTY> <path> — file content, empty when absent.

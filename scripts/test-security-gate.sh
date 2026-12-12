@@ -409,6 +409,80 @@ out_has 'UNKNOWN \(treated as public\)' "unknown visibility is stated"
 git remote add local "$(bare notgithub/local.git)"
 expect 1 "non-GitHub remote: treated as public, blocked" git push -q local main
 
+# --- gitlab.com backup mirror (D112): visibility from the GitLab API, fail-closed ----------------
+GL_TOKEN="fixture-gl-token-0000"
+cat > "$T/bin/security" <<EOF
+#!/bin/sh
+[ -e "$T/no-gl-token" ] && exit 44
+[ "\$1" = find-generic-password ] && { printf '%s\n' "$GL_TOKEN"; exit 0; }
+exit 1
+EOF
+REAL_CURL="$(command -v curl)"
+cat > "$T/bin/curl" <<EOF
+#!/bin/sh
+case "\$*" in *gitlab.com/api/v4/*) ;; *) exec "$REAL_CURL" "\$@" ;; esac
+echo "\$*" >> "$T/curl-calls"
+cat >> "$T/curl-stdin"
+a="\$(cat "$T/gl-answer" 2>/dev/null)"
+[ "\$a" = fail ] && exit 22
+printf '{"id":1,"visibility":"%s"}\n' "\$a"
+EOF
+chmod +x "$T/bin/security" "$T/bin/curl"
+gl_answer() { echo "$1" > "$T/gl-answer"; rm -rf "$SECURITY_GATE_CACHE_DIR"; : > "$T/curl-calls"; }
+printf 'gitlab.com/mirror-test/*\n' >> "$T/personal-data-repos.conf"
+
+gl_answer private
+git remote add glpriv "$(bare gitlab.com/mirror-test/proj.git)"
+expect 0 "GitLab mirror group, GitLab says private, group listed: personal data warns" git push -q glpriv main
+out_has 'visibility: PRIVATE' "the GitLab answer is announced"
+out_has 'WARN +email' "personal data warns on the listed private mirror group"
+grep -qF "$GL_TOKEN" "$T/curl-calls" && fail "the GitLab token is in curl's argv" || pass "the GitLab token never reaches curl's argv"
+grep -qF "PRIVATE-TOKEN: $GL_TOKEN" "$T/curl-stdin" && pass "the token reaches curl on stdin" || fail "the token reaches curl on stdin"
+grep -qF "$GL_TOKEN" "$OUT" && fail "the GitLab token is in the gate's output" || pass "the GitLab token is not in the gate's output"
+git remote add glpriv2 "$(bare gitlab.com/mirror-test/proj.git)"
+printf 'third real.person@company.io\n' >> contact.md; git add contact.md; git commit -n -qm contact3 >/dev/null 2>&1
+expect 0 "a second push to the same GitLab project" git push -q glpriv2 main
+n="$(grep -c . "$T/curl-calls")"
+[ "$n" = 1 ] && pass "the GitLab answer is cached like GitHub's" || fail "GitLab API called $n times, expected 1"
+
+gl_answer private
+git remote add glother "$(bare gitlab.com/other-group/proj.git)"
+expect 1 "GitLab says private but the group is not listed: personal data blocks" git push -q glother main
+out_has 'BLOCK email' "unlisted private GitLab project: email blocks"
+
+gl_answer public
+git remote add glpub "$(bare gitlab.com/mirror-test/pub.git)"
+expect 1 "listed group but GitLab says public: blocked" git push -q glpub main
+out_has 'visibility: PUBLIC' "a public GitLab project is announced as PUBLIC"
+
+gl_answer internal
+git remote add glint "$(bare gitlab.com/mirror-test/int.git)"
+expect 1 "GitLab internal (every GitLab user can read it) counts as public: blocked" git push -q glint main
+out_has 'visibility: PUBLIC' "internal is treated as PUBLIC"
+
+gl_answer fail
+git remote add glfail "$(bare gitlab.com/mirror-test/fail.git)"
+expect 1 "GitLab API error: UNKNOWN, blocked" git push -q glfail main
+out_has 'UNKNOWN \(treated as public\)' "a failed GitLab lookup is UNKNOWN"
+
+gl_answer private; touch "$T/no-gl-token"
+git remote add glnotok "$(bare gitlab.com/mirror-test/notok.git)"
+expect 1 "no GitLab token in the Keychain: UNKNOWN, blocked" git push -q glnotok main
+[ -s "$T/curl-calls" ] && fail "the GitLab API was called without a token" || pass "no token: the GitLab API is not called"
+rm -f "$T/no-gl-token"
+
+gl_answer private
+git remote add gllook "$(bare gitlab.example.com/mirror-test/proj.git)"
+expect 1 "a host other than gitlab.com: UNKNOWN, blocked" git push -q gllook main
+[ -s "$T/curl-calls" ] && fail "the token was sent for a host other than gitlab.com" || pass "no API call (and no token) for a host other than gitlab.com"
+
+gl_answer private
+printf 'token = "%s"\n' "$(gen_pat)" > leaked.txt; git add leaked.txt; git commit -n -qm leak >/dev/null 2>&1
+git remote add glsecret "$(bare gitlab.com/mirror-test/secret.git)"
+expect 1 "a secret still blocks on the listed private mirror group" git push -q glsecret main
+out_has 'BLOCK gitleaks' "gitleaks still blocks on a mirror push"
+git reset -q --hard HEAD~1
+
 answer PUBLIC
 expect 0 "bypass with reason on a public push" env SECURITY_GATE_BYPASS="fixture contact is a public address" git push -q pub main
 
