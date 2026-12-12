@@ -17,6 +17,7 @@ Replaces the old `weekly-cleanup.md` and `mac-maintenance.md`.
 | [CI status](#ci-status) | `scripts/ci-status.py` | section 11 of each audit, `--quick` included | `scripts/ci-status.py --only REPO` | read-only always (`gh api` GETs) | `~/dev/audit-reports/ci-status/ci-status-YYYY-MM-DD.{md,tsv}` · the daily report's `## CI` | `./test.sh cistatus`, `ruff` | — | D79 |
 | [Template canary](#template-canary) | `scripts/template-canary.sh` | by hand, after a template change | `scripts/template-canary.sh --dry-run` | `--dry-run` pushes nothing; otherwise pushes `canary/*` branches to the private canary repo only | `~/dev/audit-reports/template-canary/template-canary-YYYY-MM-DD.{md,tsv}` | `./test.sh canary` | — | D79 |
 | [Deploy canary](#deploy-canary) | `scripts/deploy-canary.sh` | Sundays 12:00 (installed 2026-11-30) | `scripts/deploy-canary.sh --dry-run` | `--dry-run` pushes nothing; otherwise `deploy --yes` pushes 3 commits to the private canary repo only | `~/dev/audit-reports/deploy-canary/deploy-canary-YYYY-MM-DD.{md,tsv}` · `~/Library/Logs/deploy-canary/launchd.out` | `./test.sh deploycanary` | `macos/com.pieterdejong.deploycanary.plist` | D102, D103 |
+| [GitLab backup mirror](#gitlab-backup-mirror) | `bin/git-mirror` | Sundays 11:00 (plist written, install after the token is in the Keychain) | `git-mirror --list`, `git-mirror --check` | `--list` and `--check` change nothing; otherwise creates private GitLab projects and pushes heads and tags | `~/Library/Logs/git-mirror/runs.log` (one line per run) · `~/dev/audit-reports/git-mirror/git-mirror-YYYY-MM-DD-HHMM.md` · `~/Library/Logs/git-mirror/launchd.out` | `./test.sh gitmirror` | `macos/com.pieterdejong.gitmirror.plist` | D112 |
 | [Daily report](#daily-report-and-web-app) | `scripts/daily-report.py` | daily 07:00 | `scripts/daily-report.py --stdout` | `--stdout`/`--json` write nothing | `~/dev/audit-reports/daily/daily-YYYY-MM-DD.{md,json}` · [notification and status line](#reports) · Drive via the nightly `dev` backup | `./test.sh daily`, `ruff` | `macos/com.pieterdejong.dailyreport.plist` | D70 |
 | [Control room: Maintenance tab](#daily-report-and-web-app) | `scripts/maintenance-app.py` (a module of the control room) | always on, in the control room | `maintenance-app` (opens the tab) | read-only always; `127.0.0.1:8750`, token in `~/.config/control-room/token` (600) | the control room's Maintenance tab; `/flows` serves the flows page | `./test.sh app`, `ruff` | — | D71, D95, D100 |
 | [Flows page](#flows-page) | `bin/flows` → `scripts/flows-map.py` (+ `scripts/flows-views.py`) | after each daily report, and on demand | `flows` | `--stdout`/`--json` write nothing | `~/dev/audit-reports/flows/flows.html` | `./test.sh flows`, `./test.sh views`, `ruff` | — (run by the daily report) | D89, D95 |
@@ -624,6 +625,54 @@ followed and unfollowed since last week to its log. It used to email this throug
   4 incomplete snapshot (kept, but left out of the comparison).
 - **Remove:** `launchctl bootout gui/$(id -u)/com.pieterdejong.twitterfollowers`, then delete
   the copy in `~/Library/LaunchAgents/`.
+
+## GitLab backup mirror
+
+[`bin/git-mirror`](../bin/git-mirror) keeps a private copy of every own GitHub repo on GitLab.com,
+in the group `pieteradejong-mirror` (D112). GitHub stays primary: CI, deploys and the security
+workflow do not change. Each run fetches every repo's branches and tags into a bare cache
+(`~/Library/Caches/git-mirror/`, never GitHub's `refs/pull/*`). It creates any missing GitLab
+project with `visibility=private`, pushes with `--prune`, then checks that GitLab's refs equal the
+cache's. A GitLab project that is not private is never pushed to.
+
+Scope: `gh repo list` minus forks, minus the private exclude list
+(`private/registers/git-mirror-exclude.txt`, one name and reason per line). Without that file the
+script refuses to run. `git-mirror --list` shows what is in and out and why.
+
+**Every run is logged**, by hand or by launchd:
+
+| Where | What |
+|---|---|
+| `~/Library/Logs/git-mirror/runs.log` | one line per run: time, `trigger=launchd\|manual`, mode, repos, ok, created, empty, failed, drift, exit, seconds, report path. A run refused at setup is logged too, with a `note=`. |
+| `~/dev/audit-reports/git-mirror/git-mirror-YYYY-MM-DD-HHMM.md` | the run's per-repo table (✓ in sync, ▷ empty, 🟡 drift, ✗ failed and why), mode 600 |
+| `~/Library/Logs/git-mirror/launchd.out` | the agent's own stdout and stderr, appended |
+
+A non-zero exit of the agent shows in the session-start status line (`maintenance-status`, the
+check for any of our launchd jobs that failed).
+
+```zsh
+git-mirror --list                    # scope and exclusions; no API call
+git-mirror --only repo-a,repo-b      # a first real run on a few repos
+git-mirror                           # all repos in scope
+git-mirror --check                   # GitHub vs GitLab by ls-remote; exit 1 on drift, changes nothing
+tail -n 5 ~/Library/Logs/git-mirror/runs.log
+launchctl kickstart gui/$(id -u)/com.pieterdejong.gitmirror   # once installed
+```
+
+Setup, once (Pieter's steps; the token never passes through a session):
+1. Create the GitLab.com account and the group `pieteradejong-mirror`, private. Under the group's
+   Settings → Repository, set the initial default branch protection to *not protected*, so a pruned
+   branch or a rewritten history can be mirrored.
+2. Create a personal access token with scopes `api` and `write_repository` and an expiry date.
+3. Store it: `security add-generic-password -s git-mirror-gitlab -a pieteradejong -w` (prompts for it).
+4. Run `git-mirror --only <3 repos>`, then the full run, then install the plist
+   (`macos/com.pieterdejong.gitmirror.plist`, install lines in its header) and update the launchd
+   register.
+
+When the token expires, every run exits 2 with `GitLab group … not reachable (HTTP 401)`. Replace
+it with step 3 (`-U` updates it).
+
+---
 
 ## Daily docs backup
 

@@ -4,6 +4,33 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-12 — GitLab backup mirror of every own GitHub repo (D112)
+
+**Asked:** "suggest some alternatives to github where i can mirror my current github repos". In plan
+mode Pieter chose: a mirror for redundancy (GitHub stays primary), all own repos, a hosted service.
+Then he approved the plan and added "make sure we document the launchd runs (log it)".
+
+**Done:**
+- Hosts compared: GitLab.com, Codeberg, sourcehut, Azure DevOps Repos, Bitbucket, CodeCommit, and
+  `git bundle` to Drive. GitLab.com was chosen. GitLab Free gives 10 GiB per project. Codeberg caps
+  private content at 100 MB and is aimed at free-software projects (D112, Rejected).
+- `bin/git-mirror`: a private push mirror with fetch, create, push and verify steps, plus `--list`,
+  `--check`, `--only` and `--summary`. Every run is logged: a `runs.log` line, a report and
+  `launchd.out`.
+- `scripts/test-git-mirror.sh`, registered as `./test.sh gitmirror` (36 cases, offline). It caught
+  a real bug before shipping: `--check` called an empty repo drift.
+- `macos/com.pieterdejong.gitmirror.plist` (Sundays 11:00), written but not installed.
+- `docs/maintenance.md` § GitLab backup mirror, a `bin/README.md` row, a CHANGELOG line. In the
+  private repo: the exclude list, the processor decision and the launchd register row.
+- `git-mirror --list` against the real account: 172 repos in scope, 24 excluded.
+
+**Changed from the plan:** git-mirror keeps its own bare cache rather than reusing the security
+audit's, because that cache holds only repos with no local clone and carries `refs/pull/*`. The
+private exclude list is required.
+
+**Open (TODO):** Pieter's GitLab account and token, then the first real run (`GIT_ASKPASS` and the
+real API are not verified yet), the plist install, and a review of the exclude list.
+
 ## 2026-12-11 — Every `test.sh` run is verbose, with emoji (D111)
 
 **Asked:** "ensure all test.sh runs are quite verbose about what they're doing, including emojis";

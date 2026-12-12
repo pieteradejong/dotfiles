@@ -71,6 +71,9 @@
 #   deploycanary scripts/test-deploy-canary.sh  (deploy-canary.sh: good/bad/fix phases through
 #                                                the real gate to a local stand-in remote,
 #                                                stub deploy, gh and curl; offline)
+#   gitmirror   scripts/test-git-mirror.sh      (bin/git-mirror: scope, private-only create, heads+
+#                                                tags push, prune, --check drift, token never in
+#                                                argv/logs, run log; stub gh/curl/security; offline)
 #   models      scripts/test-model-versions.py (newer local models vs the llm lineup,
 #                                                against fixture ollama.com pages; offline)
 #   hfmodels    scripts/test-hf-models.sh       (new open-weight releases on Hugging Face from
@@ -120,7 +123,7 @@ for a in "$@"; do
     --verbose) VERBOSE="--verbose" ;;
     --docker)  DOCKER=1 ;;
     --list)    LIST=1 ;;
-    toolchain|coverage|scan|shellcheck|actionlint|zsh-syntax|ruff|bin|gate|tools|dotaudit|containers|maint|llmidle|pwdgen|logs|docs|claudemd|claudecfg|templates|latestdeps|models|hfmodels|cistatus|canary|deploycanary|daily|flows|views|control-room|app|notes|mobile|entry|restore) ONLY="$a" ;;
+    toolchain|coverage|scan|shellcheck|actionlint|zsh-syntax|ruff|bin|gate|tools|dotaudit|containers|maint|llmidle|pwdgen|logs|docs|claudemd|claudecfg|templates|latestdeps|models|hfmodels|cistatus|canary|deploycanary|gitmirror|daily|flows|views|control-room|app|notes|mobile|entry|restore) ONLY="$a" ;;
     -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 2 ;;
   esac
@@ -169,6 +172,8 @@ scripts/template-canary.sh
 scripts/test-template-canary.sh
 scripts/deploy-canary.sh
 scripts/test-deploy-canary.sh
+bin/git-mirror
+scripts/test-git-mirror.sh
 canary/deploy-site/build.sh
 canary/deploy-site/test.sh
 scripts/test-security-gate.sh
@@ -321,6 +326,7 @@ suite_what() {
     cistatus)   echo "CI status of every own repo from a stub gh: green/red/stale/none/error, scope, read-only (offline)" ;;
     canary)     echo "template canary through the real gate to a local stand-in remote: copy, rewrite, push, wait (offline)" ;;
     deploycanary) echo "deploy canary through the real gate to a local stand-in remote: good green, bad held, fix green; blocked vs red (offline)" ;;
+    gitmirror)  echo "bin/git-mirror against stub GitHub/GitLab: exclusions, private-only create, push, prune, drift, no token leak, run log (offline)" ;;
     daily)      echo "the daily report over a fake HOME and ~/dev: jobs, repos, TODO diff, privacy (offline)" ;;
     flows)      echo "the backup and maintenance flows page over a fake HOME: statuses, coverage, privacy (offline)" ;;
     views)      echo "the flows page's Scripts graph and Run history: edges, false positives, runs, missed slots, read-only (offline)" ;;
@@ -517,6 +523,7 @@ run_suite hfmodels bash scripts/test-hf-models.sh $VERBOSE
 run_suite cistatus python3 scripts/test-ci-status.py $VERBOSE
 run_suite canary   bash scripts/test-template-canary.sh $VERBOSE
 run_suite deploycanary bash scripts/test-deploy-canary.sh $VERBOSE
+run_suite gitmirror bash scripts/test-git-mirror.sh $VERBOSE
 run_suite daily    python3 scripts/test-daily-report.py $VERBOSE
 run_suite flows    python3 scripts/test-flows-map.py $VERBOSE
 run_suite views    python3 scripts/test-flows-views.py $VERBOSE

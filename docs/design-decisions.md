@@ -4646,3 +4646,56 @@ no emoji and keeps the symbols. A failing step exits 1 with `❌ ✗ FAIL  unit 
 line. Each new lint id trips on its own broken variant. The suite also passed under
 `GITHUB_ACTIONS=true`, which caught colour leaking into nested runs (fixed). Skills CI on
 `verbose-testsh` (8e2ec1f) was green: CI and security.
+
+## D112 — Weekly private push mirror of every own GitHub repo to GitLab.com · 2026-12-12
+
+**Problem.** Every own repo (179 that are not forks, about 170 MB) lives on GitHub alone, apart from
+the local clones and the `~/dev` Drive backup. A locked, suspended or lost GitHub account would
+leave no second git host. Pieter asked for a mirror on another hosted service. GitHub stays
+primary, because CI, the Vercel deploys and the security workflow all depend on it.
+
+**Decision.** `bin/git-mirror`, run weekly by launchd (Sundays 11:00), pushes each own repo to a
+**private** project of the same name in the GitLab.com group `pieteradejong-mirror`.
+- **Scope:** `gh repo list` minus forks, minus a private exclude list
+  (`private/registers/git-mirror-exclude.txt`). The script refuses to run without that list, so
+  a lost file cannot send an excluded repo out. The list starts conservative: every own repo the
+  privacy register says holds personal or family data in git, plus the private repo itself.
+- **What is pushed:** `refs/heads/*` and `refs/tags/*` only, from a bare cache of the script's own
+  (`~/Library/Caches/git-mirror/`), with `--prune`. Then the GitLab refs are compared with the
+  cache's. Every project is created with `visibility=private`, public repos included, and a
+  project that reads back as anything else is never pushed to.
+- **Credentials:** the GitLab token is in the login Keychain (`git-mirror-gitlab`), stored by
+  Pieter. curl reads it on stdin (`--config -`), and git through a `GIT_ASKPASS` helper that reads
+  the Keychain itself, with git's credential helpers off for the push. So the token is never in
+  argv, a log, a report or git config. GitHub is read over HTTPS with `gh` as the credential
+  helper, because launchd has no SSH agent.
+- **Logging:** every run except `--list` appends one line to `~/Library/Logs/git-mirror/runs.log`,
+  with trigger, mode, counts, exit and report path. That includes runs refused at setup. It also
+  writes a per-repo report to `~/dev/audit-reports/git-mirror/` (mode 600). The plist appends the
+  agent's own output to `launchd.out`. A failed run shows in `maintenance-status`.
+
+**Rejected.**
+- *Codeberg as the mirror.* Its terms aim at free-software projects. Private content is capped at
+  100 MB unless asked for, and projects that are mostly AI-generated are not allowed. It fits as an
+  optional second home for the public repos only (TODO).
+- *sourcehut and Azure DevOps Repos.* Both work. sourcehut is paid, and Azure is heavy for a backup.
+  GitLab Free gives unlimited private projects at 10 GiB each (docs.gitlab.com, 2026-12-12), far
+  above the largest repo here.
+- *GitLab pull mirroring.* Pulling from GitHub needs a paid tier, and it would need a GitHub token
+  stored on GitLab.
+- *A GitHub Action per repo.* That is 179 workflow changes, a GitLab secret in every repo, and the
+  fork and exclude filter spread across repos instead of kept in one place.
+- *`git push --mirror` from the security audit's cache.* That cache holds only repos with no local
+  clone, and it carries GitHub's `refs/pull/*`. Coupling the two jobs would make each depend on the
+  other's schedule.
+- *Mirroring public repos as public.* That would add a second public surface to keep swept, and
+  it adds nothing for a backup.
+
+**Verified:** `./test.sh gitmirror`: 36 assertions against stub GitHub and GitLab. Forks and listed
+repos are never created. Projects are created private, and public repos stay private. Heads and tags
+are mirrored, with no `refs/pull/*`. A deleted branch is pruned. `--check` exits 1 on drift and pushes
+nothing. A non-private project is never pushed to. The token is absent from curl argv, output,
+`runs.log`, the report and the cache. Lock, missing token and report-in-repo exit with their codes.
+`git-mirror --list` against the real account: 172 in scope, 24 excluded (17 forks, 7 listed).
+NOT YET: the `GIT_ASKPASS` path over HTTPS and the real GitLab API. They need Pieter's token, then
+a first `--only` run (TODO).

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Weekly GitHub → GitLab backup mirror: bin/git-mirror, Sundays 11:00 (1 h after the audit,
+  1 h before the deploy canary).
+  Install:   cp macos/com.pieterdejong.gitmirror.plist ~/Library/LaunchAgents/
+             launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.pieterdejong.gitmirror.plist
+  Run now:   launchctl kickstart gui/$(id -u)/com.pieterdejong.gitmirror
+  If the Mac is asleep at 11:00, launchd runs the job once on wake.
+  Every run is logged three ways: one line in ~/Library/Logs/git-mirror/runs.log, a per-repo
+  report in ~/dev/audit-reports/git-mirror/, and this agent's stdout/stderr appended to
+  ~/Library/Logs/git-mirror/launchd.out. A non-zero exit shows in the session-start status line.
+  Install only after the GitLab token is in the Keychain (service git-mirror-gitlab).
+  Documented in docs/maintenance.md and docs/design-decisions.md D112.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.pieterdejong.gitmirror</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>-c</string>
+        <string>mkdir -p "$HOME/Library/Logs/git-mirror" &amp;&amp; exec "$HOME/dev/dotfiles/bin/git-mirror" &gt;&gt; "$HOME/Library/Logs/git-mirror/launchd.out" 2&gt;&amp;1</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>GM_TRIGGER</key>
+        <string>launchd</string>
+    </dict>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Weekday</key>
+        <integer>0</integer>
+        <key>Hour</key>
+        <integer>11</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+    <key>RunAtLoad</key>
+    <false/>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>Nice</key>
+    <integer>10</integer>
+    <key>LowPriorityIO</key>
+    <true/>
+</dict>
+</plist>

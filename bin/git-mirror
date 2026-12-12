@@ -1,0 +1,347 @@
+#!/usr/bin/env bash
+#
+# git-mirror — keep a private backup mirror of every own GitHub repo on GitLab.com (D112).
+#
+# GitHub stays primary. Weekly, this fetches each own repo's branches and tags into a local bare
+# cache, then pushes them to a private project of the same name in one GitLab group. A project
+# that does not exist yet is created through the GitLab API, always with visibility=private.
+#
+# Scope: `gh repo list <owner>` minus forks, minus every name in the exclude list. The list is
+# private (it names repos) and REQUIRED: without it the script refuses to run, so a missing file
+# can never send an excluded repo out. Format: one repo name per line, a reason after it, `#`
+# comments. Only refs/heads/* and refs/tags/* are mirrored, never GitHub's refs/pull/*.
+#
+# Usage:  bin/git-mirror [--list] [--check] [--only a,b,c] [--summary]
+#   (none)      fetch, create missing projects, push, verify each repo against its GitLab copy
+#   --list      print what is in scope and what is excluded, and why; no network beyond gh
+#   --check     compare GitHub with GitLab by `git ls-remote`, change nothing; exit 1 on drift
+#   --only      limit the run to these repo names (comma-separated)
+#   --summary   LEVEL<TAB>text lines (for the daily report), not the progress output
+#
+# Every run except --list is logged (the launchd agent's runs included):
+#   ~/Library/Logs/git-mirror/runs.log   one line per run: time, trigger, mode, counts, exit, report
+#   ~/dev/audit-reports/git-mirror/git-mirror-<date>-<HHMM>.md   per-repo table, mode 600
+#   ~/Library/Logs/git-mirror/launchd.out   the agent's own stdout/stderr (set in its plist)
+#
+# Exit:   0 all in sync · 1 a repo failed or drifted · 2 setup error (no exclude list, no token,
+#         no GitLab group, gh not logged in, another run in progress) · 3 report dir inside a repo
+#
+# Credentials: the GitLab token lives in the login Keychain under service $GM_KEYCHAIN_SERVICE
+# (Pieter stores it; nothing here prints it). curl gets it on stdin through `--config -`, git
+# through a GIT_ASKPASS helper that reads the Keychain itself, so it is never in argv, a log, a
+# report or git config; git's credential helpers are switched off for the push so it is never
+# stored. GitHub is read over HTTPS with gh as the credential helper: launchd has no SSH agent.
+#
+# Env:    GM_OWNER (pieteradejong) · GITLAB_URL (https://gitlab.com) · GITLAB_GROUP
+#         (pieteradejong-mirror) · GM_KEYCHAIN_SERVICE (git-mirror-gitlab) · GM_EXCLUDE
+#         (private/registers/git-mirror-exclude.txt next to this repo) · GM_CACHE
+#         (~/Library/Caches/git-mirror) · GM_LOG_DIR (~/Library/Logs/git-mirror) · GM_REPORT_DIR
+#         (~/dev/audit-reports/git-mirror) · GM_TRIGGER (manual; the plist sets launchd) ·
+#         GITHUB_GIT_BASE (https://github.com) · GITLAB_GIT_BASE (https://gitlab.com) ·
+#         GH, CURL, SECURITY (tools; tests stub them) · NO_COLOR / FORCE_COLOR
+#
+# bash 3.2 compatible (macOS /bin/bash).
+
+set -u
+set -o pipefail
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SELF_DIR/.." && pwd)"
+
+GM_OWNER="${GM_OWNER:-pieteradejong}"
+GITLAB_URL="${GITLAB_URL:-https://gitlab.com}"
+GITLAB_GROUP="${GITLAB_GROUP:-pieteradejong-mirror}"
+GM_KEYCHAIN_SERVICE="${GM_KEYCHAIN_SERVICE:-git-mirror-gitlab}"
+GM_EXCLUDE="${GM_EXCLUDE:-$REPO_ROOT/private/registers/git-mirror-exclude.txt}"
+GM_CACHE="${GM_CACHE:-$HOME/Library/Caches/git-mirror}"
+GM_LOG_DIR="${GM_LOG_DIR:-$HOME/Library/Logs/git-mirror}"
+GM_REPORT_DIR="${GM_REPORT_DIR:-$HOME/dev/audit-reports/git-mirror}"
+GM_TRIGGER="${GM_TRIGGER:-manual}"
+GITHUB_GIT_BASE="${GITHUB_GIT_BASE:-https://github.com}"
+GITLAB_GIT_BASE="${GITLAB_GIT_BASE:-https://gitlab.com}"
+GH="${GH:-gh}"
+CURL="${CURL:-curl}"
+SECURITY="${SECURITY:-security}"
+
+MODE=push; ONLY=""; SUMMARY=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --list)    MODE=list ;;
+    --check)   MODE=check ;;
+    --only)    shift; ONLY="${1:-}"; [ -n "$ONLY" ] || { echo "--only needs a value" >&2; exit 2; } ;;
+    --only=*)  ONLY="${1#--only=}" ;;
+    --summary) SUMMARY=1 ;;
+    -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0 ;;
+    *) echo "unknown argument: $1 (see --help)" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+# --- output: colour only on a terminal, unless NO_COLOR / FORCE_COLOR say otherwise ---------------
+if [ -n "${NO_COLOR:-}" ]; then COLOR=0
+elif [ -n "${FORCE_COLOR:-}" ]; then COLOR=1
+elif [ -t 2 ]; then COLOR=1
+else COLOR=0; fi
+if [ "$COLOR" = 1 ]; then
+  B=$'\033[1m'; CY=$'\033[1;36m'; BL=$'\033[34m'; GR=$'\033[32m'; YE=$'\033[33m'; RD=$'\033[1;31m'; DIM=$'\033[2m'; R=$'\033[0m'
+else B=""; CY=""; BL=""; GR=""; YE=""; RD=""; DIM=""; R=""; fi
+TTY=0; [ -t 2 ] && TTY=1
+
+say()  { [ "$SUMMARY" = 1 ] && return 0; printf '%s\n' "$*" >&2; }
+step() { say "${CY}▶ $*${R}"; }
+ok()   { say "  ${GR}✓${R} $*"; }
+warn() { say "  ${YE}⚠${R} $*"; }
+bad()  { say "  ${RD}✗${R} $*"; }
+die()  { # <exit> <text>
+  if [ "$SUMMARY" = 1 ]; then printf 'WARN\tgit-mirror: %s\n' "$2"; else printf '%s✗ git-mirror: %s%s\n' "$RD" "$2" "$R" >&2; fi
+  log_run "$1" "setup: $2"
+  exit "$1"
+}
+
+T0=$(date +%s)
+STAMP="$(date +%Y-%m-%dT%H:%M:%S)"
+REPORT=""
+N_TOTAL=0; N_OK=0; N_CREATED=0; N_FAILED=0; N_DRIFT=0; N_EMPTY=0
+
+log_run() { # <exit> [note] — one line per run in runs.log (not for --list)
+  [ "$MODE" = list ] && return 0
+  mkdir -p "$GM_LOG_DIR" 2>/dev/null && chmod 700 "$GM_LOG_DIR" 2>/dev/null
+  printf '%s trigger=%s mode=%s only=%s repos=%s ok=%s created=%s empty=%s failed=%s drift=%s exit=%s secs=%s report=%s%s\n' \
+    "$STAMP" "$GM_TRIGGER" "$MODE" "${ONLY:--}" "$N_TOTAL" "$N_OK" "$N_CREATED" "$N_EMPTY" "$N_FAILED" "$N_DRIFT" \
+    "$1" "$(( $(date +%s) - T0 ))" "${REPORT:--}" "${2:+ note=\"$2\"}" >> "$GM_LOG_DIR/runs.log" 2>/dev/null || true
+}
+
+inside_git() { # <dir>: true when the dir or an ancestor holds .git
+  local d="$1"
+  while [ -n "$d" ] && [ "$d" != / ]; do [ -e "$d/.git" ] && return 0; d="$(dirname "$d")"; done
+  return 1
+}
+
+# --- progress: a bar on a terminal, a line every 10 % in a captured log -------------------------
+LAST_DECILE=-1
+progress() { # <done> <total> <label>
+  [ "$SUMMARY" = 1 ] && return 0
+  local d="$1" t="$2" pct w=20 fill bar="" i el
+  [ "$t" -gt 0 ] || return 0
+  pct=$(( d * 100 / t )); fill=$(( d * w / t )); el=$(( $(date +%s) - T0 ))
+  i=0; while [ $i -lt $w ]; do if [ $i -lt "$fill" ]; then bar="${bar}█"; else bar="${bar}░"; fi; i=$((i + 1)); done
+  if [ "$TTY" = 1 ]; then
+    printf '\r%s[%s]%s %3d%%  %d/%d repos · %ds · %s\033[K' "$BL" "$bar" "$R" "$pct" "$d" "$t" "$el" "$3" >&2
+    [ "$d" -eq "$t" ] && printf '\n' >&2
+  elif [ $(( pct / 10 )) -gt "$LAST_DECILE" ]; then
+    LAST_DECILE=$(( pct / 10 ))
+    printf '[%s] %3d%%  %d/%d repos · %ds\n' "$bar" "$pct" "$d" "$t" "$el" >&2
+  fi
+}
+
+heartbeat() { # <label> <errfile> <cmd...>: run cmd (stderr to errfile), say it is still running every 10 s
+  local label="$1" err="$2" pid n=0 rc; shift 2
+  "$@" 2>"$err" &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 1; n=$((n + 1))
+    [ $((n % 10)) -eq 0 ] && { [ "$TTY" = 1 ] && printf '\n' >&2; say "  ${DIM}… still $label (${n}s)${R}"; }
+  done
+  wait "$pid"; rc=$?
+  return $rc
+}
+
+# --- scope ----------------------------------------------------------------------------------------
+excluded_reason() { # <name>: prints the reason when the name is in the exclude list
+  awk -v n="$1" '{ sub(/#.*/, "") } NF && $1 == n { $1 = ""; sub(/^ +/, ""); print ($0 == "" ? "listed" : $0); found = 1; exit } END { exit !found }' "$GM_EXCLUDE"
+}
+
+[ -f "$GM_EXCLUDE" ] || die 2 "exclude list missing: $GM_EXCLUDE (create it, even empty, before any run)"
+command -v "$GH" >/dev/null 2>&1 || die 2 "gh not found"
+command -v jq >/dev/null 2>&1 || die 2 "jq not found"
+
+REPOS_JSON="$("$GH" repo list "$GM_OWNER" --limit 1000 --json name,isFork,visibility,defaultBranchRef 2>/dev/null)" \
+  || die 2 "gh repo list failed (gh auth status)"
+
+SCOPE=""      # name<TAB>default-branch per line
+EXCLUDED=""   # name<TAB>reason per line
+while IFS="$(printf '\t')" read -r name fork branch; do
+  [ -n "$name" ] || continue
+  if [ "$fork" = true ]; then EXCLUDED="$EXCLUDED$name	fork
+"; continue; fi
+  if reason="$(excluded_reason "$name")"; then EXCLUDED="$EXCLUDED$name	$reason
+"; continue; fi
+  if [ -n "$ONLY" ]; then case ",$ONLY," in *",$name,"*) ;; *) continue ;; esac; fi
+  SCOPE="$SCOPE$name	$branch
+"
+done <<EOF
+$(printf '%s' "$REPOS_JSON" | jq -r '.[] | [.name, (.isFork | tostring), (.defaultBranchRef.name // "")] | @tsv' | sort)
+EOF
+N_TOTAL=$(printf '%s' "$SCOPE" | grep -c . || true)
+
+if [ "$MODE" = list ]; then
+  printf '%sIn scope (%d):%s\n' "$B" "$N_TOTAL" "$R"
+  printf '%s' "$SCOPE" | cut -f1 | sed 's/^/  /'
+  printf '%sExcluded (%d):%s\n' "$B" "$(printf '%s' "$EXCLUDED" | grep -c . || true)" "$R"
+  printf '%s' "$EXCLUDED" | awk -F'\t' 'NF { printf "  %-40s %s\n", $1, $2 }'
+  exit 0
+fi
+
+# --- setup: lock, report, token, group ------------------------------------------------------------
+LOCK="$GM_CACHE/.lock"
+mkdir -p "$GM_CACHE" && chmod 700 "$GM_CACHE"
+mkdir "$LOCK" 2>/dev/null || die 2 "another run is in progress ($LOCK; remove it if no git-mirror is running)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/git-mirror.XXXXXX")"
+trap 'rm -rf "$WORK"; rmdir "$LOCK" 2>/dev/null' EXIT
+
+mkdir -p "$GM_REPORT_DIR" && chmod 700 "$GM_REPORT_DIR"
+inside_git "$GM_REPORT_DIR" && die 3 "report dir is inside a git repo: $GM_REPORT_DIR"
+REPORT="$GM_REPORT_DIR/git-mirror-$(date +%Y-%m-%d-%H%M).md"
+ROWS="$WORK/rows"; : > "$ROWS"
+
+TOKEN="$("$SECURITY" find-generic-password -s "$GM_KEYCHAIN_SERVICE" -w 2>/dev/null)" \
+  || die 2 "no GitLab token in the Keychain (service $GM_KEYCHAIN_SERVICE)"
+[ -n "$TOKEN" ] || die 2 "the Keychain item $GM_KEYCHAIN_SERVICE is empty"
+
+# git asks this helper for the password; it reads the Keychain itself, so git never sees the
+# token in its environment or argv.
+ASKPASS="$WORK/askpass"
+cat > "$ASKPASS" <<EOF
+#!/bin/sh
+case "\$1" in
+  Username*) echo oauth2 ;;
+  *) exec "$SECURITY" find-generic-password -s "$GM_KEYCHAIN_SERVICE" -w ;;
+esac
+EOF
+chmod 700 "$ASKPASS"
+
+urlenc() { jq -rn --arg s "$1" '$s | @uri'; }
+
+api() { # <METHOD> <path> [--data-urlencode k=v ...]: body in $WORK/body, prints the HTTP code
+  local method="$1" path="$2"; shift 2
+  printf 'header = "PRIVATE-TOKEN: %s"\n' "$TOKEN" \
+    | "$CURL" -sS --config - -X "$method" -o "$WORK/body" -w '%{http_code}' "$@" "$GITLAB_URL/api/v4$path" 2>/dev/null \
+    || echo 000
+}
+
+code="$(api GET "/groups/$(urlenc "$GITLAB_GROUP")")"
+[ "$code" = 200 ] || die 2 "GitLab group $GITLAB_GROUP not reachable (HTTP $code): create it, check the token's api scope"
+GROUP_ID="$(jq -r '.id' "$WORK/body")"
+
+gh_git() { git -c credential.helper= -c "credential.helper=!$GH auth git-credential" "$@"; }
+gl_git() { GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0 git -c credential.helper= "$@"; }
+
+refs_of() { # <ls-remote output on stdin>: heads and tags only, sorted, peeled tags dropped
+  awk '$2 ~ /^refs\/(heads|tags)\// && $2 !~ /\^\{\}$/ { print $1, $2 }' | sort
+}
+
+LAST_DETAIL=""
+# shellcheck disable=SC2016 # the backticks are markdown, not a command substitution
+row() { LAST_DETAIL="$3"; printf '| `%s` | %s | %s |\n' "$1" "$2" "$3" >> "$ROWS"; }
+
+mirror_one() { # <name> <default-branch>: returns 0 in sync, 1 failed, 2 drift
+  local name="$1" branch="$2" m gl code created=0 have want
+  m="$GM_CACHE/$name.git"
+  gl="$GITLAB_GIT_BASE/$GITLAB_GROUP/$name.git"
+
+  if [ "$MODE" = check ]; then
+    gh_git ls-remote "$GITHUB_GIT_BASE/$GM_OWNER/$name.git" 2>/dev/null | refs_of > "$WORK/gh.refs" || { row "$name" "✗ failed" "GitHub ls-remote failed"; return 1; }
+    [ -s "$WORK/gh.refs" ] || { row "$name" "▷ empty" "no commits on GitHub"; return 3; }
+    gl_git ls-remote "$gl" 2>/dev/null | refs_of > "$WORK/gl.refs" || { row "$name" "🟡 drift" "no GitLab copy"; return 2; }
+    if cmp -s "$WORK/gh.refs" "$WORK/gl.refs"; then row "$name" "✓ in sync" "$(grep -c . "$WORK/gh.refs") refs"; return 0; fi
+    row "$name" "🟡 drift" "$(comm -3 "$WORK/gh.refs" "$WORK/gl.refs" | grep -c .) ref(s) differ"; return 2
+  fi
+
+  # 1. fetch into the bare cache: heads and tags only
+  if [ ! -d "$m" ]; then
+    if ! { git init --bare --quiet "$m" && git -C "$m" remote add origin "$GITHUB_GIT_BASE/$GM_OWNER/$name.git" \
+      && git -C "$m" config remote.origin.fetch '+refs/heads/*:refs/heads/*' \
+      && git -C "$m" config --add remote.origin.fetch '+refs/tags/*:refs/tags/*'; }; then
+      rm -rf "$m"; row "$name" "✗ failed" "could not create the cache"; return 1
+    fi
+  fi
+  heartbeat "fetching $name" "$WORK/err" gh_git -C "$m" fetch --prune --quiet origin \
+    || { row "$name" "✗ failed" "GitHub fetch: $(tail -n 1 "$WORK/err" | tr '|' '/')"; return 1; }
+  git -C "$m" for-each-ref --format='%(objectname) %(refname)' refs/heads refs/tags | sort > "$WORK/want"
+  if [ ! -s "$WORK/want" ]; then row "$name" "▷ empty" "no commits on GitHub"; return 3; fi
+
+  # 2. the GitLab project: create it, private, when missing
+  code="$(api GET "/projects/$(urlenc "$GITLAB_GROUP/$name")")"
+  if [ "$code" = 404 ]; then
+    code="$(api POST /projects --data-urlencode "name=$name" --data-urlencode "path=$name" \
+      --data-urlencode "namespace_id=$GROUP_ID" --data-urlencode "visibility=private" \
+      --data-urlencode "description=Backup mirror of github.com/$GM_OWNER/$name (git-mirror)")"
+    [ "$code" = 201 ] || { row "$name" "✗ failed" "create project: HTTP $code"; return 1; }
+    created=1
+  elif [ "$code" != 200 ]; then
+    row "$name" "✗ failed" "look up project: HTTP $code"; return 1
+  fi
+  [ "$(jq -r '.visibility' "$WORK/body")" = private ] || { row "$name" "✗ failed" "GitLab project is not private: not pushed"; return 1; }
+
+  # 3. push heads and tags, prune what GitHub no longer has
+  heartbeat "pushing $name" "$WORK/err" gl_git -C "$m" push --prune --quiet "$gl" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' \
+    || { row "$name" "✗ failed" "GitLab push: $(tail -n 1 "$WORK/err" | tr '|' '/')"; return 1; }
+  if [ "$created" = 1 ] && [ -n "$branch" ]; then
+    api PUT "/projects/$(urlenc "$GITLAB_GROUP/$name")" --data-urlencode "default_branch=$branch" >/dev/null
+  fi
+
+  # 4. verify: GitLab's refs equal the cache's
+  gl_git ls-remote "$gl" 2>/dev/null | refs_of > "$WORK/have" || { row "$name" "✗ failed" "GitLab ls-remote failed after push"; return 1; }
+  have="$WORK/have"; want="$WORK/want"
+  if cmp -s "$have" "$want"; then
+    row "$name" "✓ in sync" "$([ "$created" = 1 ] && echo "created · ")$(grep -c . "$want") refs"
+    [ "$created" = 1 ] && return 10
+    return 0
+  fi
+  row "$name" "🟡 drift" "$(comm -3 "$have" "$want" | grep -c .) ref(s) differ after push"; return 2
+}
+
+# --- run ------------------------------------------------------------------------------------------
+step "[1/2] $( [ "$MODE" = check ] && echo "Checking" || echo "Mirroring") $N_TOTAL repo(s) to $GITLAB_URL/$GITLAB_GROUP"
+i=0
+while IFS="$(printf '\t')" read -r name branch; do
+  [ -n "$name" ] || continue
+  i=$((i + 1))
+  progress $((i - 1)) "$N_TOTAL" "$name"
+  mirror_one "$name" "$branch"; rc=$?
+  case $rc in
+    0)  N_OK=$((N_OK + 1)) ;;
+    10) N_OK=$((N_OK + 1)); N_CREATED=$((N_CREATED + 1)) ;;
+    2)  N_DRIFT=$((N_DRIFT + 1)); [ "$TTY" = 1 ] && printf '\n' >&2; warn "$name: drift" ;;
+    3)  N_EMPTY=$((N_EMPTY + 1)) ;;
+    *)  N_FAILED=$((N_FAILED + 1)); [ "$TTY" = 1 ] && printf '\n' >&2; bad "$name: $LAST_DETAIL" ;;
+  esac
+done <<EOF
+$SCOPE
+EOF
+progress "$N_TOTAL" "$N_TOTAL" "done"
+
+EXIT=0; [ $((N_FAILED + N_DRIFT)) -gt 0 ] && EXIT=1
+SECS=$(( $(date +%s) - T0 ))
+
+# --- report ---------------------------------------------------------------------------------------
+step "[2/2] Writing the report"
+{
+  printf '# git-mirror %s\n\n' "$STAMP"
+  printf -- '- Mode: %s · trigger: %s · target: %s/%s (private)\n' "$MODE" "$GM_TRIGGER" "$GITLAB_URL" "$GITLAB_GROUP"
+  printf -- '- %s repo(s): %s in sync (%s created), %s empty, %s failed, %s drift · %ss · exit %s\n\n' \
+    "$N_TOTAL" "$N_OK" "$N_CREATED" "$N_EMPTY" "$N_FAILED" "$N_DRIFT" "$SECS" "$EXIT"
+  printf '| Repo | State | Detail |\n|---|---|---|\n'
+  cat "$ROWS"
+  # shellcheck disable=SC2016 # markdown backticks
+  printf '\nExcluded (%s): forks and the private exclude list; `git-mirror --list` names them.\n' \
+    "$(printf '%s' "$EXCLUDED" | grep -c . || true)"
+} > "$REPORT"
+chmod 600 "$REPORT"
+log_run "$EXIT"
+
+if [ "$SUMMARY" = 1 ]; then
+  lvl=OK; [ "$EXIT" = 0 ] || lvl=WARN
+  printf '%s\tgit-mirror: %s/%s in sync, %s failed, %s drift (%s)\n' "$lvl" "$N_OK" "$N_TOTAL" "$N_FAILED" "$N_DRIFT" "$REPORT"
+  exit "$EXIT"
+fi
+
+say ""
+[ "$EXIT" = 0 ] && ok "every repo in scope matches its GitLab copy"
+say "${B}  State        Count${R}"
+say "  ${GR}✓${R} in sync     $N_OK  ($N_CREATED created)"
+say "  ${YE}▷${R} empty       $N_EMPTY"
+say "  ${YE}⚠${R} drift       $N_DRIFT"
+say "  ${RD}✗${R} failed      $N_FAILED"
+say "  ${DIM}${SECS}s · report $REPORT · log $GM_LOG_DIR/runs.log${R}"
+exit "$EXIT"
