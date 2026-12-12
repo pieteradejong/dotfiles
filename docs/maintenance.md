@@ -669,6 +669,12 @@ Setup, once (Pieter's steps; the token never passes through a session):
    (`macos/com.pieterdejong.gitmirror.plist`, install lines in its header) and update the launchd
    register.
 
+**Canary:** `pieteradejong/mirror-canary` is a private GitHub repo with no data (a README, a timestamp,
+one extra branch and one tag). Its local copy is at `~/Library/Caches/mirror-canary/`. It was the first repo
+mirrored, and a clone back from GitLab matched GitHub ref for ref (D112 addendum). Restore by hand:
+`GIT_ASKPASS=<helper that runs security find-generic-password -s git-mirror-gitlab -w> git clone --mirror
+https://gitlab.com/github-mirror2026/<repo>.git`.
+
 When the token expires, every run exits 2 with `GitLab group … not reachable (HTTP 401)`. Replace
 it with step 3 (`-U` updates it).
 

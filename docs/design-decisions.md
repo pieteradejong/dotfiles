@@ -4701,3 +4701,11 @@ NOT YET: the `GIT_ASKPASS` path over HTTPS and the real GitLab API. They need Pi
 a first `--only` run (TODO).
 
 *Addendum 2026-12-12:* the group Pieter created is `github-mirror2026`, the URL path, with display name `github-mirror`, not `pieteradejong-mirror`. `GITLAB_GROUP` now defaults to that, and private decision #19 means this group. **Verified:** `./test.sh gitmirror` green after the change (the test sets its own group name for the stub API).
+
+*Addendum 2026-12-12, first real run:* a private canary repo, `pieteradejong/mirror-canary` (no data:
+README, a timestamp, the security workflow, one extra branch, one tag), was the first repo mirrored.
+`git-mirror --only mirror-canary` exited 0 and created the project. **Verified:** the GitLab API reports
+`visibility=private`, and an anonymous `ls-remote` is refused. A `git clone --mirror` back from GitLab
+through a Keychain `GIT_ASKPASS` helper is identical to GitHub's mirror (3 refs, `diff` empty), and
+`git fsck --full` is clean. `--check` exits 0. This covers the D112 `NOT YET` items (the HTTPS askpass
+path and the real API) for one repo. The full run is still open (TODO).
