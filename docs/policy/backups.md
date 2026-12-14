@@ -84,3 +84,8 @@ separate remote — never un-excluded as plaintext, and never loose in a workspa
 - If backup copies vanish and the cause is unknown, regenerating them is not a fix — find what is
   deleting them first.
 - Dotfile restores snapshot the live files before overwriting, so a bad restore is itself recoverable.
+
+## Seeing the order of steps
+
+- How each backup job's steps depend on one another, and how its latest run went, is drawn as
+  an Airflow-style DAG on the flows page: [../backups-dag.md](../backups-dag.md).

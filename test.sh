@@ -7,7 +7,7 @@
 #                                        actionlint | zsh-syntax | ruff | bin | gate | tools |
 #                                        dotaudit | containers | maint | pwdgen | logs |
 #                                        docs | claudemd | claudecfg | templates | latestdeps | models | cistatus |
-#                                        canary | deploycanary |
+#                                        canary | deploycanary | dags |
 #                                        entry |
 #                                        restore
 #   ./test.sh --verbose       pass --verbose through to each suite
@@ -89,6 +89,10 @@
 #                                                runs from logs/outputs/daily reports, missed
 #                                                slots, UTC stamps, privacy, read-only inputs,
 #                                                pinned edges in this repo's own scripts; offline)
+#   dags        scripts/test-flows-dags.py      (the DAGs tab, D114: definition checks, trigger-rule
+#                                                state inference, each result-file reader, drift
+#                                                against a TARGETS dict, escaping, log lines never
+#                                                shown, flows-map end to end; offline)
 #   control-room scripts/app/test-control-room.py (the control room, D100, its Agents tab,
 #                                                D96, and Models tab, D101: Home tiles, the Launchd tab's flags, every tab
 #                                                behind the token and Host check with the nav, live
@@ -123,7 +127,7 @@ for a in "$@"; do
     --verbose) VERBOSE="--verbose" ;;
     --docker)  DOCKER=1 ;;
     --list)    LIST=1 ;;
-    toolchain|coverage|scan|shellcheck|actionlint|zsh-syntax|ruff|bin|gate|tools|dotaudit|containers|maint|llmidle|pwdgen|logs|docs|claudemd|claudecfg|templates|latestdeps|models|hfmodels|cistatus|canary|deploycanary|gitmirror|daily|flows|views|control-room|app|notes|mobile|entry|restore) ONLY="$a" ;;
+    toolchain|coverage|scan|shellcheck|actionlint|zsh-syntax|ruff|bin|gate|tools|dotaudit|containers|maint|llmidle|pwdgen|logs|docs|claudemd|claudecfg|templates|latestdeps|models|hfmodels|cistatus|canary|deploycanary|gitmirror|daily|flows|views|dags|control-room|app|notes|mobile|entry|restore) ONLY="$a" ;;
     -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 2 ;;
   esac
@@ -274,6 +278,8 @@ scripts/flows-map.py
 scripts/test-flows-map.py
 scripts/flows-views.py
 scripts/test-flows-views.py
+scripts/flows-dags.py
+scripts/test-flows-dags.py
 scripts/app/agents.py
 scripts/app/control-room.py
 scripts/app/models.py
@@ -330,6 +336,7 @@ suite_what() {
     daily)      echo "the daily report over a fake HOME and ~/dev: jobs, repos, TODO diff, privacy (offline)" ;;
     flows)      echo "the backup and maintenance flows page over a fake HOME: statuses, coverage, privacy (offline)" ;;
     views)      echo "the flows page's Scripts graph and Run history: edges, false positives, runs, missed slots, read-only (offline)" ;;
+    dags)       echo "the flows page's DAGs tab: catalog checks, trigger-rule states, result-file readers, drift, privacy (offline)" ;;
     control-room) echo "the control room on a loopback port: Home, Launchd flags, Agents (sessions, .key never opened), Models (stub Ollama: GET only, loopback only; HF cache stays inside), nav, token, Host, CSP, read-only" ;;
     app)        echo "the control room's Maintenance tab on a loopback port: token, Host check, paths, escaping, CSP, nav" ;;
     notes)      echo "notes search on a loopback port: AND/phrase/ranking, escaping, ids, token, Host, CSP" ;;
@@ -527,6 +534,7 @@ run_suite gitmirror bash scripts/test-git-mirror.sh $VERBOSE
 run_suite daily    python3 scripts/test-daily-report.py $VERBOSE
 run_suite flows    python3 scripts/test-flows-map.py $VERBOSE
 run_suite views    python3 scripts/test-flows-views.py $VERBOSE
+run_suite dags     python3 scripts/test-flows-dags.py $VERBOSE
 run_suite control-room python3 scripts/app/test-control-room.py $VERBOSE
 run_suite app      python3 scripts/test-maintenance-app.py $VERBOSE
 run_suite notes    python3 scripts/test-notes-app.py $VERBOSE

@@ -4,6 +4,24 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-13 — Backup jobs as Airflow-style DAGs on the flows page (D114)
+
+**Asked:** a DAG of the backup flow, modelled after Airflow. Step 1 is documentation and
+visualization covering all four backup jobs. Whether to run a real Airflow is a TODO.
+
+**Done:**
+- The plan first proposed a separate public spec and CLI. Before building it, the existing flows
+  page (D89, D95) turned up, and Pieter chose a DAGs tab on that page instead.
+- `scripts/flows-dags.py`: five DAGs (55 tasks) from the private catalog's new `dags` section, a
+  Graph view and a Grid view per DAG, pools, datasets, and a drift check against `TARGETS`.
+- `scripts/test-flows-dags.py` (`./test.sh dags`, 13 cases); `docs/backups-dag.md`; links from the
+  README and `docs/policy/backups.md`.
+- The mobile audit found 0 FAIL and 0 WARN; the graph sizing was fixed after looking at the
+  screenshots.
+
+**Open:** the first daily rebuild check, catalog upkeep, and the decision on whether to run the
+DAGs for real (`TODO.md`, D114).
+
 ## 2026-12-12 (later) — Full GitLab mirror, weekly canary, launchd install (D112, D113)
 
 **Asked:** a small test that the backup works ("maybe a canary?"). Then a plan to mirror all repos and run the job weekly; Pieter chose a staged rollout, keeping all 7 exclusions, and a weekly canary. Later: "maintain security and privacy gates" while fixing the gate's refusals, and "add a markdown note to my maintenance scripts folder".

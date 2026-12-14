@@ -4747,3 +4747,60 @@ missing token. No API call is made, so no token is sent, for `gitlab.example.com
 curl's argv or the gate's output, and does reach curl on stdin. The answer is cached. A secret still
 blocks on the listed private group. Real run: `git-mirror --only` on the 10 smallest repos went from
 1 of 10 to 10 of 10 in sync (report `git-mirror-2026-12-12-1511.md`).
+
+## D114 — Backup jobs drawn as Airflow-style DAGs on the flows page; no orchestrator yet · 2026-12-13
+
+**Problem.** Pieter asked for a DAG of the backup flow, "modelled after Airflow". The order of
+steps inside each backup job, and between jobs, lived only in code and in prose. Examples: build
+the dev list before syncing dev, check only after a clean sync, check every notes copy byte for
+byte, write the report whatever happened, and run the messages archive steps in order and stop at
+the first failure. The flows page (D89, D95) shows flows from source to destination, a scripts call
+graph and run history. It does not show the steps inside a job, why a step did not run, or which
+lock and which folder two jobs share. Four of the five jobs had a red step that day.
+
+**Decision.**
+- Step 1 is documentation and visualization only, which Pieter chose. Running the DAGs for real is
+  an open decision in `TODO.md`.
+- The DAGs go in the existing private catalog `private/registers/flows.json`, in a new `dags`
+  section, beside the flows they refine. They use Airflow vocabulary: tasks, operators, upstream
+  edges, trigger rules (`all_success`, `none_failed`, `all_done`, `one_failed`), pools (the
+  per-target `flock`), connections, a mapped task (the per-repo mirror push) and datasets (folders
+  one job writes and another reads). There are five DAGs with 55 tasks: `docs_backup`,
+  `notes_on_save`, `messages_backup`, `git_mirror` and `media_backup`.
+- New `scripts/flows-dags.py`, loaded by `flows-map.py` like `flows-views.py`, adds a DAGs tab.
+  Per DAG it draws a left-to-right Graph view of the latest run and a Grid view of the last 14
+  runs, plus a pools table and a datasets table.
+- Task states use Airflow's names, each with a colour and a symbol (D93). They are read from the
+  files each job already writes: `backup_docs.py` reports, the messages daily log, git-mirror's
+  `runs.log` and the media upload log. States the files don't give are inferred by trigger rule. A
+  step that ran implies its upstreams succeeded, and a failure marks the steps below it
+  `upstream_failed`. Log lines and file names never reach the page (D70).
+- A drift line compares `docs_backup` with the keys of `TARGETS` in `backup_docs.py`. A catalog
+  error (unknown upstream, cycle, unknown trigger rule) is shown on its DAG and not drawn.
+- `docs/backups-dag.md` (public) maps the Airflow terms to the launchd jobs and shows each DAG's
+  shape in generic mermaid. The family subset targets appear there only as a placeholder.
+
+**Rejected.**
+- *Install Apache Airflow now.* It needs a scheduler, a webserver and a metadata DB running all
+  the time, and about 200 pip dependencies, to order five jobs that launchd already runs. It may
+  still win later; that is the `TODO.md` decision.
+- *A separate public spec, CLI and page (`backups/dags.toml`, `bin/backup-dag`).* That was the
+  first plan. It would have been a second catalog beside `flows.json` and a fourth surface (D95's
+  reason against new apps), and a public spec would have had to hide the family targets. Pieter
+  chose the tab once the overlap was shown.
+- *Hand-drawn mermaid as the only view.* D89 rejected that: it is wrong the first time a job fails
+  or is fixed. The mermaid in the doc shows shape only. Status comes from live files.
+- *Graphviz `dot` for the layout.* It is installed here but not in CI, and the page must stay one
+  self-contained file. A layered layout in about 40 lines of stdlib code is enough for 3 to 27
+  tasks per DAG.
+
+**Verified:** `./test.sh dags` passes 13 cases: definition checks, inference, each reader, drift,
+escaping, log lines never shown, and `flows-map.py` end to end. `./test.sh coverage docs` passes.
+On the real catalog, `scripts/flows-map.py --json` shows 5 DAGs with no catalog errors and drift
+✓ 11/11 targets. The latest-run states match the known red jobs: `dev.check` failed (0 differences,
+8 errors), `notes-onedrive.sync` failed (remote not configured) with its check `upstream_failed`,
+messages `archive.whatsapp-desktop` failed with the 5 steps after it `upstream_failed`, and
+git-mirror `mirror_repo` failed (164 ok, 9 failed, 1 empty). The mobile audit of the tab reported
+0 FAIL and 0 WARN on 6 devices. The iPhone SE and iPad mini screenshots were checked, and graphs
+first shrunk by the page's global `svg{width:100%}` rule were fixed to scroll sideways at their
+natural size. NOT YET: the first 07:00 daily report rebuilding the page with the tab (`TODO.md`).

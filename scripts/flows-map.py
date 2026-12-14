@@ -10,7 +10,8 @@ modification times and last lines of the logs and reports the catalog names. Wri
 
 Views: Needs attention · Flow map (sources → jobs → destinations, coloured by status) · Scripts graph
 (triggers → scripts → calls → outputs) and Run history (every run of the last FLOWS_DAYS days against the
-schedule), both from scripts/flows-views.py (D95) · Schedule
+schedule), both from scripts/flows-views.py (D95) · DAGs (each backup job as an Airflow-style
+DAG: tasks, trigger rules, latest-run states and a grid of recent runs; scripts/flows-dags.py, D114) · Schedule
 (24 h timeline and week) · Coverage (data × copies, with an off-site verdict per row) ·
 Maintenance (one card per job). Status per flow: ok · failing · stale (no run within twice its
 interval) · never run · not installed · manual · one-time · unknown; the worst check wins.
@@ -58,6 +59,9 @@ DR = _load_daily()
 _vspec = importlib.util.spec_from_file_location("flows_views", REPO / "scripts" / "flows-views.py")
 V = importlib.util.module_from_spec(_vspec)
 _vspec.loader.exec_module(V)  # the Scripts graph and Run history views (D95)
+_gspec = importlib.util.spec_from_file_location("flows_dags", REPO / "scripts" / "flows-dags.py")
+G = importlib.util.module_from_spec(_gspec)
+_gspec.loader.exec_module(G)  # the DAGs tab: each backup job as an Airflow-style DAG (D114)
 HOME = Path.home()
 DEV_ROOT = Path(os.environ.get("DEV_ROOT") or HOME / "dev")
 CATALOG = Path(os.environ.get("FLOWS_CATALOG") or REPO / "private" / "registers" / "flows.json")
@@ -310,6 +314,7 @@ def collect(catalog, ctx):
         "counts": counts,
         "graph": V.collect_graph(catalog, flows, SCRIPTS_REPO, HOME),
         "runs": V.collect_runs(catalog, flows, HOME, DR.OUT, ctx.now, RUN_DAYS),
+        "dags": G.collect_dags(catalog, HOME, ctx.now),
     }
 
 
@@ -607,7 +612,7 @@ def render_html(d):
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>Backup &amp; maintenance flows</title><style>{CSS}{V.CSS}</style></head>
+<title>Backup &amp; maintenance flows</title><style>{CSS}{V.CSS}{G.CSS}</style></head>
 <body><main>
 <h1>Backup &amp; maintenance flows</h1>
 <p class="muted">Generated {E(d["generated"])} by <code>scripts/flows-map.py</code> from <code>private/registers/flows.json</code> and live job state. Local file; nothing here leaves the Mac.</p>
@@ -615,7 +620,7 @@ def render_html(d):
 {attn}
 <nav class="tabs" role="tablist">
 <button data-view="map" role="tab">Flow map</button><button data-view="graph" role="tab">Scripts graph</button>
-<button data-view="runs" role="tab">Run history</button><button data-view="when" role="tab">Schedule</button>
+<button data-view="runs" role="tab">Run history</button><button data-view="dags" role="tab">DAGs</button><button data-view="when" role="tab">Schedule</button>
 <button data-view="cov" role="tab">Coverage</button><button data-view="maint" role="tab">Maintenance</button>
 <button data-view="all" role="tab">All backup jobs</button></nav>
 <section class="view" id="map"><h3>Where each piece of data is copied to</h3>
@@ -625,6 +630,7 @@ def render_html(d):
 <div id="detail" class="muted">Tap a box to see its script, log and last run, and to highlight its lines.</div></section>
 {V.section_graph(d["graph"])}
 {V.section_runs(d["runs"])}
+{G.section_dags(d["dags"])}
 <section class="view" id="when"><h3>When jobs run (24 hours)</h3>
 <p class="muted">Dots are scheduled runs; full-width bars are watchers and always-on agents.</p>
 <div class="scroll">{render_timeline(rows)}</div>
