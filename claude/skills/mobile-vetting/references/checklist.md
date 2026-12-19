@@ -34,6 +34,8 @@ fails if an id in the script is missing here.
 - **On-screen keyboard.** Focus each form field at 375 px wide. The field and its submit button stay
   visible, and no fixed footer covers them. Use the right `type` and `inputmode` (email, tel, numeric)
   and `autocomplete`.
+- **Text legibility.** Contrast, weight and text over photos, per the workspace design guidelines
+  (`~/dev/dotfiles/docs/policy/design-guidelines.md` § Text legibility). The audit checks text size only.
 - **Orientation.** Rotate mid-task. Nothing resets, and the landscape layout is usable (the audit
   screenshots `iphone-se-landscape`).
 - **Gestures.** Every swipe or drag has a tap alternative (WCAG 2.5.7). Horizontal carousels don't

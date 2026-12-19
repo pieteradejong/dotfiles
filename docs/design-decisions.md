@@ -4804,3 +4804,25 @@ git-mirror `mirror_repo` failed (164 ok, 9 failed, 1 empty). The mobile audit of
 0 FAIL and 0 WARN on 6 devices. The iPhone SE and iPad mini screenshots were checked, and graphs
 first shrunk by the page's global `svg{width:100%}` rule were fixed to scroll sideways at their
 natural size. NOT YET: the first 07:00 daily report rebuilding the page with the tab (`TODO.md`).
+
+## D115 — Website and app design guidelines live in one policy doc, text legibility first · 2026-12-19
+
+**Problem.** Pieter asked to add text legibility to the website and app design guidelines in `~/dev`. There were none.
+The mobile-vetting checklist covers phone layout and text size, and says nothing about contrast, font weight or text
+over photos. A recolour the same day showed the gap: a brand orange that passes on black fell just under 4.5:1 over a
+photo at phone width, and thin links passed the ratio but were hard to read.
+
+**Decision.** `docs/policy/design-guidelines.md` holds the design rules for every UI. Its first section is text
+legibility: WCAG 2.2 AA contrast, every state, text over photos, size, weight, and measuring rendered pixels. It is
+listed in `claude/dev-CLAUDE.md` § Where the rules live, and the mobile-vetting checklist points to it. A project's own
+values go in its `docs/STYLES.md`.
+
+**Rejected.**
+- *Only a section in the mobile-vetting checklist.* Legibility applies to desktop too, and that skill is skipped for
+  colour changes, which is when contrast breaks.
+- *A new hard rule in the workspace `CLAUDE.md`.* That file loads in every session and was just trimmed (D110); a row
+  that says when to read the doc is enough.
+- *A contrast check in the mobile audit now.* It would change the result for every repo at once. It is a `TODO.md` item.
+
+**Verified:** `./test.sh docs` passes: the doc is linked, listed and its links resolve, and the live `~/dev/CLAUDE.md`
+matches its source.

@@ -4,6 +4,16 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-19 — Website and app design guidelines, starting with text legibility (D115)
+
+**Asked:** add text legibility to the website and app design guidelines in `~/dev`, and confirm they can be found. There
+were none, so `docs/policy/design-guidelines.md` was created.
+
+**Done:** the doc, its row in `claude/dev-CLAUDE.md` (copied to `~/dev/CLAUDE.md`), and a pointer in the mobile-vetting
+checklist.
+
+**Open:** nothing checks contrast across repos (`TODO.md`, D115).
+
 ## 2026-12-13 — Backup jobs as Airflow-style DAGs on the flows page (D114)
 
 **Asked:** a DAG of the backup flow, modelled after Airflow. Step 1 is documentation and

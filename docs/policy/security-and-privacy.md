@@ -440,7 +440,7 @@ What an assistant may read and send, and how connectors are used:
 ## 15. Related
 
 - [Design decisions](../design-decisions.md) — why the gate, audit and public/private split look like this.
-- [Secure development](secure-development.md) · [privacy by design](privacy-by-design.md) · [supply chain](supply-chain.md) · [AI and external services](ai-and-external-services.md)
+- [Secure development](secure-development.md) · [privacy by design](privacy-by-design.md) · [supply chain](supply-chain.md) · [design guidelines](design-guidelines.md) · [AI and external services](ai-and-external-services.md)
 - [`dotaudit`](../dev-audit.md) · [maintenance](../maintenance.md) · [repo standards](repo-standards.md) · [backups](backups.md) · [AI instructions](ai-instructions.md)
 - Private registers — in the private companion repo, not published: findings
   (`../../private/registers/findings.md`), do-not-touch list (`../../private/registers/do-not-touch.md`),

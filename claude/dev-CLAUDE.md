@@ -160,6 +160,7 @@ Read these when their subject comes up; they are not loaded automatically.
 | `dotfiles/docs/policy/ai-and-external-services.md` | What may go to a hosted model, connector writes, prompt injection, permission allowlists |
 | `dotfiles/docs/policy/repo-standards.md` | Licensing, GitHub tiers, `.gitignore` baseline, `init.sh`/`test.sh`/`run.sh`, dependencies, media, lint, changelog |
 | `dotfiles/docs/policy/ai-instructions.md` | Instruction-file layering, `CLAUDE.md` vs memory, decision records, TODO items, the redundancy check |
+| `dotfiles/docs/policy/design-guidelines.md` | Website and app design: text legibility (contrast, size, weight, text over photos), `docs/STYLES.md`. Read it before building or restyling any UI |
 | `dotfiles/docs/policy/backups.md` | Backup principles |
 | `dotfiles/docs/design-decisions.md` | Why the gate, audit and public/private split are built this way |
 | `dotfiles/docs/maintenance.md` | The weekly security audit and what to do with its findings |

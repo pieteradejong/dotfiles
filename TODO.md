@@ -520,3 +520,4 @@ Weaken". Built on 2026-11-04 (the edits went through), except the GitHub setting
 - [ ] Merge the `verbose-testsh` branches made in repos that deploy on push (6 pushed, 2 local) once Pieter OKs the production deploy; their tests CI runs only on main or a PR — 2026-12-11, D111
 - [ ] The remaining 15 `test.sh` files: 11 had another session's uncommitted edits, 2 repos had a dirty `CHANGELOG.md`, plus dotfiles' own suite and `dotfiles/canary/deploy-site`. Convert each once its tree is clean — 2026-12-11, D111
 - [ ] Two nested `run.sh` files still have no `test) exec ./test.sh` case (`run-delegates`); four nested `scripts/test.sh` now hand off to their repo's root runner, so `testsh-lint` flags them when pointed at that dir. Decide whether the lint should skip a delegating `scripts/test.sh` — 2026-12-11, D111
+- [ ] Decide whether the mobile-vetting audit should also measure text contrast (a WARN at first), so every repo gets the legibility check — 2026-12-19, D115
