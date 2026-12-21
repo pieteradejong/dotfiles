@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """template-versions.py — every pin in the curated templates against the latest stable release.
 
-Reads the eight curated templates under TEMPLATES_ROOT (the table in templates/CLAUDE.md).
-The Tier 2 own-repo bases and rn-supabase-legacy are never read. For each template:
+Reads the ten curated templates under TEMPLATES_ROOT (the table in templates/CLAUDE.md).
+The Tier 2 own-repo bases, rn-supabase-legacy and the retired node-express/production-ready
+are never read. For each template, in its root and in a backend/ or frontend/ subfolder:
   npm       package.json dependencies + devDependencies, against the npm registry
   pypi      requirements*.txt and pyproject.toml (project, optional and group deps,
             build-system), against PyPI
@@ -50,7 +51,7 @@ Exit:   check: 0 everything current or held · 1 a bump is available or a FAIL
         failed · 2 bad usage, missing TEMPLATES_ROOT, or a fetch that failed
 Env:    TEMPLATES_ROOT  (default ~/dev/templates)
         TEMPLATE_HOLDS  (default $TEMPLATES_ROOT/VERSION_HOLDS.tsv)
-        TEMPLATE_LIST   space-separated template paths, replacing the curated eight
+        TEMPLATE_LIST   space-separated template paths, replacing the curated ten
         NPM_REGISTRY (https://registry.npmjs.org) · PYPI_URL (https://pypi.org/pypi)
         EOL_URL (https://endoflife.date/api) · JSDELIVR_URL (https://cdn.jsdelivr.net/npm)
         GITHUB_API (https://api.github.com) — a file:// base reads fixtures instead:
@@ -80,12 +81,17 @@ CURATED = [
     "ts-web/minimal-mvp",
     "ts-web/production-ready",
     "node-express/minimal-mvp",
-    "node-express/production-ready",
     "rn-supabase",
     "vercel-stack",
+    "static-site",
+    "local-app",
+    "py-pipeline",
 ]
 OWN_WORKFLOWS = "pieteradejong/"
 MANIFESTS = ["package.json", "package-lock.json", "requirements*.txt", "pyproject.toml"]
+# Subfolders that may hold their own manifests (local-app: backend/ for pip, frontend/ for npm).
+# "" is the template root; a missing folder is skipped.
+PART_DIRS = ["", "backend", "frontend"]
 # init.sh fills LICENSE's <YEAR>/<HOLDER> on first run: right in a scaffold, wrong in the template.
 SIDE_EFFECTS = ["LICENSE"]
 STABLE = re.compile(r"^\d+(\.\d+)*(\.post\d+)?$")
@@ -294,14 +300,29 @@ def workflows(tdir):
 
 def row(template, kind, name, pinned, target, cls, note="", file="", section=""):
     return {"template": template, "kind": kind, "name": name, "pinned": pinned, "target": target,
-            "class": cls, "note": note, "file": file, "section": section}
+            "class": cls, "note": note, "file": file, "section": section, "dir": ""}
 
 
-def check_npm(t, tdir, holds, errors):
+def parts(tdir):
+    """(relative folder, path) for the template root and each PART_DIRS subfolder that exists."""
+    return [(d, tdir / d if d else tdir) for d in PART_DIRS if (tdir / d if d else tdir).is_dir()]
+
+
+def in_part(rows, d):
+    """Tag rows found in subfolder d: row['dir'] = d and the file shown as d/file."""
+    for r in rows:
+        r["dir"] = d
+        if d and r["file"]:
+            r["file"] = f"{d}/{r['file']}"
+    return rows
+
+
+def check_npm(t, tdir, holds, errors, root=None):
     pins = npm_pins(tdir)
     if not pins:
         return []
-    nvmrc = (tdir / ".nvmrc").read_text().strip() if (tdir / ".nvmrc").is_file() else ""
+    rc = next((d / ".nvmrc" for d in (tdir, root) if d and (d / ".nvmrc").is_file()), None)
+    nvmrc = rc.read_text().strip() if rc else ""
     exact = [(n, s, sec) for n, s, sec in pins if re.match(r"^\d", s)]
     names = [n for n, _, _ in exact]
     expo_pin = next((s for n, s, _ in exact if n == "expo"), None)
@@ -453,8 +474,9 @@ def check(templates, holds):
         if not tdir.is_dir():
             fails.append(f"{t}: template directory missing under {ROOT}")
             continue
-        rows += check_npm(t, tdir, holds, errors)
-        rows += check_pypi(t, tdir, holds, errors)
+        for d, pdir in parts(tdir):
+            rows += in_part(check_npm(t, pdir, holds, errors, root=tdir), d)
+            rows += in_part(check_pypi(t, pdir, holds, errors), d)
         rows += check_runtimes(t, tdir, errors)
         r, f = check_actions(t, tdir, errors)
         rows += r
@@ -536,17 +558,29 @@ def run(cmd, cwd, log):
     return p.returncode == 0
 
 
+def manifest_paths(tdir):
+    """Every manifest in the root and the PART_DIRS subfolders, relative to tdir (posix)."""
+    out = []
+    for d, pdir in parts(tdir):
+        for pat in MANIFESTS:
+            out += [f"{d}/{f.name}" if d else f.name for f in sorted(pdir.glob(pat))]
+    return out
+
+
 def snapshot(tdir, dest):
-    for pat in MANIFESTS + SIDE_EFFECTS:
-        for f in tdir.glob(pat):
-            shutil.copy2(f, dest / f.name)
+    rels = manifest_paths(tdir) + [f.name for pat in SIDE_EFFECTS for f in tdir.glob(pat)]
+    for rel in rels:
+        (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(tdir / rel, dest / rel)
 
 
 def restore(tdir, dest, manifests=True):
     """Copy the snapshot back: everything, or (manifests=False) only the init.sh side effects."""
-    for f in dest.iterdir():
-        if manifests or f.name in SIDE_EFFECTS:
-            shutil.copy2(f, tdir / f.name)
+    for f in sorted(dest.rglob("*")):
+        if f.is_file():
+            rel = f.relative_to(dest).as_posix()
+            if manifests or rel in SIDE_EFFECTS:
+                shutil.copy2(f, tdir / rel)
 
 
 def undo_side_effects(tdir, dest, is_git):
@@ -556,7 +590,7 @@ def undo_side_effects(tdir, dest, is_git):
     if not is_git:
         return []
     st = subprocess.run(["git", "-C", str(tdir), "diff", "--name-only"], check=False, capture_output=True, text=True)
-    keep = {p.name for pat in MANIFESTS for p in tdir.glob(pat)}
+    keep = set(manifest_paths(tdir))
     stray = [f for f in st.stdout.split() if f not in keep]
     if stray:
         subprocess.run(["git", "-C", str(tdir), "checkout", "--", *stray], check=False, capture_output=True)
@@ -578,21 +612,28 @@ def rewrite_python(tdir, bumps):
 
 
 def install_cmds(bumps):
+    """npm commands for the bumps, ignoring folders (scripts/latest-deps.py imports this)."""
+    return [cmd for _, cmd in install_cmds_by_dir([{**r, "dir": ""} for r in bumps])]
+
+
+def install_cmds_by_dir(bumps):
+    """(relative folder, npm command) per folder and dependency section."""
     cmds = []
-    for section, flag in (("dependencies", "--save-prod"), ("devDependencies", "--save-dev")):
-        specs = [f"{r['name']}@{r['target']}" for r in bumps if r["kind"] == "npm" and r["section"] == section]
-        if specs:
-            cmds.append(["npm", "install", "--save-exact", flag, "--no-audit", "--no-fund", *specs])
+    for d in sorted({r.get("dir", "") for r in bumps if r["kind"] == "npm"}):
+        for section, flag in (("dependencies", "--save-prod"), ("devDependencies", "--save-dev")):
+            specs = [f"{r['name']}@{r['target']}" for r in bumps
+                     if r["kind"] == "npm" and r["section"] == section and r.get("dir", "") == d]
+            if specs:
+                cmds.append((d, ["npm", "install", "--save-exact", flag, "--no-audit", "--no-fund", *specs]))
     return cmds
 
 
 def attempt(tdir, bumps, log):
-    for cmd in install_cmds(bumps):
-        if not run(cmd, tdir, log):
+    for d, cmd in install_cmds_by_dir(bumps):
+        if not run(cmd, tdir / d if d else tdir, log):
             return False
-    py = [r for r in bumps if r["kind"] == "pypi"]
-    if py:
-        rewrite_python(tdir, py)
+    for d in sorted({r.get("dir", "") for r in bumps if r["kind"] == "pypi"}):
+        rewrite_python(tdir / d if d else tdir, [r for r in bumps if r["kind"] == "pypi" and r.get("dir", "") == d])
     # --ci: every template's test.sh skips its local gate scan with it, which would always block an
     # uncommitted bump for want of a CHANGELOG line; the gate runs on the commit instead.
     return run(["./init.sh"], tdir, log) and run(["./test.sh", "--ci"], tdir, log)
@@ -622,8 +663,8 @@ def apply(templates, rows, dry):
         for r in bumps:
             print(f"- plan: {r['name']} {r['pinned']} -> {r['target']} ({r['class']})")
         if dry:
-            for cmd in install_cmds(bumps):
-                print("  would run: " + " ".join(cmd))
+            for d, cmd in install_cmds_by_dir(bumps):
+                print("  would run: " + (f"(in {d}/) " if d else "") + " ".join(cmd))
             if any(r["kind"] == "pypi" for r in bumps):
                 print("  would rewrite the == pins, then ./init.sh && ./test.sh")
             continue

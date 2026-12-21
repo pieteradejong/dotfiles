@@ -6,6 +6,10 @@ History before this file: `git log`.
 
 ## [Unreleased]
 
+### Changed
+- Curated templates (D116): `node-express/production-ready` is retired and leaves the lists in `scripts/template-versions.py` (`CURATED`), `scripts/template-canary.sh` and `./test.sh` (actionlint); `static-site`, `local-app` and `py-pipeline` join them. `claude/templates-CLAUDE.md` describes all ten and says which to pick.
+- `scripts/template-versions.py` reads manifests in a template's `backend/` and `frontend/` subfolders as well as its root (local-app's layout): the check shows them as `backend/requirements.txt` and so on, and `--apply` runs `npm install` in the right folder and snapshots and restores the subfolder manifests. The root `.nvmrc` still bounds `@types/node` found in a subfolder. 2 new cases in `scripts/test-template-versions.py`.
+
 ### Added
 - `docs/policy/design-guidelines.md`: website and app design guidelines, starting with text legibility (contrast, states, text over photos, size, weight, how to check). Listed in `claude/dev-CLAUDE.md` and pointed to from the mobile-vetting checklist (D115).
 - Flows page: a **DAGs** tab (D114, `scripts/flows-dags.py`). Each backup job (nightly docs backup, notes sync on save, messages archive, GitLab mirror, S3 media) is drawn as an Airflow-style DAG: tasks, upstream edges, trigger rules, pools, datasets, the latest run's task states (success, failed, upstream_failed, skipped, no_status, planned) and a grid of the last 14 runs, read from each job's own result files. The DAGs live in the private catalog's new `dags` section. A drift line compares the docs backup DAG with `backup_docs.py` `TARGETS`. New suite `./test.sh dags`; concepts in `docs/backups-dag.md`.

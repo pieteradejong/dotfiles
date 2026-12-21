@@ -250,7 +250,7 @@ REQUIRED_TOOLS="git gitleaks shellcheck jq ruff python3 zsh actionlint"
 # Curated templates whose workflows the actionlint suite checks — the list in
 # scripts/template-versions.py (CURATED). Only on this machine: CI has no ~/dev/templates.
 TEMPLATES_ROOT="${TEMPLATES_ROOT:-$HOME/dev/templates}"
-CURATED_TEMPLATES="py-fastapi/minimal-mvp py-fastapi/production-ready ts-web/minimal-mvp ts-web/production-ready node-express/minimal-mvp node-express/production-ready rn-supabase vercel-stack"
+CURATED_TEMPLATES="py-fastapi/minimal-mvp py-fastapi/production-ready ts-web/minimal-mvp ts-web/production-ready node-express/minimal-mvp rn-supabase vercel-stack static-site local-app py-pipeline"
 GIT_MIN="2.54"
 
 # Python scripts (stdlib only, per scripts/README.md), linted with ruff.

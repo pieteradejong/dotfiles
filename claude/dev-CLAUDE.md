@@ -182,7 +182,7 @@ repo inventory, `dotfiles/private/registers/repos.md`.
 
 ## Templates (`templates/`)
 
-Five curated stacks to scaffold new projects from. Which ones they are, their commands, gotchas and
+Ten curated templates to scaffold new projects from. Which ones they are, their commands, gotchas and
 the look-alike directories that are *not* templates: `templates/CLAUDE.md` (source
 `dotfiles/claude/templates-CLAUDE.md`), loaded automatically when working there — read it before
 scaffolding from `~/dev`.

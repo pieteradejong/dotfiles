@@ -4826,3 +4826,37 @@ values go in its `docs/STYLES.md`.
 
 **Verified:** `./test.sh docs` passes: the doc is linked, listed and its links resolve, and the live `~/dev/CLAUDE.md`
 matches its source.
+
+## D116 — Ten curated templates: Express production retired, static-site, local-app and py-pipeline added · 2026-12-20
+
+**Problem.** The templates audit of 2026-12-18 (`~/dev/SESSIONS.md` 2026-12-20) found that the curated
+set did not match what gets built. Four projects rejected `vercel-stack` as too heavy for a brochure
+site; 13 pair FastAPI with React for a tool that runs on this Mac; 41 use `argparse` and 21 `sqlite3`
+for data collection, and no template covers any of those. Meanwhile `node-express/production-ready`,
+the costliest template to keep current, is used by none of the 3 Express projects.
+
+**Decision.** Pieter approved on 2026-12-20, provided the tests pass and everything is on latest stable.
+Retire `node-express/production-ready` (archived on GitHub, its `docs/DECISIONS.md` 14) and add three
+private template repos: `template-static-site` (plain HTML/CSS on Vercel, strict CSP, no runtime
+dependencies, Playwright mobile and legibility checks), `template-local-app` (FastAPI + React/Vite +
+stdlib SQLite, 127.0.0.1 only, data gitignored) and `template-py-pipeline` (stdlib CLI with write-once
+originals, provenance, resume and progress). Each joins `template-versions.py`, `template-canary.sh` and
+the actionlint suite. `template-versions.py` learns `backend/` and `frontend/` subfolders, because
+local-app keeps pip and npm manifests apart; the subfolder list is fixed (`PART_DIRS`), not a recursive
+search, so a template's `node_modules/` or a vendored package can never be read as a manifest.
+
+**Rejected.** Keeping Express production and adding database-backed tests (upkeep for a stack nothing
+uses). An Astro variant of static-site (a dependency tree for what plain HTML does; it can follow if a
+project needs it). A browser-extension, Go or web + mobile monorepo template (too few projects). For
+the version tool, a recursive manifest search (would find `node_modules/*/package.json`) and listing
+`local-app/backend` and `local-app/frontend` as separate templates (`--apply` runs `./init.sh` and
+`./test.sh` from the template root, which those folders do not have).
+
+**Verified:** `scripts/test-template-versions.py` → `Ran 15 tests … OK`; the 2 new cases fail
+against the previous script (`FAILED (failures=1, errors=1)`). `TEMPLATE_LIST=local-app
+scripts/template-versions.py` → 31 rows, `backend/` and `frontend/` pins included, `0 major · 0 minor ·
+0 patch · 1 held`. First CI runs on GitHub, all green: template-py-pipeline 50710313397,
+template-local-app 50712254889, template-static-site 50712566337. Each new template's `./test.sh` passes
+in the repo and in a fresh scaffold copied without `.git`. `gh repo view
+pieteradejong/template-node-express-production --json isArchived` → `true`. Not run: `template-canary.sh`
+on the three new templates (each one's own CI already ran on GitHub's runners).

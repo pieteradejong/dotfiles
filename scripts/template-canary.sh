@@ -42,7 +42,7 @@ CANARY_POLL="${CANARY_POLL:-30}"
 GH="${GH:-gh}"
 TODAY="${TODAY:-$(date +%Y-%m-%d)}"
 # The curated templates that are not their own repo (templates/CLAUDE.md; scripts/template-versions.py CURATED).
-CANARY_TEMPLATES="py-fastapi/minimal-mvp py-fastapi/production-ready ts-web/minimal-mvp ts-web/production-ready node-express/minimal-mvp node-express/production-ready vercel-stack"
+CANARY_TEMPLATES="py-fastapi/minimal-mvp py-fastapi/production-ready ts-web/minimal-mvp ts-web/production-ready node-express/minimal-mvp vercel-stack static-site local-app py-pipeline"
 
 DRY=0; LIST=0; SUMMARY=0; ONLY=""
 while [ $# -gt 0 ]; do

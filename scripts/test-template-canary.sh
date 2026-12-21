@@ -146,7 +146,7 @@ canary --list
 [ "$RC" = 0 ] && grep -q '^py-fastapi/minimal-mvp  *canary/py-fastapi-minimal-mvp$' "$OUT" && grep -q 'canary/vercel-stack$' "$OUT" \
   && pass "--list names each template and its branch" || fail "--list (rc=$RC)"
 grep -q 'rn-supabase' "$OUT" && fail "--list includes rn-supabase (it is its own repo)" || pass "rn-supabase is not a canary template"
-[ "$(wc -l < "$OUT" | tr -d ' ')" = 7 ] && pass "--list has the 7 non-repo curated templates" || fail "--list count: $(wc -l < "$OUT")"
+[ "$(wc -l < "$OUT" | tr -d ' ')" = 9 ] && pass "--list has the 9 non-repo curated templates" || fail "--list count: $(wc -l < "$OUT")"
 [ ! -s "$T/gh-calls" ] && pass "--list calls nothing" || fail "--list called gh"
 canary --only nope/x;   [ "$RC" = 2 ] && grep -q 'not a canary template: nope/x' "$OUT" && pass "--only an unknown template exits 2" || fail "--only unknown rc=$RC"
 canary --only;          [ "$RC" = 2 ] && pass "--only without a value exits 2" || fail "--only bare rc=$RC"

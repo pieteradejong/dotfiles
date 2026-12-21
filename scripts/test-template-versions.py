@@ -191,6 +191,20 @@ class Check(unittest.TestCase):
         self.assertEqual(r["hatchling"]["class"], "minor")
         self.assertEqual(r["CI matrix / Dockerfile"]["pinned"], "3.14")
 
+    def test_subfolder_manifests_are_read(self):
+        t = self.f.root / "app"
+        write(t / "backend" / "requirements.txt", "fastapi==0.165.0\n")
+        write(t / "frontend" / "package.json", json.dumps({"devDependencies": {"@types/node": "26.1.0"}}))
+        write(t / ".nvmrc", "26\n")
+        self.f.pypi("fastapi", "0.168.3")
+        self.f.npm("@types/node", "27.0.0", ["26.1.0", "26.6.12", "27.0.0"])
+        out = self.f.tmp / "out"
+        self.f.run(["app"], "--out", str(out))
+        r = self.rows(out)
+        self.assertEqual((r["fastapi"]["file"], r["fastapi"]["class"]), ("backend/requirements.txt", "major"))
+        # .nvmrc at the root still bounds @types/node found in frontend/.
+        self.assertEqual((r["@types/node"]["file"], r["@types/node"]["target"]), ("frontend/package.json", "26.6.12"))
+
     def test_unpinned_action_fails_and_summary(self):
         t = self.f.root / "bad"
         write(t / ".github" / "workflows" / "ci.yml", "jobs:\n  a:\n    runs-on: ubuntu-24.04\n"
@@ -306,6 +320,29 @@ class Apply(unittest.TestCase):
         calls = log.read_text()
         self.assertIn("install --save-exact --save-prod --no-audit --no-fund react@19.3.1", calls)
         self.assertIn("install --save-exact --save-dev --no-audit --no-fund eslint@10.14.0", calls)
+
+    def test_subfolder_manifests_backend_frontend(self):
+        # local-app layout: pip pins in backend/, npm pins in frontend/, scripts at the root.
+        t = self.f.root / "app"
+        write(t / "backend" / "requirements.txt", "alpha==1.0.0\n")
+        write(t / "frontend" / "package.json", json.dumps({"devDependencies": {"vite": "8.4.0"}}))
+        write(t / ".nvmrc", "26\n")
+        write(t / "init.sh", "#!/bin/sh\nexit 0\n", 0o755)
+        self.f.npm("vite", "8.4.4")
+        log = self.f.tmp / "npm.log"
+        write(self.f.bin / "npm", f'#!/bin/sh\necho "$(basename "$PWD") $@" >> {log}\n', 0o755)
+        write(t / "test.sh", "#!/bin/sh\nexit 0\n", 0o755)
+        p = self.f.run(["app"], "--apply")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("APPLIED all 2", p.stdout)
+        self.assertEqual((t / "backend" / "requirements.txt").read_text(), "alpha==2.0.0\n")
+        self.assertIn("frontend install --save-exact --save-dev --no-audit --no-fund vite@8.4.4", log.read_text())
+        # A failing test.sh puts the subfolder manifests back byte for byte.
+        write(t / "backend" / "requirements.txt", "alpha==1.0.0\n")
+        write(t / "test.sh", "#!/bin/sh\nexit 1\n", 0o755)
+        p = self.f.run(["app"], "--apply")
+        self.assertIn("FAILED, restored", p.stdout)
+        self.assertEqual((t / "backend" / "requirements.txt").read_text(), "alpha==1.0.0\n")
 
     def test_own_repo_keeps_manifests_reverts_strays(self):
         self.write_test_sh("echo touched >> README.md; exit 0")
