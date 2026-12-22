@@ -6,6 +6,11 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
 
 ## Verify after the next scheduled runs
 
+- [ ] Fix the daily report crash: `scripts/daily-report.py:559` (`until - fin`) raises `TypeError: can't subtract offset-naive and offset-aware datetimes`, so a backup state file's `finished` has a timezone. No report on 2026-12-05 to 11, 14 to 16 and 18 to 22. Normalise `finished` to local naive time, add a case to `scripts/test-daily-report.py`, and find which state file it is — 2026-12-22, D70
+- [ ] Unblock the deploy canary: on 2026-12-13 and 2026-12-20 the good phase was refused because `github-security-sweep.sh --check` failed, so bad and fix never ran. Run the sweep without `--check` to see what is missing, then decide on `--apply` — 2026-12-22, D103
+- [ ] Docs backup: the `notes-onedrive` target fails every night because its remote is not configured, so the job always exits 2 and a real failure would look the same. Configure the remote or drop the target — 2026-12-22, `docs/policy/backups.md`
+- [ ] Sunday jobs overlap: `git-mirror` took 4628 s, 12977 s, then 30812 s (2026-12-12, 13, 20), and on 2026-12-20 it ran alongside the audit and the deploy canary while the Mac slept part of the time. Find why it slows down, then consider spreading the start times — 2026-12-22, D112
+- [ ] Four loaded agents have no plist copy in `macos/`: `convospipeline`, `messagesbackup`, `notesarchive`, `notessync`. Check whether their own repos hold one; if not, add it there or here — 2026-12-22, D69
 - [ ] 2026-12-13, D114: after the 07:00 daily report on 2026-12-14, open the flows page's DAGs tab and check it was rebuilt: `docs_backup` shows that night's run, and the drift line still reads ✓ 11/11.
 - [ ] 2026-12-13, D114: catalog upkeep. When a backup job's steps change (a new `backup_docs.py` target, a new messages source, the restic upload going live), update its DAG in `private/registers/flows.json` § `dags` in the same session.
 - [x] 2026-12-12, D112 (Pieter): create the GitLab.com account and the private group `github-mirror2026`, with initial default branch protection *not protected*. Make a token (`api`, `write_repository`, with an expiry) and store it with `security add-generic-password -s git-mirror-gitlab -a pieteradejong -w`. Steps in `docs/maintenance.md` § GitLab backup mirror.
