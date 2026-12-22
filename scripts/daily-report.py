@@ -540,6 +540,8 @@ def backup_status(row, until):
     try:
         st = json.loads(read(row["state"]))
         fin = datetime.fromisoformat(st["finished"]).replace(microsecond=0)
+        if fin.tzinfo:  # some jobs write UTC; every other time here is naive local
+            fin = fin.astimezone().replace(tzinfo=None)
     except FileNotFoundError:
         if scheduled:
             b.update(status="missing", result="never ran (no state file yet)")

@@ -6,7 +6,8 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
 
 ## Verify after the next scheduled runs
 
-- [ ] Fix the daily report crash: `scripts/daily-report.py:559` (`until - fin`) raises `TypeError: can't subtract offset-naive and offset-aware datetimes`, so a backup state file's `finished` has a timezone. No report on 2026-12-05 to 11, 14 to 16 and 18 to 22. Normalise `finished` to local naive time, add a case to `scripts/test-daily-report.py`, and find which state file it is — 2026-12-22, D70
+- [x] Fix the daily report crash: `scripts/daily-report.py:559` (`until - fin`) raises `TypeError: can't subtract offset-naive and offset-aware datetimes`, so a backup state file's `finished` has a timezone. No report on 2026-12-05 to 11, 14 to 16 and 18 to 22. Normalise `finished` to local naive time, add a case to `scripts/test-daily-report.py`, and find which state file it is — 2026-12-22, D70. Done 2026-12-22: it was the `messages-local` state file, which writes UTC
+- [ ] After the 07:00 run on 2026-12-23, check that `~/dev/audit-reports/daily/daily-2026-12-23.md` exists and `launchd.out` has no new `TypeError` — 2026-12-22, D70
 - [ ] Unblock the deploy canary: on 2026-12-13 and 2026-12-20 the good phase was refused because `github-security-sweep.sh --check` failed, so bad and fix never ran. Run the sweep without `--check` to see what is missing, then decide on `--apply` — 2026-12-22, D103
 - [ ] Docs backup: the `notes-onedrive` target fails every night because its remote is not configured, so the job always exits 2 and a real failure would look the same. Configure the remote or drop the target — 2026-12-22, `docs/policy/backups.md`
 - [ ] Sunday jobs overlap: `git-mirror` took 4628 s, 12977 s, then 30812 s (2026-12-12, 13, 20), and on 2026-12-20 it ran alongside the audit and the deploy canary while the Mac slept part of the time. Find why it slows down, then consider spreading the start times — 2026-12-22, D112

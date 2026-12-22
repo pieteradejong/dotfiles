@@ -371,6 +371,16 @@ class DailyReport(unittest.TestCase):
         self.assertIn("backups 1 ok, 3 failed/stale", md)
         self.assertNotIn("secret-name", md + json.dumps(data))  # the log path in state is never shown
 
+    def test_backup_finished_with_a_timezone(self):
+        # The messages job writes UTC with an offset, the docs backup writes naive local time.
+        for name, fin in (("fine", "2026-11-14T08:10:00+00:00"), ("old", "2026-11-12T08:00:00Z")):
+            (self.t / "bstate" / f"{name}.json").write_text(json.dumps({"ok": True, "finished": fin}))
+        r = self.run_report("--json", env=dict(self.env, TZ="America/New_York"))
+        self.assertNotIn("Traceback", r.stderr)
+        got = {b["name"]: (b["status"], b["last_run"]) for b in json.loads(r.stdout)["backups"]}
+        self.assertEqual(got["fine"], ("ok", "2026-11-14 03:10:00"))  # shown in local time
+        self.assertEqual(got["old"], ("stale", "2026-11-12 03:00:00"))
+
     def test_missing_backup_register_is_incomplete(self):
         env = dict(self.env, BACKUP_REGISTER=str(self.t / "missing.md"))
         r = self.run_report("--json", env=env)
