@@ -14,6 +14,7 @@ Replaces the old `weekly-cleanup.md` and `mac-maintenance.md`.
 | [Latest-stable test run](#latest-stable-test-run-of-the-projects) | `scripts/latest-deps.py` | Saturdays 22:00 | `scripts/latest-deps.py --project NAME` | `--dry-run` clones nothing; read-only toward the projects, except the Expo phase, which writes a passing Expo bump into a clean checkout, uncommitted (D78); `--apply NAME` writes a passing set, uncommitted | `~/dev/audit-reports/latest-deps/latest-deps-YYYY-MM-DD.{md,tsv}` and `expo-YYYY-MM-DD.{md,tsv}` · `~/Library/Logs/latest-deps/launchd.out` · section 10 of the audit · the daily report | `./test.sh latestdeps`, `ruff` | `macos/com.pieterdejong.latestdeps.plist` | D76, D78 |
 | [Model lineup drift](#local-model-lineup) | `scripts/model-versions.py` | section 9 of each audit (check only), `--quick` included | `scripts/model-versions.py` | read-only always; never pulls | `~/dev/audit-reports/model-versions-YYYY-MM-DD.md` | `./test.sh models`, `ruff` | — | D61 |
 | [New open-weight releases](#new-open-weight-releases-hugging-face) | `scripts/hf-models.sh` | section 9 of each audit (check only), `--quick` included | `scripts/hf-models.sh` | read-only always; never downloads | `~/dev/audit-reports/hf-models-YYYY-MM-DD.md` | `./test.sh hfmodels`, `shellcheck` | — | D90 |
+| [Look-alike directories](#look-alike-directories) | `bin/dir-dupes` | section 13 of each audit, `--quick` included | `dir-dupes` | read-only always: reports, never moves or deletes | `~/dev/audit-reports/dir-dupes/dir-dupes-YYYY-MM-DD.{md,tsv}` · the `maintenance` screen (DUPLICATES) | `./test.sh bin`, `./test.sh tools` | — | D117 |
 | [CI status](#ci-status) | `scripts/ci-status.py` | section 11 of each audit, `--quick` included | `scripts/ci-status.py --only REPO` | read-only always (`gh api` GETs) | `~/dev/audit-reports/ci-status/ci-status-YYYY-MM-DD.{md,tsv}` · the daily report's `## CI` | `./test.sh cistatus`, `ruff` | — | D79 |
 | [Template canary](#template-canary) | `scripts/template-canary.sh` | by hand, after a template change | `scripts/template-canary.sh --dry-run` | `--dry-run` pushes nothing; otherwise pushes `canary/*` branches to the private canary repo only | `~/dev/audit-reports/template-canary/template-canary-YYYY-MM-DD.{md,tsv}` | `./test.sh canary` | — | D79 |
 | [Deploy canary](#deploy-canary) | `scripts/deploy-canary.sh` | Sundays 12:00 (installed 2026-11-30) | `scripts/deploy-canary.sh --dry-run` | `--dry-run` pushes nothing; otherwise `deploy --yes` pushes 3 commits to the private canary repo only | `~/dev/audit-reports/deploy-canary/deploy-canary-YYYY-MM-DD.{md,tsv}` · `~/Library/Logs/deploy-canary/launchd.out` | `./test.sh deploycanary` | `macos/com.pieterdejong.deploycanary.plist` | D102, D103 |
@@ -73,6 +74,7 @@ Read-only toward every repo. Why it is built this way: [design decisions D15](de
 | 10 | Latest stable | `latest-deps.py --summary`: reads the newest Saturday report, runs nothing; also under `--quick` | a project is `broken-by-latest`, `needs-ci`, `already-failing` or `error`, or the newest report is over 8 days old — see [Latest-stable test run](#latest-stable-test-run-of-the-projects) |
 | 11 | CI status | `ci-status.py --summary --out <report dir>/ci-status`: the newest default-branch run of each workflow in every own GitHub repo (read-only); also under `--quick` | a repo's CI is red (FAIL when the red workflow is a security, gitleaks or codeql one) or could not be read — see [CI status](#ci-status) |
 | 12 | Code scanning | over the public repos in section 3's sweep report (read-only): open CodeQL alerts and private vulnerability reports waiting for triage; also under `--quick` ([D106](design-decisions.md)) | FAIL: a repo has an open critical/high alert, or someone reported a vulnerability privately — open the linked page. WARN: medium, low or non-security alerts in total. Info: how many public repos have a CodeQL analysis |
+| 13 | Look-alike directories | `bin/dir-dupes --summary --out <report dir>/dir-dupes`: possible duplicate folders under `~/dev`, by name and git remote; also under `--quick`. Info lines only, so it never changes the FAIL/WARN counts ([D117](design-decisions.md)) | nothing to fix by a deadline: read the report (`maintenance` shows its top groups), then see [Look-alike directories](#look-alike-directories) |
 
 The report lands in `~/dev/audit-reports/` (mode 600, never inside a git repo) with the
 dotaudit and sweep reports from the same run beside it. A notification shows counts only:
@@ -87,6 +89,36 @@ the same finding on a new day is "unchanged"; only bullets under a numbered sect
 report's own delta list is never compared. The first report in a directory says there is nothing
 to compare against. Acceptance of a known finding lives in the private findings register, not in
 the script: the exit code and the counts stay honest.
+
+### Look-alike directories
+
+Section 13 runs [`bin/dir-dupes`](../bin/dir-dupes), which reads directory names under `~/dev`,
+`~/dev/projects` and `~/dev/projects/scratch` and groups the ones that look alike. It is housekeeping,
+not security, so every line it adds to the audit is info and the FAIL/WARN counts never move. Its
+report goes to `~/dev/audit-reports/dir-dupes/dir-dupes-YYYY-MM-DD.md` (mode 600), with a `.tsv`
+beside it that the `maintenance` screen reads: its DUPLICATES section shows the counts, the top three
+groups and the report path, and a ⚠ line when the newest report is over 8 days old.
+
+- **Strong**: the same name apart from case, `-`, `_` and a final `s`; the same letters in another
+  order (8 or more); two folders whose git origin is the same repository.
+- **Weak**: one letter apart (two from 10 letters on), or one name inside the other (5 letters or more).
+- **Worktrees**: two checkouts of one repository where one is a git worktree. Listed, not counted as
+  duplicates.
+- **Empty folders**: listed.
+
+A matching name is a lead, not proof. Each folder in a group comes with its size, last commit and git
+remote. Duplicates whose names differ (a project renamed when merged into another) are not found.
+
+```zsh
+dir-dupes                 # the report, now
+dir-dupes --all           # also the pairs reviewed as not duplicates
+```
+
+To act on a group: compare the folders (remote, README, `diff -rq`). If they are not duplicates, add
+the pair to `private/audit/dir-dupes-ignore.tsv` with what you checked, and it stops showing. If one
+is redundant, it goes to the Trash by hand, one folder at a time; the script never moves or deletes
+anything. Skip-listed repos (`private/audit/skiplist.conf`, `skip:`) get no git command. Why:
+[D117](design-decisions.md).
 
 ### Template dependency drift
 

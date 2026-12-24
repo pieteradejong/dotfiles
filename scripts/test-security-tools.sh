@@ -418,6 +418,16 @@ exit 1
 EOF2
 chmod +x "$A/bin/ci-status"
 export CI_STATUS="$A/bin/ci-status"
+# Stub bin/dir-dupes: section 13 asks for --summary --out <dir>; INFO lines only. Logs its args.
+cat > "$A/bin/dir-dupes" <<EOF2
+#!/bin/bash
+echo "\$*" >> "$A/dir-dupes.calls"
+[ "\$1" = --summary ] && [ "\$2" = --out ] || exit 9
+printf 'INFO\tlook-alike directories: 1 strong and 2 weak group(s), 0 empty folder(s), 0 worktree group(s) — report\n'
+printf 'INFO\tpossible duplicate: projects/a · projects/A_\n'
+EOF2
+chmod +x "$A/bin/dir-dupes"
+export DIR_DUPES="$A/bin/dir-dupes"
 printf 'recovery\n' > "$A/dev/github-recovery-codes.txt"
 git init -q "$A/dev/projects/app"
 printf 'x\n' > "$A/dev/projects/app/deploy.key"
@@ -484,6 +494,12 @@ grep -q '^- \*\*FAIL\*\* CI red: leaky — security' "$report" 2>/dev/null && pa
 grep -q '^- \*\*WARN\*\* CI red: webapp — CI' "$report" 2>/dev/null && pass "another red repo is a WARN" || fail "CI red WARN missing"
 grep -q '^- CI: 2 red · 5 green (of 7 own repos)$' "$report" 2>/dev/null && pass "CI counts are info" || fail "CI counts missing"
 grep -q '^## 12. Code scanning and private vulnerability reports$' "$report" 2>/dev/null && pass "report has the code-scanning section, under --quick too" || fail "section 12 missing"
+grep -q '^## 13. Look-alike directories$' "$report" 2>/dev/null \
+  && grep -q '^- look-alike directories: 1 strong and 2 weak group(s)' "$report" && grep -q '^- possible duplicate: projects/a · projects/A_$' "$report" \
+  && grep -qx -- "--summary --out $A/out/dir-dupes" "$A/dir-dupes.calls" \
+  && ! sed -n '/^## 13\./,/^## /p' "$report" | grep -qE '\*\*(FAIL|WARN)\*\*' \
+  && pass "section 13 runs dir-dupes --summary --out <report dir>/dir-dupes, as info only (never FAIL/WARN)" \
+  || fail "section 13: $(sed -n '/^## 13\./,/^## /p' "$report" | tr '\n' '|') calls: $(cat "$A/dir-dupes.calls" 2>/dev/null)"
 grep -q '^- \*\*FAIL\*\* pieteradejong/pubrepo: 1 open critical/high code-scanning alert(s)' "$report" 2>/dev/null \
   && pass "an open high code-scanning alert is a FAIL" || fail "code-scanning FAIL missing"
 grep -q '^- \*\*WARN\*\* 2 open medium/low/non-security code-scanning alert(s) across 1 repo(s)' "$report" 2>/dev/null \

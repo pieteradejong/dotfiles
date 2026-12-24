@@ -4860,3 +4860,33 @@ template-local-app 50712254889, template-static-site 50712566337. Each new templ
 in the repo and in a fresh scaffold copied without `.git`. `gh repo view
 pieteradejong/template-node-express-production --json isArchived` → `true`. Not run: `template-canary.sh`
 on the three new templates (each one's own CI already ran on GitHub's runners).
+
+## D117 — Look-alike directories: a weekly read-only report, shown on the maintenance screen · 2026-12-23
+
+**Problem.** Pieter asked to scan directory names under `~/dev` for possible duplicates, and to make it a
+maintenance script. `~/dev/TODO.md` already listed look-alike folders by hand, and the list went out of date
+within weeks: folders get merged, renamed and copied into `scratch/`.
+
+**Decision.** `bin/dir-dupes` groups look-alike names (strong: same name after normalising, same letters,
+same git remote; weak: near names and one name inside another), lists worktrees and empty folders apart,
+and gives each folder its size, last commit and remote as evidence. It is read-only and never acts. Pieter
+chose on 2026-12-23: weekly, no action, and the report shown on the `maintenance` screen. It runs as section 13
+of the Sunday security audit with info lines only, writes a dated `.md` and `.tsv` under
+`~/dev/audit-reports/dir-dupes/`, and `maintenance` reads the newest `.tsv` (DUPLICATES), never rescanning.
+Strong and weak pairs are grouped separately, so one short name inside many others never chains them into a
+strong group. Reviewed pairs that are not duplicates go in a private ignore file.
+
+**Rejected.**
+- *Its own launchd job.* A new plist and a new launchd register row, for a scan of about 5 seconds; the audit is
+  already scheduled weekly, read-only, and reported as overdue by `maintenance-status` when it does not run.
+- *WARN lines in the audit.* Look-alike folders are housekeeping. Counting them would move the audit's FAIL/WARN
+  numbers and its "new findings" delta, which are about security.
+- *Rescanning from `maintenance`.* That screen takes about 2 seconds; measuring sizes for the groups takes longer.
+- *A `maintenance-status` line for a stale report.* It would repeat the audit-overdue line that is already there.
+- *Matching on contents (hashes) too.* Far slower over 180 folders with media and virtualenvs, and folders that
+  were merged by hand rarely match byte for byte. Names plus the git remote catch the cases on record.
+
+**Verified:** `./test.sh bin` and `./test.sh tools` pass, with invented fixtures: each match type, the ignore
+file, worktrees, a name with a space, skip-listed repos getting no git call, `--out` files at mode 600, the tree
+unchanged after a run, and the DUPLICATES section fresh, stale and missing. A real run over `~/dev` on
+2026-12-23 took about 5 seconds.

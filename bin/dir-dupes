@@ -1,0 +1,325 @@
+#!/usr/bin/env bash
+#
+# dir-dupes — look-alike directory names under ~/dev: possible duplicates,
+# worktrees and empty folders. Read-only: it reports, it never acts.
+#
+# Usage: dir-dupes [--out DIR] [--summary] [--all]
+#
+#   (no args)    scan and print the report (markdown) to stdout.
+#   --out DIR    also write DIR/dir-dupes-YYYY-MM-DD.md and .tsv (mode 600).
+#                The weekly security audit runs `--summary --out
+#                ~/dev/audit-reports/dir-dupes` (section 13), and `maintenance`
+#                shows the newest .tsv in its DUPLICATES section.
+#   --summary    print audit lines instead of the report: LEVEL<TAB>text,
+#                INFO only (a look-alike folder is housekeeping, not a finding).
+#   --all        also list the pairs the ignore file marks as not duplicates.
+#
+# What is scanned: the folders directly under ~/dev, ~/dev/projects and
+# ~/dev/projects/scratch. Left out: names starting with . or _, the scan roots
+# themselves, templates/ (its variants look alike on purpose), audit-reports,
+# node_modules, __pycache__ and virtualenvs.
+#
+# How names are matched (each pair is a group's evidence; pairs that share a
+# folder join one group):
+#   strong  same-name     equal after lower-casing and dropping every
+#                         character but a-z0-9 and a final "s" (star-wars,
+#                         starwars, Star_Wars)
+#           same-letters  the same letters in another order, 8 or more
+#                         (testfilter, filtertest)
+#           same-remote   two folders whose git origin is the same repository
+#   weak    near-name     1 letter apart (2 from 10 letters on), 6 or more
+#           contains      one name inside the other, the shorter 5 or more
+# Strong and weak pairs are grouped separately, so one short name never chains
+# unrelated folders into a strong group. Checkouts of one repository where one
+# is a git worktree are listed as worktrees, not duplicates. Each folder in a group gets its size, last commit
+# and git remote as evidence; deciding is the reader's job.
+#
+# Ignore file (private, TSV): <dir-a> TAB <dir-b> TAB <why>, paths relative to
+# ~/dev, either order. A reviewed pair that is not a duplicate goes there and
+# stops showing (`--all` shows it again).
+#
+# Read-only: no rm, mv or rename, and only read-only git commands (config,
+# log), never in a skip-listed repo. Nothing leaves the Mac. Exit 0 always
+# (it is a report), 2 bad usage. bash 3.2 compatible.
+#
+# Env:  DEV_ROOT          default: ~/dev
+#       DIR_DUPES_IGNORE  default: private/audit/dir-dupes-ignore.tsv in this repo
+#       SKIPLIST_FILE     default: private/audit/skiplist.conf (skip: rows get no git)
+#       NO_COLOR, FORCE_COLOR
+
+# The report is markdown: backticks in single quotes are code spans, not expansions.
+# shellcheck disable=SC2016
+
+set -u
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+
+OUT=""; SUMMARY=0; ALL=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out)     [ -n "${2:-}" ] || { echo "dir-dupes: --out needs a directory" >&2; exit 2; }; OUT="$2"; shift 2 ;;
+    --summary) SUMMARY=1; shift ;;
+    --all)     ALL=1; shift ;;
+    -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    *) echo "usage: dir-dupes [--out DIR] [--summary] [--all]" >&2; exit 2 ;;
+  esac
+done
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DOTFILES_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+DEV_ROOT="${DEV_ROOT:-$HOME/dev}"
+DEV_ROOT="${DEV_ROOT%/}"
+IGNORE_FILE="${DIR_DUPES_IGNORE:-$DOTFILES_DIR/private/audit/dir-dupes-ignore.tsv}"
+SKIPLIST_FILE="${SKIPLIST_FILE:-$DOTFILES_DIR/private/audit/skiplist.conf}"
+STAMP="$(date +%Y-%m-%d)"
+TAB="$(printf '\t')"
+# shellcheck disable=SC2088 # a literal ~ for display, not a path to expand
+tilde() { case "$1" in "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;; *) printf '%s' "$1" ;; esac; }
+
+if [ -n "${NO_COLOR:-}" ]; then COLOR=0
+elif [ -n "${FORCE_COLOR:-}" ] || [ -t 1 ]; then COLOR=1
+else COLOR=0
+fi
+
+[ -d "$DEV_ROOT" ] || { echo "dir-dupes: no such directory: $DEV_ROOT" >&2; exit 2; }
+if [ -n "$OUT" ]; then
+  mkdir -p "$OUT" 2>/dev/null || { echo "dir-dupes: cannot create $OUT" >&2; exit 2; }
+  if git --no-optional-locks -C "$OUT" rev-parse --git-dir >/dev/null 2>&1; then
+    echo "dir-dupes: refusing to write a report into a git repo: $OUT" >&2; exit 2
+  fi
+fi
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+# Progress on stderr, only on a terminal: [n/N] and the step (D93).
+progress() { [ -t 2 ] && printf '\r\033[K… %s' "$*" >&2; return 0; }
+progress_done() { [ -t 2 ] && printf '\r\033[K' >&2; return 0; }
+
+skipped_names() { [ -f "$SKIPLIST_FILE" ] && grep -E '^skip:' "$SKIPLIST_FILE" | cut -d: -f2; return 0; }
+skipped_names > "$WORK/skip"
+
+# --- 1. collect: rel <TAB> name <TAB> empty <TAB> remote <TAB> worktree <TAB> last commit ----
+collect() {
+  local root d name rel empty remote wt last
+  for root in "$DEV_ROOT" "$DEV_ROOT/projects" "$DEV_ROOT/projects/scratch"; do
+    [ -d "$root" ] || continue
+    for d in "$root"/*/; do
+      [ -d "$d" ] || continue
+      d="${d%/}"; name="${d##*/}"
+      case "$name" in
+        .*|_*|node_modules|venv|audit-reports|templates) continue ;;
+        *"$TAB"*) continue ;;
+      esac
+      [ "$d" = "$DEV_ROOT/projects" ] && continue
+      [ "$d" = "$DEV_ROOT/projects/scratch" ] && continue
+      [ -L "$d" ] && continue
+      rel="${d#"$DEV_ROOT"/}"
+      empty=no; [ -z "$(ls -A "$d" 2>/dev/null)" ] && empty=yes
+      remote=-; wt=no; last=-
+      if [ -e "$d/.git" ]; then
+        if grep -qxF "$name" "$WORK/skip"; then
+          remote=skipped
+        else
+          [ -f "$d/.git" ] && wt=yes
+          remote="$(git --no-optional-locks -C "$d" config --get remote.origin.url 2>/dev/null \
+            | sed -E 's#^[a-z+]+://[^/]+/##; s#^[^@/]+@[^:]+:##; s#\.git$##; s#/+$##')"
+          [ -n "$remote" ] || remote=local
+          last="$(git --no-optional-locks -C "$d" log -1 --format=%cs 2>/dev/null)"
+          [ -n "$last" ] || last=-
+        fi
+      fi
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$rel" "$name" "$empty" "$remote" "$wt" "$last"
+    done
+  done
+}
+progress "scanning directory names under $DEV_ROOT"
+collect > "$WORK/dirs"
+N_DIRS="$(wc -l < "$WORK/dirs" | tr -d ' ')"
+
+# --- 2. pairs: a <TAB> b <TAB> kind <TAB> strength ---------------------------------------
+progress "comparing $N_DIRS names"
+awk -F'\t' '
+  function key(s,   k) {
+    k = tolower(s); gsub(/[^a-z0-9]/, "", k)
+    if (length(k) > 3 && substr(k, length(k)) == "s") k = substr(k, 1, length(k) - 1)
+    return k
+  }
+  function letters(s,   n, i, j, c, a, out) {
+    n = length(s); for (i = 1; i <= n; i++) a[i] = substr(s, i, 1)
+    for (i = 2; i <= n; i++) { c = a[i]; for (j = i - 1; j >= 1 && a[j] > c; j--) a[j + 1] = a[j]; a[j + 1] = c }
+    out = ""; for (i = 1; i <= n; i++) out = out a[i]
+    return out
+  }
+  function lev(s, t, limit,   m, n, i, j, c, prev, cur, best) {
+    m = length(s); n = length(t)
+    for (j = 0; j <= n; j++) prev[j] = j
+    for (i = 1; i <= m; i++) {
+      cur[0] = i; best = i
+      for (j = 1; j <= n; j++) {
+        c = (substr(s, i, 1) == substr(t, j, 1)) ? 0 : 1
+        cur[j] = prev[j - 1] + c
+        if (prev[j] + 1 < cur[j]) cur[j] = prev[j] + 1
+        if (cur[j - 1] + 1 < cur[j]) cur[j] = cur[j - 1] + 1
+        if (cur[j] < best) best = cur[j]
+      }
+      if (best > limit) return limit + 1
+      for (j = 0; j <= n; j++) prev[j] = cur[j]
+    }
+    return prev[n]
+  }
+  { n++; rel[n] = $1; k[n] = key($2); remote[n] = $4; wt[n] = $5; L[n] = (length(k[n]) >= 8) ? letters(k[n]) : "" }
+  END {
+    for (i = 1; i < n; i++) for (j = i + 1; j <= n; j++) {
+      a = k[i]; b = k[j]; kind = ""
+      ri = remote[i]; rj = remote[j]
+      if (ri != "-" && ri != "local" && ri != "skipped" && tolower(ri) == tolower(rj)) {
+        kind = (wt[i] == "yes" || wt[j] == "yes") ? "worktree" : "same-remote"
+      } else if (a == b && a != "") kind = "same-name"
+      else if (L[i] != "" && L[i] == L[j]) kind = "same-letters"
+      else {
+        la = length(a); lb = length(b); short = (la < lb) ? la : lb
+        if (short >= 5 && (index(a, b) || index(b, a))) kind = "contains"
+        else if (short >= 6 && (la - lb <= 2 && lb - la <= 2)) {
+          limit = (short >= 10) ? 2 : 1
+          if (lev(a, b, limit) <= limit) kind = "near-name"
+        }
+      }
+      if (kind == "") continue
+      st = (kind == "worktree") ? "worktree" : (kind == "same-name" || kind == "same-letters" || kind == "same-remote") ? "strong" : "weak"
+      print rel[i] "\t" rel[j] "\t" kind "\t" st
+    }
+  }' "$WORK/dirs" > "$WORK/pairs"
+
+# --- 3. the ignore file: reviewed pairs that are not duplicates ---------------------------
+: > "$WORK/ignore"
+if [ -f "$IGNORE_FILE" ]; then
+  grep -vE '^[[:space:]]*(#|$)' "$IGNORE_FILE" | awk -F'\t' 'NF >= 2 { print $1 "\t" $2 "\t" $3; print $2 "\t" $1 "\t" $3 }' > "$WORK/ignore"
+fi
+awk -F'\t' 'FILENAME == ARGV[1] { ig[$1 "\t" $2] = 1; next } !(($1 "\t" $2) in ig)' "$WORK/ignore" "$WORK/pairs" > "$WORK/kept"
+awk -F'\t' 'FILENAME == ARGV[1] { ig[$1 "\t" $2] = $3; next } (($1 "\t" $2) in ig) { print $1 "\t" $2 "\t" $3 "\t" ig[$1 "\t" $2] }' "$WORK/ignore" "$WORK/pairs" > "$WORK/ignored"
+
+# --- 4. groups: pairs of one strength that share a folder join one group ------------------
+# Strong, weak and worktree pairs are grouped separately, so a short name that is "inside"
+# many others (a weak link) never chains unrelated folders into a strong group. A weak pair
+# whose two folders are already one strong group adds nothing and is dropped.
+# Output: strength <TAB> members (" · ") <TAB> why ("a ↔ b: kind; …"), strong first, then by group size.
+awk -F'\t' '
+  function find(x) { while (parent[x] != x) x = parent[x]; return x }
+  function join(s, a, b,   ka, kb, ra, rb) {
+    ka = s SUBSEP a; kb = s SUBSEP b
+    if (!(ka in parent)) { parent[ka] = ka; order[++n] = ka }
+    if (!(kb in parent)) { parent[kb] = kb; order[++n] = kb }
+    ra = find(ka); rb = find(kb); if (ra != rb) parent[rb] = ra
+  }
+  { p++; pa[p] = $1; pb[p] = $2; pk[p] = $3; ps[p] = $4; if ($4 == "strong") join("strong", $1, $2) }
+  END {
+    for (i = 1; i <= p; i++) {
+      if (ps[i] == "strong") continue
+      sa = "strong" SUBSEP pa[i]; sb = "strong" SUBSEP pb[i]
+      if (ps[i] == "weak" && (sa in parent) && (sb in parent) && find(sa) == find(sb)) { drop[i] = 1; continue }
+      join(ps[i], pa[i], pb[i])
+    }
+    for (i = 1; i <= n; i++) {
+      r = find(order[i]); split(order[i], part, SUBSEP)
+      members[r] = (r in members) ? members[r] " · " part[2] : part[2]; cnt[r]++; cls[r] = part[1]
+    }
+    for (i = 1; i <= p; i++) {
+      if (i in drop) continue
+      r = find(ps[i] SUBSEP pa[i])
+      w = (ps[i] == "worktree") ? "same repository, at least one is a git worktree" : pa[i] " ↔ " pb[i] ": " pk[i]
+      if (ps[i] == "worktree") why[r] = w; else why[r] = (r in why) ? why[r] "; " w : w
+    }
+    for (r in members) {  # members in byte order, so a group reads the same every week
+      k = split(members[r], m, / · /)
+      for (a = 2; a <= k; a++) { v = m[a]; for (b = a - 1; b >= 1 && m[b] > v; b--) m[b + 1] = m[b]; m[b + 1] = v }
+      out = m[1]; for (a = 2; a <= k; a++) out = out " · " m[a]
+      printf "%s\t%d\t%s\t%s\n", cls[r], cnt[r], out, why[r]
+    }
+  }' "$WORK/kept" | sort -t"$TAB" -k1,1 -k2,2nr -k3,3 | cut -f1,3,4 > "$WORK/all-groups"
+grep -E "^(strong|weak)$TAB" "$WORK/all-groups" > "$WORK/groups"
+grep -E "^worktree$TAB" "$WORK/all-groups" > "$WORK/worktrees"
+awk -F'\t' '$3 == "yes" { print "empty\t" $1 "\tno files" }' "$WORK/dirs" > "$WORK/empty"
+
+N_STRONG="$(grep -c '^strong' "$WORK/groups")"
+N_WEAK="$(grep -c '^weak' "$WORK/groups")"
+N_EMPTY="$(wc -l < "$WORK/empty" | tr -d ' ')"
+N_WT="$(wc -l < "$WORK/worktrees" | tr -d ' ')"
+N_IGN="$(wc -l < "$WORK/ignored" | tr -d ' ')"
+
+# --- 5. evidence: size, last commit, remote of every folder in a group ---------------------
+cut -f2 "$WORK/groups" | awk '{ n = split($0, m, / · /); for (i = 1; i <= n; i++) print m[i] }' | sort -u > "$WORK/members"
+N_MEM="$(wc -l < "$WORK/members" | tr -d ' ')"
+i=0
+: > "$WORK/evidence"
+while IFS= read -r rel; do
+  i=$((i + 1)); progress "[$i/$N_MEM] measuring $rel"
+  kb="$(du -sk "$DEV_ROOT/$rel" 2>/dev/null | cut -f1)"
+  printf '%s\t%s\n' "$rel" "${kb:-0}" >> "$WORK/evidence"
+done < "$WORK/members"
+progress_done
+
+human_kb() { awk -v k="$1" 'BEGIN { if (k >= 1048576) printf "%.1f GB", k / 1048576; else if (k >= 1024) printf "%.0f MB", k / 1024; else printf "%d KB", k }'; }
+git_cell() { # remote worktree last → "owner/repo · 2026-12-11", "no git", "local repo · …", "not read (skip list)"
+  case "$1" in
+    -) echo "no git" ;;
+    skipped) echo "not read (skip list)" ;;
+    local) echo "git, no remote · $3" ;;
+    *) if [ "$2" = yes ]; then echo "$1 (worktree) · $3"; else echo "$1 · $3"; fi ;;
+  esac
+}
+
+# --- 6. the report --------------------------------------------------------------------------
+report() {
+  local n=0 strength members why rel name empty remote wt last kb a b kind reason
+  printf '# Look-alike directories — %s\n\n' "$STAMP"
+  printf '**%d strong · %d weak · %d empty** · %d worktree group(s) · %d ignored pair(s) · %d directories scanned under `%s` · generated %s by `dotfiles/bin/dir-dupes`\n\n' \
+    "$N_STRONG" "$N_WEAK" "$N_EMPTY" "$N_WT" "$N_IGN" "$N_DIRS" "$(tilde "$DEV_ROOT")" "$(date '+%Y-%m-%d %H:%M')"
+  printf 'A list to read, not a to-do: nothing here was moved or deleted. A pair that is not a duplicate goes in the ignore file (`dir-dupes --help`). Cleanup is one folder at a time, to the Trash, with Pieter'"'"'s OK.\n'
+  for strength in strong weak; do
+    if [ "$strength" = strong ]; then printf '\n## Strong: same name, same letters or same repository\n'; else printf '\n## Weak: similar names\n'; fi
+    grep -q "^$strength$TAB" "$WORK/groups" || { printf '\nNone.\n'; continue; }
+    while IFS="$TAB" read -r _ members why; do
+      n=$((n + 1))
+      printf '\n### %d. %s\n\n- why: %s\n\n| Directory | Size | Git | Empty |\n|---|---|---|---|\n' "$n" "$members" "$why"
+      printf '%s\n' "$members" | awk '{ k = split($0, m, / · /); for (i = 1; i <= k; i++) print m[i] }' | while IFS= read -r rel; do
+        IFS="$TAB" read -r _ name empty remote wt last <<EOF
+$(awk -F'\t' -v r="$rel" '$1 == r' "$WORK/dirs")
+EOF
+        kb="$(awk -F'\t' -v r="$rel" '$1 == r { print $2 }' "$WORK/evidence")"
+        printf '| `%s` | %s | %s | %s |\n' "$rel" "$(human_kb "${kb:-0}")" "$(git_cell "$remote" "$wt" "$last")" "$empty"
+      done
+    done < <(grep "^$strength$TAB" "$WORK/groups")
+  done
+  printf '\n## Worktrees: one repository, more than one checkout (not copies)\n\n'
+  if [ -s "$WORK/worktrees" ]; then cut -f2 "$WORK/worktrees" | sed 's/^/- /'; else printf 'None.\n'; fi
+  printf '\n## Empty directories\n\n'
+  if [ -s "$WORK/empty" ]; then cut -f2 "$WORK/empty" | sed 's/^/- `/; s/$/`/'; else printf 'None.\n'; fi
+  printf '\n## Ignored pairs\n\n'
+  if [ "$N_IGN" -eq 0 ]; then printf 'None.\n'
+  elif [ "$ALL" = 1 ]; then
+    while IFS="$TAB" read -r a b kind reason; do printf -- '- `%s` ↔ `%s` (%s): %s\n' "$a" "$b" "$kind" "${reason:-no reason given}"; done < "$WORK/ignored"
+  else printf '%d pair(s) reviewed as not duplicates; `dir-dupes --all` lists them.\n' "$N_IGN"
+  fi
+}
+
+report > "$WORK/report.md"
+
+if [ -n "$OUT" ]; then
+  # Write to a temp file in the target dir, then rename, so a reader never sees half a file.
+  cp "$WORK/report.md" "$OUT/.dir-dupes-$STAMP.md.tmp" && chmod 600 "$OUT/.dir-dupes-$STAMP.md.tmp" \
+    && mv -f "$OUT/.dir-dupes-$STAMP.md.tmp" "$OUT/dir-dupes-$STAMP.md"
+  cat "$WORK/groups" "$WORK/worktrees" "$WORK/empty" > "$OUT/.dir-dupes-$STAMP.tsv.tmp" && chmod 600 "$OUT/.dir-dupes-$STAMP.tsv.tmp" \
+    && mv -f "$OUT/.dir-dupes-$STAMP.tsv.tmp" "$OUT/dir-dupes-$STAMP.tsv"
+fi
+
+if [ "$SUMMARY" = 1 ]; then
+  where="dir-dupes report"; [ -n "$OUT" ] && where="\`$(tilde "$OUT")/dir-dupes-$STAMP.md\`"
+  printf 'INFO\tlook-alike directories: %d strong and %d weak group(s), %d empty folder(s), %d worktree group(s) — %s\n' \
+    "$N_STRONG" "$N_WEAK" "$N_EMPTY" "$N_WT" "$where"
+  while IFS="$TAB" read -r _ members _; do printf 'INFO\tpossible duplicate: %s\n' "$members"; done < <(grep "^strong$TAB" "$WORK/groups")
+elif [ "$COLOR" = 1 ]; then
+  sed -E $'s/^(#+ .*)$/\033[1;36m\\1\033[0m/' "$WORK/report.md"
+else
+  cat "$WORK/report.md"
+fi
+exit 0

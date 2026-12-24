@@ -9,7 +9,9 @@
 #               and load, CPU use with the five busiest processes, memory
 #               (bin/mem-report), loaded Ollama models (llm-unload-idle.sh
 #               --dry-run, which unloads nothing), free disk, thermal state,
-#               and the scheduled jobs' one-line verdict (bin/maintenance-status).
+#               look-alike folders (DUPLICATES: the newest weekly bin/dir-dupes
+#               report, read, never rerun), and the scheduled jobs' one-line
+#               verdict (bin/maintenance-status).
 #               About 2 s.
 #   --disk      also the ten largest folders in the home folder (du; slow,
 #               minutes — the view prints a heartbeat meanwhile).
@@ -36,11 +38,14 @@
 # anywhere. Processes are shown by executable or app name only, never
 # arguments; no network, user or serial details are read. Of maintenance-status
 # only the summary line is shown, since its finding lines name files and repos.
+# DUPLICATES does name folders under ~/dev (the top three groups): they are this
+# Mac's own project folders, and the report it reads stays on the Mac (mode 600).
 #
 # Env:  MAINT_PRETTY      1 or 0: force the drawn view on or off
 #       MEM_REPORT_BIN    the RAM section (default: ./mem-report)
 #       STATUS_BIN        the scheduled-job verdict (default: ./maintenance-status)
 #       LLM_UNLOAD_BIN    the model lister (default: ../scripts/llm-unload-idle.sh)
+#       DIR_DUPES_DIR     the weekly dir-dupes reports (default: ~/dev/audit-reports/dir-dupes)
 #
 # Exit: 0 always (it is a report), 2 bad usage.
 
@@ -72,6 +77,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MEM_REPORT_BIN="${MEM_REPORT_BIN:-$SCRIPT_DIR/mem-report}"
 STATUS_BIN="${STATUS_BIN:-$SCRIPT_DIR/maintenance-status}"
 LLM_UNLOAD_BIN="${LLM_UNLOAD_BIN:-$SCRIPT_DIR/../scripts/llm-unload-idle.sh}"
+DIR_DUPES_DIR="${DIR_DUPES_DIR:-$HOME/dev/audit-reports/dir-dupes}"
+DUPES_MAX_AGE_DAYS=8 # the audit runs weekly; older than this, it did not run
 
 # Terminal view (D93), decided before the pipe hides the terminal.
 PRETTY_BIN="${MAINT_PRETTY_BIN:-$SCRIPT_DIR/maint-pretty}"
@@ -117,6 +124,12 @@ measure() {
     [ -z "$(docker ps -q 2>/dev/null)" ] && COLIMA_IDLE=true
   fi
   STATUS_OUT=""; [ -x "$STATUS_BIN" ] && STATUS_OUT="$(NO_COLOR=1 "$STATUS_BIN" 2>/dev/null)"
+  # The newest weekly dir-dupes table: strength <TAB> members <TAB> why. Read, never rerun.
+  DUPES_TSV=""; DUPES_OLD=false
+  if [ -d "$DIR_DUPES_DIR" ]; then
+    DUPES_TSV="$(find "$DIR_DUPES_DIR" -maxdepth 1 -name 'dir-dupes-[0-9]*.tsv' 2>/dev/null | sort | tail -1)"
+    [ -n "$DUPES_TSV" ] && [ -n "$(find "$DUPES_TSV" -mtime +"$DUPES_MAX_AGE_DAYS" 2>/dev/null)" ] && DUPES_OLD=true
+  fi
 }
 
 # "25Gi", "1.2Ti", "900Mi" (df -h) → whole GB; empty if not a size.
@@ -332,6 +345,22 @@ elif ! printf '%s\n' "$THERM" | grep -qv 'No .* has been recorded'; then
   echo "Thermal: normal"
 else
   printf '%s\n' "$THERM" | grep -v 'No .* has been recorded' | head -3 | sed 's/^/Thermal: /'
+fi
+
+echo "--- DUPLICATES ---"
+if [ -z "$DUPES_TSV" ]; then
+  echo "dir-dupes report not found, skipped (the weekly audit writes it; dir-dupes runs it now)"
+else
+  d="$(basename "$DUPES_TSV" .tsv | sed 's/^dir-dupes-//')"
+  awk -F '\t' -v d="$d" '
+    { n[$1]++ }
+    END { printf "Look-alike folders (%s): %d strong, %d weak group(s), %d empty folder(s)\n", d, n["strong"], n["weak"], n["empty"] }' "$DUPES_TSV"
+  $DUPES_OLD && echo "  ⚠ the report is over $DUPES_MAX_AGE_DAYS days old — the weekly audit did not run; dir-dupes gives a fresh one"
+  awk -F '\t' '$1 == "strong" || $1 == "weak"' "$DUPES_TSV" | head -3 | awk -F '\t' '{ printf "  %-6s  %s\n", $1, $2 }'
+  dupes_md="${DUPES_TSV%.tsv}.md"
+  # shellcheck disable=SC2088 # a literal ~ for display
+  case "$dupes_md" in "$HOME"/*) dupes_md="~/${dupes_md#"$HOME"/}" ;; esac
+  echo "  full report: $dupes_md"
 fi
 
 echo "--- SCHEDULED JOBS ---"

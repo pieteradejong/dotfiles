@@ -1669,8 +1669,13 @@ S
 printf '#!/bin/sh\necho "Maintenance: cleanup 1d ago, Self-check OK · ⚠ audit 0d ago: 3 FAIL"\necho "  ✗ secret file: /fake/home/private-key.pem"\n' > "$MTD/status"
 printf '#!/bin/sh\necho "${STUB_LLM:-LLM: no model loaded}"\n' > "$MTD/llm"
 chmod +x "$MTD/stub/"* "$MTD/mem" "$MTD/status" "$MTD/llm"
+# A fresh weekly dir-dupes table, so DUPLICATES is a ✓ step; an older one that must not be shown.
+mkdir -p "$MTD/dupes"
+printf 'strong\tprojects/alpha · projects/Alpha_\twhy\nweak\tprojects/beta · projects/beta-two\twhy\nweak\tprojects/c1 · projects/c12\twhy\nweak\tprojects/d1 · projects/d12\twhy\nempty\tprojects/nothing\tno files\nworktree\ttool · tool-wt\twhy\n' \
+  > "$MTD/dupes/dir-dupes-2030-01-06.tsv"
+printf 'strong\tprojects/old · projects/older\twhy\n' > "$MTD/dupes/dir-dupes-2030-01-01.tsv"
 mt() { HOME="$MTD/home" PATH="$MTD/stub:/usr/bin:/bin" MEM_REPORT_BIN="$MTD/mem" STATUS_BIN="$MTD/status" \
-  LLM_UNLOAD_BIN="$MTD/llm" MAINT_PRETTY_DF_KB="1000 250" "$MT" "$@" > "$OUT" 2>&1; }
+  LLM_UNLOAD_BIN="$MTD/llm" DIR_DUPES_DIR="${MT_DUPES:-$MTD/dupes}" MAINT_PRETTY_DF_KB="1000 250" "$MT" "$@" > "$OUT" 2>&1; }
 
 mt; rc=$?
 [ "$rc" = 0 ] && ! grep -q "$ESC" "$OUT" && ! grep -q '▶' "$OUT" \
@@ -1688,7 +1693,7 @@ grep -q "^▶ \[1/$n_mt\] DO NOW" "$OUT" && grep -q "^▶ \[2/$n_mt\] UPTIME & L
   && grep -q '^  Load        ✓ 2.00  ████░░░░░░░░░░░░░░░░  20% of the cores$' "$OUT" \
   && grep -q '^  CPU         ✓ 15%  ███░░░░░░░░░░░░░░░░░  (user 10%, sys 5%)$' "$OUT" \
   && grep -q '^  Thermal     ✓ normal$' "$OUT" && grep -q '^     80.0%  ████████████████████  Fake App$' "$OUT" \
-  && grep -qE '^  ⚠ SCHEDULED JOBS ' "$OUT" && grep -qE '^  ✓ 6 +⚠ 2 +▷ 0 +✗ 0 · ' "$OUT" && ! grep -q "$ESC" "$OUT" \
+  && grep -qE '^  ⚠ SCHEDULED JOBS ' "$OUT" && grep -qE '^  ✓ 7 +⚠ 2 +▷ 0 +✗ 0 · ' "$OUT" && ! grep -q "$ESC" "$OUT" \
   && pass "drawn: [1/$n_mt]…[$n_mt/$n_mt], load/CPU/thermal bars with ✓, a ⚠ job line and a ⚠ DO NOW line mark their steps ⚠" \
   || fail "drawn report: $(grep -E '^▶|Load|CPU|Thermal|✓ [0-9]' "$OUT" | tr '\n' '|')"
 STUB_LOAD="15.00 9.00 8.00" STUB_IDLE="25.00" STUB_THERM="CPU_Speed_Limit = 60" MAINT_PRETTY=1 NO_COLOR=1 mt
@@ -1706,6 +1711,22 @@ grep -q '^  ▷ mem-report not found, skipped$' "$OUT" && grep -qE '^  ▷ THERM
 mt --disk
 grep -q '^Largest folders in your home folder (top 10):$' "$OUT" && grep -qE '^ +[0-9]+ MB  ~/big$' "$OUT" \
   && pass "--disk adds the largest home folders (top-level names only)" || fail "--disk: $(grep -A3 Largest "$OUT" | tr '\n' '|')"
+# DUPLICATES: the newest weekly dir-dupes table, read and never rerun.
+dupes() { sed -n '/^--- DUPLICATES ---$/,/^--- /p' "$OUT" | sed '1d;$d'; }
+mt
+[ "$(dupes | head -1)" = "Look-alike folders (2030-01-06): 1 strong, 3 weak group(s), 1 empty folder(s)" ] \
+  && [ "$(dupes | grep -cE '^  (strong|weak  )  ')" = 3 ] && dupes | grep -qx '  strong  projects/alpha · projects/Alpha_' \
+  && ! dupes | grep -q 'projects/old' && ! dupes | grep -q 'tool-wt' && ! dupes | grep -q '⚠' \
+  && dupes | grep -q 'full report: .*/dir-dupes-2030-01-06.md$' \
+  && pass "DUPLICATES shows the newest report: counts, the top 3 groups, strong first, and the report path" \
+  || fail "DUPLICATES: $(dupes | tr '\n' '|')"
+touch -t 202001010000 "$MTD/dupes/dir-dupes-2030-01-06.tsv"; mt
+dupes | grep -q '^  ⚠ the report is over 8 days old — the weekly audit did not run' \
+  && pass "a report older than 8 days gets a ⚠ line" || fail "stale DUPLICATES: $(dupes | tr '\n' '|')"
+touch "$MTD/dupes/dir-dupes-2030-01-06.tsv"
+MT_DUPES="$MTD/no-such-dir" MAINT_PRETTY=1 NO_COLOR=1 mt
+grep -q '^  ▷ dir-dupes report not found, skipped' "$OUT" \
+  && pass "no report yet → DUPLICATES is ▷ skipped, not an error" || fail "missing DUPLICATES: $(grep -A1 DUPLICATES "$OUT" | tr '\n' '|')"
 mt --bogus; rc=$?
 [ "$rc" = 2 ] && pass "an unknown option exits 2" || fail "unknown option rc=$rc"
 ! grep -qE '^(rm|mv|kill|purge|sudo|launchctl|curl) |>> *"?\$' "$MT" \
@@ -1760,6 +1781,91 @@ MT_CODE="$(grep -vE '^[[:space:]]*#' "$MT")"
   && grep -q 'colima status' "$MT" && ! printf '%s\n' "$MT_CODE" | grep -qE 'colima (stop|start|delete)[^"]*$' \
   && pass "DO NOW only prints its commands; the only probes are colima status and docker ps" \
   || fail "bin/maintenance runs an action"
+
+header "dir-dupes: look-alike directory names, read-only (invented fixtures)"
+
+DD="$BIN_DIR/dir-dupes"; TAB="$(printf '\t')"
+DDT="$T/dd"; DDV="$DDT/dev"; mkdir -p "$DDT/stub" "$DDT/out"
+REAL_GIT="$(command -v git)"
+# git on PATH logs every call, so the test can prove which repos were read and how.
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/git.calls"\nexec "%s" "$@"\n' "$DDT" "$REAL_GIT" > "$DDT/stub/git"
+chmod +x "$DDT/stub/git"
+for d in projects/star-wars projects/starwars projects/testfilter projects/filtertest projects/weather projects/weather-dashboard \
+         projects/lighthouse projects/lighthowse "projects/my notes" projects/my_notes projects/react-todo projects/scratch/react-todo \
+         projects/scratch/react projects/scratch/react-filter projects/_to_delete/star-wars projects/.hidden templates/star-wars \
+         projects/uniqueword; do
+  mkdir -p "$DDV/$d"; printf 'x\n' > "$DDV/$d/README.md"
+done
+mkdir -p "$DDV/projects/empty-one"
+dd_repo() { # dir remote-url; every git call names its directory, never the cwd
+  mkdir -p "$1"; "$REAL_GIT" -C "$1" init -q; "$REAL_GIT" -C "$1" remote add origin "$2"
+  printf 'x\n' > "$1/f"; fx_git "$1" add f; fx_git "$1" commit -qm init
+}
+dd_repo "$DDV/projects/alpha" git@github.com:someone/thing.git
+dd_repo "$DDV/projects/omega" https://github.com/someone/thing
+dd_repo "$DDV/tool" git@github.com:someone/tool.git
+fx_git "$DDV/tool" worktree add -q "$DDV/tool-wt"
+dd_repo "$DDV/projects/memorial" git@github.com:someone/memorial.git
+printf 'skip:memorial:never touch\n' > "$DDT/skiplist.conf"
+printf '# reviewed\nprojects/weather-dashboard\tprojects/weather\ta dashboard built on the weather data, not a copy\n' > "$DDT/ignore.tsv"
+dd() { DEV_ROOT="$DDV" SKIPLIST_FILE="$DDT/skiplist.conf" DIR_DUPES_IGNORE="$DDT/ignore.tsv" PATH="$DDT/stub:$PATH" NO_COLOR=1 "$DD" "$@" > "$OUT" 2>&1; }
+dd_state() { (cd "$DDV" && find . -exec stat -f '%N %Sp %z %m' {} + | sort); }
+dd_state > "$DDT/before"; : > "$DDT/git.calls"
+
+dd; rc=$?
+grp() { sed -n "/^## $1/,/^## /p" "$OUT" | grep '^### ' | sed 's/^### [0-9]*\. //'; }
+[ "$rc" = 0 ] && grp Strong | grep -qx 'projects/star-wars · projects/starwars' \
+  && grp Strong | grep -qx 'projects/filtertest · projects/testfilter' \
+  && grp Strong | grep -qx 'projects/my notes · projects/my_notes' \
+  && grp Strong | grep -qx 'projects/alpha · projects/omega' \
+  && pass "strong: same name (case, - and _, plural), same letters, same remote (ssh and https), a name with a space" \
+  || fail "strong groups (rc=$rc): $(grp Strong | tr '\n' '|')"
+grp Weak | grep -qx 'projects/lighthouse · projects/lighthowse' \
+  && pass "weak: names one letter apart" || fail "near-name: $(grp Weak | tr '\n' '|')"
+grp Strong | grep -qx 'projects/react-todo · projects/scratch/react-todo' \
+  && grp Weak | grep -q 'projects/scratch/react ' && ! grp Strong | grep -q 'react-filter' \
+  && pass "a short name inside many others is a weak group; it never chains them into the strong one" \
+  || fail "chaining: strong $(grp Strong | tr '\n' '|') weak $(grp Weak | tr '\n' '|')"
+sed -n '/^## Worktrees/,/^## /p' "$OUT" | grep -qx -- '- tool · tool-wt' && ! grp Strong | grep -q tool \
+  && pass "a git worktree is listed as a worktree, not a duplicate" || fail "worktree: $(sed -n '/^## Worktrees/,/^## Empty/p' "$OUT" | tr '\n' '|')"
+sed -n '/^## Empty/,/^## /p' "$OUT" | grep -qxF -- '- `projects/empty-one`' \
+  && pass "empty folders are listed" || fail "empty: $(sed -n '/^## Empty/,/^## Ign/p' "$OUT" | tr '\n' '|')"
+! grep -q 'weather' "$OUT" && grep -q '1 ignored pair(s)' "$OUT" \
+  && pass "a pair in the ignore file (either order) is left out and counted" || fail "ignore: $(grep -n weather "$OUT" | tr '\n' '|')"
+! grep -qE '_to_delete|\.hidden|templates/|uniqueword' "$OUT" \
+  && pass "_ and . folders, templates/ and unmatched names are not reported" || fail "excluded dirs leaked: $(grep -E '_to_delete|hidden|templates|uniqueword' "$OUT" | tr '\n' '|')"
+grep -q 'someone/thing · 20[0-9][0-9]-' "$OUT" && grep -q '^| `projects/starwars` | [0-9]* KB | no git | no |$' "$OUT" \
+  && pass "each folder in a group gets its size, git remote and last commit as evidence" || fail "evidence: $(grep '^| `' "$OUT" | head -4 | tr '\n' '|')"
+! grep -q memorial "$DDT/git.calls" && grep -q 'projects/alpha' "$DDT/git.calls" \
+  && ! grep -vE ' (config --get remote\.origin\.url|log -1 --format=%cs)$' "$DDT/git.calls" | grep -q . \
+  && pass "git: only read-only config/log calls, and never in a skip-listed repo" || fail "git calls: $(sort -u "$DDT/git.calls" | head -5 | tr '\n' '|')"
+dd --all
+grep -qF -- '- `projects/weather-dashboard` ↔ `projects/weather` (contains): a dashboard built on the weather data, not a copy' "$OUT" \
+  && pass "--all lists the ignored pairs with their reason" || fail "--all: $(sed -n '/^## Ignored/,$p' "$OUT" | tr '\n' '|')"
+dd --summary --out "$DDT/out/dir-dupes"; rc=$?
+today="$(date +%Y-%m-%d)"
+[ "$rc" = 0 ] && ! grep -qv "^INFO$TAB" "$OUT" \
+  && grep -q "^INFO${TAB}look-alike directories: [0-9]* strong and [0-9]* weak group(s), 1 empty folder(s), 1 worktree group(s)" "$OUT" \
+  && grep -qx "INFO${TAB}possible duplicate: projects/star-wars · projects/starwars" "$OUT" \
+  && pass "--summary prints INFO lines only: the counts, then each strong group" || fail "--summary (rc=$rc): $(tr '\n' '|' < "$OUT")"
+[ "$(stat -f %Lp "$DDT/out/dir-dupes/dir-dupes-$today.md")" = 600 ] && [ "$(stat -f %Lp "$DDT/out/dir-dupes/dir-dupes-$today.tsv")" = 600 ] \
+  && grep -qx "strong${TAB}projects/star-wars · projects/starwars${TAB}projects/star-wars ↔ projects/starwars: same-name" "$DDT/out/dir-dupes/dir-dupes-$today.tsv" \
+  && [ "$(find "$DDT/out/dir-dupes" -type f | wc -l | tr -d ' ')" = 2 ] \
+  && pass "--out writes the .md and .tsv, mode 600, and no stray temp file" || fail "--out files: $(find "$DDT/out/dir-dupes" -type f | tr '\n' '|')"
+dd_state > "$DDT/after"
+cmp -s "$DDT/before" "$DDT/after" \
+  && pass "read-only: the scanned tree is unchanged (names, sizes, modes, times)" || fail "the scan changed the tree: $(diff "$DDT/before" "$DDT/after" | head -5 | tr '\n' '|')"
+dd --out "$DDV/tool"; rc=$?
+[ "$rc" = 2 ] && [ -z "$(find "$DDV/tool" -name 'dir-dupes-*')" ] && pass "refuses to write a report into a git repo (exit 2)" || fail "--out into a repo rc=$rc"
+dd --bogus; rc=$?
+[ "$rc" = 2 ] && pass "an unknown option exits 2" || fail "dir-dupes unknown option rc=$rc"
+DD_CODE="$(grep -vE '^[[:space:]]*#' "$DD")"
+if ! printf '%s\n' "$DD_CODE" | grep -qE '(^|[;&|[:space:]])(rm|rmdir|trash|osascript|curl|launchctl)[[:space:]]' \
+   && ! printf '%s\n' "$DD_CODE" | grep -E '(^|[[:space:]])mv ' | grep -qv 'mv -f "\$OUT/\.dir-dupes-'; then
+  pass "no rm/trash/osascript/curl/launchctl, and its only mv renames its own temp report into place"
+else
+  fail "bin/dir-dupes has a command that acts"
+fi
 
 header "maintenance-status (fixture logs, stub launchctl)"
 
@@ -1889,7 +1995,7 @@ done
 
 header "publishability"
 
-for f in "$LLM" "$CLEANUP" "$BIN_DIR/maint-pretty" "$BIN_DIR/maintenance" "$BIN_DIR/mem-report" "$BIN_DIR/write-report" "$BIN_DIR/control-room" "$BIN_DIR/agents-app" "$BIN_DIR/maintenance-app" "$RCDEV" "$RCDEV_PLIST" "$RCDEV_PROJ_PLIST" "$VP" "$MB" "$CC" "$BIN_DIR/README.md"; do
+for f in "$LLM" "$CLEANUP" "$BIN_DIR/maint-pretty" "$BIN_DIR/maintenance" "$BIN_DIR/dir-dupes" "$BIN_DIR/mem-report" "$BIN_DIR/write-report" "$BIN_DIR/control-room" "$BIN_DIR/agents-app" "$BIN_DIR/maintenance-app" "$RCDEV" "$RCDEV_PLIST" "$RCDEV_PROJ_PLIST" "$VP" "$MB" "$CC" "$BIN_DIR/README.md"; do
   : > "$OUT"
   grep -nE '/Users/[a-z]' "$f" > "$OUT" 2>&1
   [ -s "$OUT" ] && fail "$(basename "$f") contains no absolute /Users/<name>/ path" \

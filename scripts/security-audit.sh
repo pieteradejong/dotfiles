@@ -28,6 +28,10 @@
 #                 Runs under --quick too: a page per role and per org, ~10 seconds
 #  10. latest     the newest weekly latest-stable test run of the projects
 #                 (latest-deps.py --summary: reads the Saturday report, runs nothing)
+#  11. ci         CI status of every own repo; 12. code scanning on the public ones
+#  13. dirs       look-alike directory names under ~/dev (bin/dir-dupes --summary
+#                 --out audit-reports/dir-dupes; info only, it never acts).
+#                 bin/maintenance shows the newest report (DUPLICATES)
 #
 # Usage: security-audit.sh [--quick] [--templates] [--history] [--no-notify] [--out DIR]
 #   --quick      skip steps 2, 4 and 8 (the slow ones)
@@ -35,7 +39,7 @@
 #   --history    force dotaudit's full-history scan
 #   --no-notify  no macOS notification
 #
-# READ-ONLY toward every repo. Writes only its report and dashboard.html
+# READ-ONLY toward every repo. Writes only its reports and dashboard.html
 # (~/dev/audit-reports/, never inside a git repo) and the mirror cache
 # (~/.cache/security-audit/).
 
@@ -75,6 +79,7 @@ MODEL_VERSIONS="${MODEL_VERSIONS:-$SCRIPT_DIR/model-versions.py}"
 HF_MODELS="${HF_MODELS:-$SCRIPT_DIR/hf-models.sh}"
 LATEST_DEPS="${LATEST_DEPS:-$SCRIPT_DIR/latest-deps.py}"
 CI_STATUS="${CI_STATUS:-$SCRIPT_DIR/ci-status.py}"
+DIR_DUPES="${DIR_DUPES:-$DOTFILES_DIR/bin/dir-dupes}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -83,7 +88,7 @@ while [ $# -gt 0 ]; do
     --templates) TEMPLATES=1; shift ;;
     --no-notify) NOTIFY=0; shift ;;
     --out)       OUT_DIR="${2:-}"; shift 2 ;;
-    -h|--help)   sed -n '3,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)   sed -n '3,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -367,6 +372,17 @@ else
   [ "$n_cs_err" -gt 0 ] && warn_ "code-scanning alerts could not be read for $n_cs_err repo(s)"
   [ "$n_adv_err" -gt 0 ] && warn_ "private vulnerability reports could not be read for $n_adv_err repo(s)"
 fi
+
+# --- 13. look-alike directories ---------------------------------------------------------------------
+# Housekeeping, not security: possible duplicate folders under ~/dev, reported as info so they never
+# change the audit's FAIL/WARN counts. The full report is what `maintenance` shows (DUPLICATES).
+section "13. Look-alike directories"
+DEV_ROOT="$DEV_ROOT" SKIPLIST_FILE="$SKIPLIST_FILE" "$DIR_DUPES" --summary --out "$OUT_DIR/dir-dupes" > "$WORK/dirs" 2> "$WORK/dirs.err"
+drc=$?
+while IFS="$(printf '\t')" read -r level text; do
+  [ "$level" = INFO ] && info_ "$text"
+done < "$WORK/dirs"
+[ -s "$WORK/dirs" ] || warn_ "dir-dupes --summary printed nothing (exit $drc): $(head -1 "$WORK/dirs.err")"
 
 # --- since last run ---------------------------------------------------------------------------------
 # FAIL/WARN lines of this run against the newest *full* report in OUT_DIR (a

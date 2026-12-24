@@ -4,6 +4,24 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-23 — Look-alike directories: `bin/dir-dupes`, weekly, on the maintenance screen (D117)
+
+**Asked:** scan directory names for possible duplicates, and add it as a maintenance script. Pieter then chose
+weekly, no action, and the report on the `maintenance` screen.
+
+**Done:** `bin/dir-dupes` (read-only; strong, weak, worktree and empty groups, with size, last commit and remote as
+evidence; a private ignore file for reviewed pairs). It runs as section 13 of `scripts/security-audit.sh` (info lines only),
+and `bin/maintenance` has a DUPLICATES section that reads the newest report. Tests are in `scripts/test-bin.sh` and
+`scripts/test-security-tools.sh`; docs are in `bin/README.md` and `docs/maintenance.md`. `security-audit.sh --help` now prints the
+whole header.
+
+**Found on the way:** the first version joined every pair that shared a folder, so one short name contained in many
+others chained unrelated folders into one "strong" group. Strong and weak pairs are now grouped separately. An empty
+ignore file made awk's `NR == FNR` read every pair as an ignore entry; it now tests `FILENAME`.
+
+**Not done, on purpose:** no `maintenance-status` line for a stale report (the audit-overdue line covers it), and no
+cleanup of any folder. What to decide is in the workspace `TODO.md`.
+
 ## 2026-12-19 — Website and app design guidelines, starting with text legibility (D115)
 
 **Asked:** add text legibility to the website and app design guidelines in `~/dev`, and confirm they can be found. There

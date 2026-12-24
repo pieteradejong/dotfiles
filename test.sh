@@ -195,6 +195,7 @@ bin/cloud-check
 bin/weekly-cleanup-check
 bin/maint-pretty
 bin/maintenance
+bin/dir-dupes
 bin/notify-local
 bin/maintenance-status
 bin/maintenance-app
