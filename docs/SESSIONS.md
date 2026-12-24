@@ -15,7 +15,8 @@ failure reasons and three fixes (D118); the diagram is in `docs/maintenance.md` 
 **Found on the way:** `cloud-check --write` could never have passed on Drive, because it compared rclone's stderr notice
 along with the probe. Bash 3.2 takes a `✓` straight after `$G` as part of the variable name, so it is `${G}✓`.
 
-**First real run:** 0/3, exit 1 (D118, Verified): two refused keys, and Drive over quota during the nightly backup.
+**First real run:** 0/3, exit 1 (D118, Verified): two refused keys, and Drive over
+its shared quota. After giving the canary the nightly backup's retry setting, Drive passed: upload, download, same bytes.
 
 **Open:** the S3 and B2 keys and the Drive client ID (`TODO.md`).
 

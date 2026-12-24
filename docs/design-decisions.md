@@ -4904,6 +4904,8 @@ remote failed, exit 2 that the run was blocked. Failures reach `maintenance-stat
 `cloud-check` changed with it:
 - With `--bucket`, sign-in opens that bucket, because a key limited to one bucket may not list them all.
 - The probe goes to S3 as `STANDARD`. In Deep Archive it could not be downloaded without a restore request.
+- With `--summary`, rclone gets 10 low-level retries, like the nightly backup, instead of the 2 used by hand. A canary
+  less patient than the backups reports a failure where they succeed.
 - rclone's stderr is kept apart from its output. Drive prints a client-ID notice on every call, which would have made
   the byte comparison fail every time.
 
@@ -4915,9 +4917,10 @@ remote failed, exit 2 that the run was blocked. Failures reach `maintenance-stat
 - *A section of the weekly audit.* The audit is read-only, and this writes to the cloud.
 - *Deleting the probe afterwards.* One overwritten path needs no cleanup, and the job never needs delete rights.
 
-**Verified:** NOT YET for a green run on all three: the first real run, 2026-12-24 03:25, was
-`0/3 ok · s3: auth, drive: rate-limit, b2: auth`, exit 1. The S3 and B2 keys are refused, as known since 2026-12-10. Drive signed
-in during the dry run a moment earlier, then stayed over quota for 3 tries while the 03:00 backup was using the same
-client ID. No upload has succeeded yet, so the transfer itself is proven only against the stub.
-Offline: `scripts/test-cloud-canary.sh` 25 passed, 0 failed; `scripts/test-bin.sh` 372 passed, 0 failed;
+**Verified:** Drive yes; S3 and B2 NOT YET (their keys are refused): the first real run, 2026-12-24 03:25, was
+`0/3 ok · s3: auth, drive: rate-limit, b2: auth`, exit 1. The S3 and B2 keys are refused, as known since 2026-12-10. Drive also
+failed at 03:50, after the nightly backup had ended, so that backup was not the cause: rclone's shared client ID is over
+quota for everyone at times. With 10 low-level retries, `cloud-canary.sh --only drive` passed (`1/1 ok`, 43 s), and
+`cloud-check --write` on Drive ended `6 passed, 0 failed`.
+Offline: `scripts/test-cloud-canary.sh` 25 passed, 0 failed; `scripts/test-bin.sh` 373 passed, 0 failed;
 `scripts/test-daily-report.py` 24 OK; all 37 `./test.sh` suites exit 0.

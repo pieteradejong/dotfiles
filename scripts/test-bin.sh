@@ -1410,6 +1410,10 @@ FAKE_CC=nolist cc "$CC" --bucket bucket-a; rc=$?
 FAKE_CC=nobucket cc "$CC" --bucket nope; rc=$?
 [ "$rc" = 1 ] && grep -q '✓ signed in' "$OUT" && grep -q 'nope cannot be opened' "$OUT" && pass "a missing bucket is not reported as a bad key" || fail "missing bucket (rc=$rc)"
 
+cc "$CC"; grep -q -- '--low-level-retries 2 ' "$CCALLS"; r1=$?; cc "$CC" --summary
+[ "$r1" = 0 ] && grep -q -- '--low-level-retries 10 ' "$CCALLS" && ! grep -q -- '--low-level-retries 2 ' "$CCALLS" \
+  && pass "by hand it gives up fast; --summary retries like the nightly backup" || fail "low-level retries"
+
 # --summary: one line, six columns; <case> <expected state upload download reason>.
 while read -r mode state up down reason; do
   FAKE_CC=$mode cc "$CC" --bucket bucket-a --write --no-size --summary; rc=$?

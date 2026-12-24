@@ -70,6 +70,9 @@ exec 3>&1
 [ -z "$SUMMARY" ] || exec >/dev/null
 # Short timeouts, so a dead network fails in seconds, not minutes.
 RFLAGS="--contimeout 15s --timeout 60s --retries 1 --low-level-retries 2"
+# Unattended (--summary) it is as patient as the nightly backup (10), whose uploads get through a busy
+# Drive quota that 2 retries do not: a check stricter than the backups gives false alarms.
+[ -z "$SUMMARY" ] || RFLAGS="--contimeout 15s --timeout 60s --retries 1 --low-level-retries 10"
 # The --s3-* flags are ignored by the other backends.
 WFLAGS="--ignore-times --s3-storage-class STANDARD --s3-no-check-bucket"
 
