@@ -4,6 +4,21 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-24 — Weekly cloud canary: upload to and download from S3, Drive and B2 (D118)
+
+**Asked:** weekly canaries in the maintenance scripts that test upload and download for S3, Google Drive and Backblaze
+B2; then, a Mermaid diagram of it in the maintenance doc.
+
+**Done:** `scripts/cloud-canary.sh` with its suite, launchd job and daily report row; `cloud-check` gained `--summary`,
+failure reasons and three fixes (D118); the diagram is in `docs/maintenance.md` § Cloud canary.
+
+**Found on the way:** `cloud-check --write` could never have passed on Drive, because it compared rclone's stderr notice
+along with the probe. Bash 3.2 takes a `✓` straight after `$G` as part of the variable name, so it is `${G}✓`.
+
+**First real run:** 0/3, exit 1 (D118, Verified): two refused keys, and Drive over quota during the nightly backup.
+
+**Open:** the S3 and B2 keys and the Drive client ID (`TODO.md`).
+
 ## 2026-12-23 — Look-alike directories: `bin/dir-dupes`, weekly, on the maintenance screen (D117)
 
 **Asked:** scan directory names for possible duplicates, and add it as a maintenance script. Pieter then chose

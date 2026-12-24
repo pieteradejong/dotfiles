@@ -1313,26 +1313,41 @@ header "cloud-check (stub rclone; no network, no real remote)"
 
 CC="$BIN_DIR/cloud-check"
 CCS="$T/cc-stub"; CCALLS="$T/cc-calls"; mkdir -p "$CCS"
-# The stub answers like rclone. FAKE_CC picks the case: ok, noremote, auth401, nonet, two, empty, ro.
+# The stub answers like rclone. FAKE_CC picks the case: ok, noremote, auth401, nonet, two, empty, ro, and
+# nolist (listing all buckets refused), ratelimit, s3key, nobucket, noread, corrupt, notice (stderr noise).
 cat > "$CCS/rclone" <<EOF
 #!/usr/bin/env bash
 echo "rclone \$*" >> "$CCALLS"
 m="\${FAKE_CC:-ok}"
+[ "\$m" != notice ] || echo "NOTICE: shared client_id" >&2
 case "\$1" in
   version) echo "rclone v9.9.9" ;;
   listremotes) [ "\$m" = noremote ] || echo "fake-b2:        b2" ;;
   lsd)
     case "\$m" in
+      nolist)  echo 'ERROR: operation error S3: ListBuckets, StatusCode: 403, api error AccessDenied' >&2; exit 1 ;;
       auth401) echo 'CRITICAL: failed to authorize account: Unknown 401 (401 unauthorized)' >&2; exit 1 ;;
       nonet)   echo 'CRITICAL: dial tcp: lookup api.backblazeb2.com: no such host' >&2; exit 1 ;;
       two)     echo "          -1 2026-12-10 00:00:00        -1 bucket-a"; echo "          -1 2026-12-10 00:00:00        -1 bucket-b" ;;
       *)       echo "          -1 2026-12-10 00:00:00        -1 bucket-a" ;;
     esac ;;
-  lsf) [ "\$m" = empty ] || { echo "videos/"; echo "audio/"; } ;;
+  lsf) case "\$m" in
+         ratelimit) echo 'CRITICAL: googleapi: Error 403: Quota exceeded for quota metric Queries, rateLimitExceeded' >&2; exit 1 ;;
+         s3key)     echo 'ERROR: S3: ListObjectsV2, StatusCode: 403, api error InvalidAccessKeyId' >&2; exit 1 ;;
+         auth401)   echo 'CRITICAL: failed to authorize account: Unknown 401 (401 unauthorized)' >&2; exit 1 ;;
+         nonet)     echo 'CRITICAL: dial tcp: lookup example: no such host' >&2; exit 1 ;;
+         nobucket)  echo 'ERROR: error listing: directory not found' >&2; exit 3 ;;
+         odd)       echo 'ERROR: something else, RequestID: X403Y401' >&2; exit 1 ;;
+       esac
+       [ "\$m" = empty ] || { echo "videos/"; echo "audio/"; } ;;
   size) if [ "\$m" = empty ]; then echo '{"count":0,"bytes":0,"sizeless":0}'; else echo '{"count":3,"bytes":2500000000,"sizeless":0}'; fi ;;
   copyto) [ "\$m" = ro ] && { echo 'ERROR: 401 unauthorized: not entitled' >&2; exit 1; }
-          for a in "\$@"; do case "\$a" in -*|copyto|[0-9]*s|[0-9]) ;; *) [ -f "\$a" ] && cp "\$a" "$T/cc-probe" ;; esac; done; true ;;
-  cat) cat "$T/cc-probe" ;;
+          for a in "\$@"; do case "\$a" in -*|copyto|STANDARD|[0-9]*s|[0-9]) ;; *) [ -f "\$a" ] && cp "\$a" "$T/cc-probe" ;; esac; done; true ;;
+  cat) case "\$m" in
+         noread)  echo 'ERROR: InvalidObjectState: the storage class does not allow it' >&2; exit 1 ;;
+         corrupt) echo "not the probe" ;;
+         *) cat "$T/cc-probe" ;;
+       esac ;;
   *) echo "unexpected: \$*" >&2; exit 3 ;;
 esac
 EOF
@@ -1379,7 +1394,44 @@ rm -f "$T/cc-probe"; cc "$CC" --write; rc=$?
   && grep -q 'copyto .* fake-b2:bucket-a/.cloud-check/probe.txt$' "$CCALLS" && grep -q '✓ 6 passed' "$OUT" \
   && pass "--write writes the probe, reads it back and compares" || fail "--write (rc=$rc): $(tail -3 "$OUT" | tr '\n' '|')"
 FAKE_CC=ro cc "$CC" --write; rc=$?
-[ "$rc" = 1 ] && grep -q 'probe write or read-back failed' "$OUT" && pass "a read-only key fails the write probe" || fail "read-only key (rc=$rc)"
+[ "$rc" = 1 ] && grep -q 'probe upload failed (key may be read-only)' "$OUT" && pass "a read-only key fails the write probe" || fail "read-only key (rc=$rc)"
+FAKE_CC=noread cc "$CC" --write; rc=$?
+[ "$rc" = 1 ] && grep -q 'probe uploaded, but its download failed' "$OUT" && pass "a failed download is told apart from a failed upload" || fail "failed download (rc=$rc)"
+FAKE_CC=corrupt cc "$CC" --write; rc=$?
+[ "$rc" = 1 ] && grep -q 'came back with different bytes' "$OUT" && pass "a probe that comes back different fails" || fail "corrupt probe (rc=$rc)"
+FAKE_CC=notice cc "$CC" --write; rc=$?
+[ "$rc" = 0 ] && grep -q 'bytes match' "$OUT" && ! grep -q 'NOTICE' "$OUT" \
+  && pass "rclone's notices on stderr are not taken for content (Drive prints one on every call)" || fail "stderr notice (rc=$rc): $(tail -3 "$OUT" | tr '\n' '|')"
+cc "$CC" --write
+grep -q 'copyto .*--ignore-times --s3-storage-class STANDARD --s3-no-check-bucket' "$CCALLS" \
+  && pass "the probe is always sent, and as STANDARD, so it can be read back" || fail "probe flags: $(grep copyto "$CCALLS")"
+FAKE_CC=nolist cc "$CC" --bucket bucket-a; rc=$?
+[ "$rc" = 0 ] && ! grep -q '^rclone lsd' "$CCALLS" && pass "--bucket works with a key that may not list all buckets" || fail "--bucket, listing refused (rc=$rc)"
+FAKE_CC=nobucket cc "$CC" --bucket nope; rc=$?
+[ "$rc" = 1 ] && grep -q '✓ signed in' "$OUT" && grep -q 'nope cannot be opened' "$OUT" && pass "a missing bucket is not reported as a bad key" || fail "missing bucket (rc=$rc)"
+
+# --summary: one line, six columns; <case> <expected state upload download reason>.
+while read -r mode state up down reason; do
+  FAKE_CC=$mode cc "$CC" --bucket bucket-a --write --no-size --summary; rc=$?
+  want_rc=1; [ "$state" = ok ] && want_rc=0
+  if [ "$rc" = "$want_rc" ] && [ "$(wc -l < "$OUT" | tr -d ' ')" = 1 ] \
+     && [ "$(cut -f1-5 "$OUT")" = "$(printf '%s\tfake-b2\t%s\t%s\t%s' "$state" "$up" "$down" "$reason")" ]; then
+    pass "--summary $mode: $state, reason $reason"
+  else fail "--summary $mode (rc=$rc): $(tr '\t' ' ' < "$OUT")"; fi
+done <<'CASES'
+ok ok ok ok -
+notice ok ok ok -
+noremote fail skipped skipped config
+nobucket fail skipped skipped config
+auth401 fail skipped skipped auth
+s3key fail skipped skipped auth
+ratelimit fail skipped skipped rate-limit
+nonet fail skipped skipped network
+odd fail skipped skipped other
+ro fail fail skipped write
+noread fail ok fail read
+corrupt fail ok fail mismatch
+CASES
 FORCE_COLOR=1 cc env -u NO_COLOR "$CC"; grep -q $'\033\[' "$OUT" && pass "FORCE_COLOR turns colour on" || fail "FORCE_COLOR"
 cc "$CC"; ! grep -q $'\033\[' "$OUT" && pass "NO_COLOR and a pipe give plain text" || fail "colour in plain output"
 : > "$OUT"; grep -nE 'rclone (delete|deletefile|purge|rmdir|sync|move)|config show|\.config/rclone' "$CC" > "$OUT"

@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -252,6 +253,39 @@ class DailyReport(unittest.TestCase):
         self.assertEqual(self.job(data, "gitmirror")["status"], "failed")
         self.assertTrue(any("GitLab mirror: exit 1" in a and "canary fail" in a for a in data["needs_action"]))
         self.assertNotIn("secret-repo", md + json.dumps(data))
+
+    def test_cloud_canary_passed_failed_and_missing(self):
+        t = Path(self.env["LAUNCHD_REGISTER"]).parent
+        # NOW is a Saturday, so the job is put on the Friday before to be due inside the window.
+        (t / "register.md").write_text(REGISTER + "| `com.pieterdejong.cloudcanary` | yes | Fridays 12:00 | cc | `x` | - | - |\n")
+        (t / "lc.txt").write_text(self.lc_out + "-\t0\tcom.pieterdejong.cloudcanary\n")
+        out = t / "cloud-canary"
+        out.mkdir()
+        env = dict(self.env, CLOUD_CANARY_OUT=str(out))
+
+        def report(rows, day=13):
+            (t / "state/state.json").unlink(missing_ok=True)  # the same 24 h window each time
+            if rows:
+                f = out / "cloud-canary-2026-11-13.tsv"
+                f.write_text("label\tstate\tupload\tdownload\treason\ttries\tseconds\n" + "".join(rows))
+                ts = datetime(2026, 11, day, 12, 1).timestamp()
+                os.utime(f, (ts, ts))
+            self.run_report("--no-notify", env=env)
+            data = json.loads((self.dev / "audit-reports/daily/daily-2026-11-14.json").read_text())
+            return self.job(data, "cloudcanary"), data["needs_action"]
+
+        job, acts = report([])
+        self.assertEqual(job["status"], "missing")
+        self.assertTrue(any("cloudcanary: due" in a for a in acts))
+        good = "drive\tok\tok\tok\t-\t1\t4\n"
+        job, acts = report([good])
+        self.assertEqual((job["status"], job["result"]), ("ok", "1/1 ok"))
+        self.assertFalse(any("Cloud canary" in a or "cloudcanary" in a for a in acts))
+        job, acts = report([good, "s3\tfail\tskipped\tskipped\tauth\t1\t2\n"])
+        self.assertEqual((job["status"], job["result"]), ("failed", "1/2 ok · s3: auth"))
+        self.assertTrue(any("Cloud canary: 1/2 ok · s3: auth" in a for a in acts))
+        job, _ = report([good], day=6)
+        self.assertEqual(job["status"], "missing", "last week's green report does not cover a missed run")
 
     def ci_report(self, name, rows, ts):
         out = self.dev / "audit-reports/ci-status"

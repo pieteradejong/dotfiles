@@ -18,6 +18,7 @@ Replaces the old `weekly-cleanup.md` and `mac-maintenance.md`.
 | [CI status](#ci-status) | `scripts/ci-status.py` | section 11 of each audit, `--quick` included | `scripts/ci-status.py --only REPO` | read-only always (`gh api` GETs) | `~/dev/audit-reports/ci-status/ci-status-YYYY-MM-DD.{md,tsv}` · the daily report's `## CI` | `./test.sh cistatus`, `ruff` | — | D79 |
 | [Template canary](#template-canary) | `scripts/template-canary.sh` | by hand, after a template change | `scripts/template-canary.sh --dry-run` | `--dry-run` pushes nothing; otherwise pushes `canary/*` branches to the private canary repo only | `~/dev/audit-reports/template-canary/template-canary-YYYY-MM-DD.{md,tsv}` | `./test.sh canary` | — | D79 |
 | [Deploy canary](#deploy-canary) | `scripts/deploy-canary.sh` | Sundays 12:00 (installed 2026-11-30) | `scripts/deploy-canary.sh --dry-run` | `--dry-run` pushes nothing; otherwise `deploy --yes` pushes 3 commits to the private canary repo only | `~/dev/audit-reports/deploy-canary/deploy-canary-YYYY-MM-DD.{md,tsv}` · `~/Library/Logs/deploy-canary/launchd.out` | `./test.sh deploycanary` | `macos/com.pieterdejong.deploycanary.plist` | D102, D103 |
+| [Cloud canary](#cloud-canary) | `scripts/cloud-canary.sh` | Mondays 12:00 (installed 2026-12-24) | `scripts/cloud-canary.sh` | `--dry-run` uploads nothing; otherwise overwrites one tiny probe file per remote, never deletes | `~/dev/audit-reports/cloud-canary/cloud-canary-YYYY-MM-DD.{md,tsv}` · `~/Library/Logs/cloud-canary/launchd.out` · [notification and status line](#reports) | `./test.sh cloudcanary` | `macos/com.pieterdejong.cloudcanary.plist` | D118 |
 | [GitLab backup mirror](#gitlab-backup-mirror) | `bin/git-mirror` | Sundays 11:00 (installed 2026-12-12) | `git-mirror --list`, `git-mirror --check` | `--list` and `--check` change nothing; otherwise creates private GitLab projects and pushes heads and tags | `~/Library/Logs/git-mirror/runs.log` (one line per run) · `~/dev/audit-reports/git-mirror/git-mirror-YYYY-MM-DD-HHMM.md` · `~/Library/Logs/git-mirror/launchd.out` | `./test.sh gitmirror` | `macos/com.pieterdejong.gitmirror.plist` | D112 |
 | [Daily report](#daily-report-and-web-app) | `scripts/daily-report.py` | daily 07:00 | `scripts/daily-report.py --stdout` | `--stdout`/`--json` write nothing | `~/dev/audit-reports/daily/daily-YYYY-MM-DD.{md,json}` · [notification and status line](#reports) · Drive via the nightly `dev` backup | `./test.sh daily`, `ruff` | `macos/com.pieterdejong.dailyreport.plist` | D70 |
 | [Control room: Maintenance tab](#daily-report-and-web-app) | `scripts/maintenance-app.py` (a module of the control room) | always on, in the control room | `maintenance-app` (opens the tab) | read-only always; `127.0.0.1:8750`, token in `~/.config/control-room/token` (600) | the control room's Maintenance tab; `/flows` serves the flows page | `./test.sh app`, `ruff` | — | D71, D95, D100 |
@@ -752,6 +753,93 @@ scheduled job needs non-interactive AWS credentials, which is an open item
 
 ---
 
+## Cloud canary
+
+[`scripts/cloud-canary.sh`](../scripts/cloud-canary.sh) proves every Monday at 12:00 that this Mac can still
+upload to, and download from, each cloud backup: S3, Google Drive and Backblaze B2. For each remote it runs
+`cloud-check --write` (next section): upload a probe of under 100 bytes, download it, compare the bytes.
+
+```mermaid
+flowchart TD
+  subgraph START["1 · Start"]
+    L["launchd: com.pieterdejong.cloudcanary<br/>Mondays 12:00, or on wake"]
+    H["By hand: scripts/cloud-canary.sh"]
+  end
+  L --> PRE
+  H --> PRE
+  CONF[("Private list<br/>label, remote, bucket")] --> PRE
+  PRE{"List readable and<br/>rclone installed?"}
+  PRE -- no --> E2["⚠ blocked<br/>exit 2"]
+
+  subgraph CHECK["2 · Each remote in turn"]
+    SIGN["Sign in:<br/>open the bucket"] -- ok --> UP["Upload<br/>.cloud-check/probe.txt"]
+    UP -- ok --> DOWN["Download it"]
+    DOWN -- ok --> CMP{"Same bytes?"}
+    CMP -- yes --> OK["✓ ok"]
+    CMP -- no --> BAD
+    SIGN -- fails --> WHY{"Rate limit<br/>or network?"}
+    UP -- fails --> WHY
+    DOWN -- fails --> WHY
+    WHY -- "yes, tries 1 and 2:<br/>wait 60 s" --> SIGN
+    WHY -- "no, or try 3" --> BAD["✗ failed, with a reason"]
+  end
+  PRE -- yes --> SIGN
+  UP <--> CLOUD
+  DOWN <--> CLOUD
+  CLOUD[("S3 · Google Drive · Backblaze B2<br/>the real backup location")]
+
+  OK --> REP
+  BAD --> REP
+  subgraph RESULT["3 · Result"]
+    REP["Report .md and .tsv<br/>audit-reports/cloud-canary/"] --> V{"All ok?"}
+    V -- yes --> E0["✓ green · exit 0"]
+    V -- "some failed" --> E1["✗ red · exit 1"]
+    V -- "none reachable" --> E2B["⚠ blocked · exit 2<br/>the Mac is offline"]
+  end
+
+  subgraph SEEN["4 · Where a problem shows"]
+    N["macOS notification"]
+    ST["maintenance-status line<br/>at every session start"]
+    DR["Daily report, 07:00<br/>also flags a missed Monday"]
+  end
+  E1 --> N
+  E1 --> ST
+  E2 --> N
+  E2 --> ST
+  E2B --> N
+  E2B --> ST
+  REP --> DR
+```
+
+```zsh
+~/dev/dotfiles/scripts/cloud-canary.sh --dry-run     # sign in and list only; uploads nothing, writes no report
+~/dev/dotfiles/scripts/cloud-canary.sh --only s3     # one remote, for example after a key change; no report
+~/dev/dotfiles/scripts/cloud-canary.sh               # the full weekly run
+launchctl kickstart gui/$(id -u)/com.pieterdejong.cloudcanary   # the same, under launchd
+```
+
+| Reason | Means | Do |
+|---|---|---|
+| `auth` | the provider refused the key | make or re-enter the key in `rclone config`, at its prompts |
+| `rate-limit` | still over quota after 3 tries | on Drive: give rclone its own client ID (`TODO.md`) |
+| `network` | the remote could not be reached | check the connection; every remote at once is exit 2 |
+| `config` | no such rclone remote, or the bucket does not exist | check `rclone listremotes` and the private list |
+| `write` | sign-in works, the upload is refused | the key is read-only, or a bucket rule blocks writes |
+| `read` | the upload works, the download is refused | the key cannot read, or the object went to an archive class |
+| `mismatch` | the bytes that came back are different | treat as serious: rerun, then compare a real backed-up file |
+| `other` | none of the above | run `cloud-check --remote NAME --write` to see rclone's own error |
+
+- **Writes:** one path per remote, `<bucket>/.cloud-check/probe.txt`, overwritten each time and never deleted. A
+  versioned bucket keeps about 52 tiny versions a year.
+- **The list** is `private/registers/cloud-canary.conf`, private because it names buckets. Adding a remote is one line.
+- **Output:** `~/dev/audit-reports/cloud-canary/cloud-canary-YYYY-MM-DD.{md,tsv}` (mode 600, no bucket names) and
+  `~/Library/Logs/cloud-canary/launchd.out`.
+- **Not proven:** that the backed-up files themselves are complete or restorable. That is each backup job's own check.
+
+Why: [D118](design-decisions.md#d118--a-weekly-cloud-canary-uploads-downloads-and-compares-a-probe-on-every-cloud-backup--2026-12-24).
+
+---
+
 ## Cloud backup connection check (`cloud-check`)
 
 `cloud-check` answers "can this Mac still reach that backup, and see what is in it?" for any rclone
@@ -762,16 +850,17 @@ not in this repo. Run it after creating or rotating a key, and before a backup r
 cloud-check                                   # b2-media, its only visible bucket, read-only
 cloud-check --write                           # also write and read back .cloud-check/probe.txt
 cloud-check --remote s3archive --bucket NAME --no-size   # another remote; skip the object count
+cloud-check --write --no-size --summary       # one tab-separated line, for scripts
 ```
 
 | Step | Proves | A failure means |
 |---|---|---|
 | `[1/6]` rclone | installed, prints its version | `brew install rclone` |
 | `[2/6]` remote | `rclone listremotes` has it; prints its type | create it with `rclone config`, keys typed at its prompts |
-| `[3/6]` sign-in | the provider accepts the key (buckets listed) | 401/403: wrong or swapped key, or deleted; otherwise network |
-| `[4/6]` bucket | the bucket opens | more than one visible: pass `--bucket`; a bucket-limited key may need `--bucket` too |
+| `[3/6]` sign-in | the provider accepts the key (buckets listed, or the `--bucket` opened) | 401/403: wrong or swapped key, or deleted; a rate limit is named as such; otherwise network |
+| `[4/6]` bucket | the bucket opens | more than one visible: pass `--bucket`; a bucket-limited key may need `--bucket` too; or the bucket does not exist |
 | `[5/6]` content | the objects can be listed: count, GB, top level | the key cannot list objects |
-| `[6/6]` write | `--write` only: probe written, read back, bytes equal | a read-only key, or Object Lock refusing the write |
+| `[6/6]` write | `--write` only: probe uploaded (to S3 as `STANDARD`), downloaded, bytes equal | upload, download and different bytes are reported apart |
 
 A failure at steps 1 to 4 skips the steps after it. The script never prints the remote's keys and
 never reads the rclone config file; it never deletes, and the probe stays. On a versioned or Object
@@ -1125,6 +1214,7 @@ the rejected alternatives and the `Verified:` line.
 - [D76](design-decisions.md#d76--every-own-project-is-tested-weekly-against-latest-stable-in-a-throwaway-clone-the-pins-stay-put--2026-11-16) — every own project tested weekly against latest stable in a throwaway clone; the pins stay put.
 - [D78](design-decisions.md#d78--expo-follows-latest-stable-and-is-applied-unattended-the-daily-report-lists-every-launchd-job--2026-11-16) — Expo follows npm latest, SDK majors included, and a passing bump is written into a clean checkout, uncommitted; the daily report lists every launchd job on the Mac.
 - [D103](design-decisions.md#d103--a-weekly-deploy-canary-proves-deploy-both-ways-on-a-private-throwaway-site--2026-11-28) — a weekly deploy canary proves `deploy` both ways (good green, bad held, fix green) on a private throwaway site.
+- [D118](design-decisions.md#d118--a-weekly-cloud-canary-uploads-downloads-and-compares-a-probe-on-every-cloud-backup--2026-12-24) — a weekly cloud canary uploads, downloads and compares a probe on every cloud backup.
 
 ## Open items
 

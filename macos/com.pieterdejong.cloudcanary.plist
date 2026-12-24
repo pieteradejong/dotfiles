@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Weekly cloud canary: scripts/cloud-canary.sh, Mondays 12:00 (D118). For each remote in the private
+  list (S3, Google Drive, Backblaze B2) it uploads a tiny probe, downloads it and compares the bytes.
+  The report goes to ~/dev/audit-reports/cloud-canary/. Monday, because Sunday's jobs can run for
+  hours; noon, to stay away from the 03:00 Drive backup.
+  Install:   cp macos/com.pieterdejong.cloudcanary.plist ~/Library/LaunchAgents/
+             launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.pieterdejong.cloudcanary.plist
+             (and update dotfiles/private/registers/launchd.md, D69)
+  Run now:   launchctl kickstart gui/$(id -u)/com.pieterdejong.cloudcanary
+  If the Mac is asleep at 12:00, launchd runs the job once on wake.
+  Exit 1 means a remote failed; exit 2 means blocked (no list, no rclone, or the Mac is offline).
+  The script path goes through $HOME so no absolute home path is published here.
+  Documented in docs/maintenance.md.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.pieterdejong.cloudcanary</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>-c</string>
+        <string>mkdir -p "$HOME/Library/Logs/cloud-canary" &amp;&amp; exec "$HOME/dev/dotfiles/scripts/cloud-canary.sh" &gt;&gt; "$HOME/Library/Logs/cloud-canary/launchd.out" 2&gt;&amp;1</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    </dict>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Weekday</key>
+        <integer>1</integer>
+        <key>Hour</key>
+        <integer>12</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+    <key>RunAtLoad</key>
+    <false/>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>Nice</key>
+    <integer>10</integer>
+    <key>LowPriorityIO</key>
+    <true/>
+</dict>
+</plist>

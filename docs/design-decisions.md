@@ -4890,3 +4890,34 @@ strong group. Reviewed pairs that are not duplicates go in a private ignore file
 file, worktrees, a name with a space, skip-listed repos getting no git call, `--out` files at mode 600, the tree
 unchanged after a run, and the DUPLICATES section fresh, stale and missing. A real run over `~/dev` on
 2026-12-23 took about 5 seconds.
+
+## D118 — A weekly cloud canary uploads, downloads and compares a probe on every cloud backup · 2026-12-24
+
+**Problem.** Nothing scheduled showed that this Mac could still write to and read from its cloud backups. The S3 key
+stopped working around 2026-12-09 and was noticed by accident; the B2 key never worked. Pieter asked for weekly canaries
+for S3, Google Drive and Backblaze B2, testing both upload and download.
+
+**Decision.** `scripts/cloud-canary.sh`, Mondays 12:00 under launchd, runs `cloud-check --write --summary` for each remote
+in a private list. The probe goes into the real backup location, so the key and bucket in daily use are what gets
+tested. Rate limits and network errors are retried (3 tries, 60 s apart); a refused key fails at once. Exit 1 means a
+remote failed, exit 2 that the run was blocked. Failures reach `maintenance-status`, the daily report and a notification.
+`cloud-check` changed with it:
+- With `--bucket`, sign-in opens that bucket, because a key limited to one bucket may not list them all.
+- The probe goes to S3 as `STANDARD`. In Deep Archive it could not be downloaded without a restore request.
+- rclone's stderr is kept apart from its output. Drive prints a client-ID notice on every call, which would have made
+  the byte comparison fail every time.
+
+**Rejected.**
+- *Read-only checks* (sign in and list). They miss a key that lost its write permission and a class that cannot be read
+  back. The unmerged branch `cursor/cloud-storage-health-d3ff` does this for the control room, and is a complement.
+- *A separate canary bucket.* It would prove a different bucket, and maybe a different key, than the backups use.
+- *A Sunday slot, beside the other weekly jobs.* `git-mirror` alone ran over 8 hours on 2026-12-20.
+- *A section of the weekly audit.* The audit is read-only, and this writes to the cloud.
+- *Deleting the probe afterwards.* One overwritten path needs no cleanup, and the job never needs delete rights.
+
+**Verified:** NOT YET for a green run on all three: the first real run, 2026-12-24 03:25, was
+`0/3 ok · s3: auth, drive: rate-limit, b2: auth`, exit 1. The S3 and B2 keys are refused, as known since 2026-12-10. Drive signed
+in during the dry run a moment earlier, then stayed over quota for 3 tries while the 03:00 backup was using the same
+client ID. No upload has succeeded yet, so the transfer itself is proven only against the stub.
+Offline: `scripts/test-cloud-canary.sh` 25 passed, 0 failed; `scripts/test-bin.sh` 372 passed, 0 failed;
+`scripts/test-daily-report.py` 24 OK; all 37 `./test.sh` suites exit 0.

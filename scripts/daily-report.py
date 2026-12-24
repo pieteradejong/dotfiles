@@ -70,6 +70,7 @@ BACKUP_REPORT = Path(os.environ.get("BACKUP_REPORT") or HOME / "docs/.backup/rep
 BACKUP_REGISTER = Path(os.environ.get("BACKUP_REGISTER") or REPO / "private" / "registers" / "backup-state.md")
 LATEST_DEPS_OUT = Path(os.environ.get("LATEST_DEPS_OUT") or DEV_ROOT / "audit-reports" / "latest-deps")
 GIT_MIRROR_LOG = Path(os.environ.get("GIT_MIRROR_LOG") or HOME / "Library/Logs/git-mirror/runs.log")
+CLOUD_CANARY_OUT = Path(os.environ.get("CLOUD_CANARY_OUT") or DEV_ROOT / "audit-reports" / "cloud-canary")
 CI_STATUS_OUT = Path(os.environ.get("CI_STATUS_OUT") or DEV_ROOT / "audit-reports" / "ci-status")
 BACKUP_STALE = timedelta(hours=36)
 BACKUP_BAD = ("failed", "missing", "stale")
@@ -344,6 +345,22 @@ def ev_gitmirror():
     return ev
 
 
+def ev_cloudcanary():
+    """The newest cloud-canary report (D118): which cloud backups took a probe and gave it back."""
+    reps = sorted(CLOUD_CANARY_OUT.glob("cloud-canary-????-??-??.tsv"))
+    if not reps:
+        return {"ran": None, "result": "no report yet"}
+    lines = reps[-1].read_text().splitlines()
+    rows = [dict(zip(lines[0].split("\t"), ln.split("\t"))) for ln in lines[1:]] if lines else []
+    bad = [f"{r.get('label')}: {r.get('reason')}" for r in rows if r.get("state") != "ok"]
+    ev = {"ran": mtime(reps[-1]),
+          "result": " · ".join([f"{len(rows) - len(bad)}/{len(rows)} ok", *bad]) if rows else "empty report"}
+    if bad or not rows:
+        ev["failed"] = True
+        ev["act"] = f"Cloud canary: {ev['result']} — docs/maintenance.md § Cloud canary"
+    return ev
+
+
 def ev_latestdeps():
     """The newest latest-deps report (D76): verdict counts only, never project names."""
     reps = sorted(LATEST_DEPS_OUT.glob("latest-deps-????-??-??.tsv"))
@@ -460,7 +477,8 @@ def job_status(row, lc, since, until, incomplete):
     sources = {"securityaudit": (AUDIT_LOG, ev_audit), "weeklycleanup": (CLEANUP_LOG, ev_cleanup),
                "docsbackup": (BACKUP_REPORT, ev_backup),
                "latestdeps": (LATEST_DEPS_OUT, ev_latestdeps),
-               "gitmirror": (GIT_MIRROR_LOG, ev_gitmirror)}
+               "gitmirror": (GIT_MIRROR_LOG, ev_gitmirror),
+               "cloudcanary": (CLOUD_CANARY_OUT, ev_cloudcanary)}
     try:
         if short in sources:
             src, fn = sources[short]
