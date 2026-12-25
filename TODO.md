@@ -504,6 +504,7 @@ Weaken". Built on 2026-11-04 (the edits went through), except the GitHub setting
 
 ## Open decisions
 
+- [ ] 2026-12-25, D114: complete the folder → cloud picture on the flows page (proposed to Pieter, not approved yet). Gaps in `private/registers/flows.json`: no B2 destination or flow, `git-mirror` has no `sources`/`dests` so it draws no edge, and two one-time copies listed in `~/docs/BACKUP.md` § Targets are absent. Then draw one folder → cloud DAG across all jobs. This is the graph a runner (next item) would use.
 - [ ] 2026-12-13, D114: decide whether to run the backup DAGs for real. Options: Apache Airflow standalone (scheduler + webserver + metadata DB as launchd services, ~200 pip deps), or a small stdlib Airflow-shaped runner started by the existing launchd agents (task states, retries, trigger rules, SQLite run history). Step 1 (documentation and the DAGs tab) is done. Revisit when cross-job ordering starts to matter, e.g. when the messages `restic_backup` goes live or a job should wait on another's dataset.
 
 - [ ] Add the media bucket name and AWS account id to `private/security/personal-patterns.conf`?
