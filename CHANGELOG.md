@@ -7,6 +7,7 @@ History before this file: `git log`.
 ## [Unreleased]
 
 ### Changed
+- `claude/CLAUDE.md` (copied to `~/.claude/CLAUDE.md`) § Security & privacy floor: copyrighted third-party material never goes into anything pushed or published publicly; private cloud backups are exempt (D119). `scripts/claude-config-check.py` fails when the rule is missing, and the go-public checklist in `docs/policy/security-and-privacy.md` has the matching check.
 - `bin/cloud-check` (D118): with `--bucket`, sign-in opens that bucket instead of listing all of them; a rate limit is told apart from a refused key; a failed upload, a failed download and different bytes are reported separately; the S3 probe is always `STANDARD`. rclone's notices on stderr no longer count as content, which made `--write` fail on Drive.
 - `scripts/security-audit.sh --help` prints the whole header, sections 11 to 13 included, instead of its first 28 lines.
 - Curated templates (D116): `node-express/production-ready` is retired and leaves the lists in `scripts/template-versions.py` (`CURATED`), `scripts/template-canary.sh` and `./test.sh` (actionlint); `static-site`, `local-app` and `py-pipeline` join them. `claude/templates-CLAUDE.md` describes all ten and says which to pick.

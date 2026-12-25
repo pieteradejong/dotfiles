@@ -240,6 +240,9 @@ Also before every push to a repo that already is.
   git log --all --format='%ae%n%ce' | sort -u                      # identities you will publish
   ```
 
+- **No copyrighted third-party material** without a license or permission that allows redistribution,
+  in the checkout or in the history. What counts, and the private-backup exemption: `claude/CLAUDE.md`
+  § Security & privacy floor (D119). No script can detect this; it is a reading check.
 - **Vendored third-party files:** fetched from the official source, matching the version and
   license the docs claim, with their license text alongside.
 - **Docs match the tree.** A README naming a path or vendored file that doesn't exist hides a

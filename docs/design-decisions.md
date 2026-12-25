@@ -4924,3 +4924,23 @@ quota for everyone at times. With 10 low-level retries, `cloud-canary.sh --only 
 `cloud-check --write` on Drive ended `6 passed, 0 failed`.
 Offline: `scripts/test-cloud-canary.sh` 25 passed, 0 failed; `scripts/test-bin.sh` 373 passed, 0 failed;
 `scripts/test-daily-report.py` 24 OK; all 37 `./test.sh` suites exit 0.
+
+## D119 — Copyrighted third-party material never goes into anything public · 2026-12-25
+
+**Problem.** The licensing rules covered Pieter's own LICENSE files and vendored code, but nothing told an assistant to
+keep other people's copyrighted work out of a public push. Pieter asked for that rule, with cloud backups exempt.
+
+**Decision.** One bullet in the global `CLAUDE.md` § Security & privacy floor, because that file loads in every session.
+"Copyrighted" means other people's work without a license or permission that allows redistribution; an unknown license
+counts as copyrighted. Pieter's own work and openly licensed material with its notices are allowed. It covers every
+public destination, not only git. `claude-config-check.py` requires the phrase, so the rule cannot drop out unnoticed.
+
+**Rejected.**
+- *A literal ban on anything under copyright.* Open-source code and Pieter's own work are copyrighted too, so it would
+  forbid every public repo.
+- *Only in `~/dev/CLAUDE.md`.* Sessions started elsewhere would not see it.
+- *A gate check.* A script cannot tell whether a text or image is licensed; file-type guesses would block legitimate
+  assets.
+
+**Verified:** `./test.sh claudecfg`, `./test.sh docs` and `./test.sh claudemd` pass, including the check that the live
+copy matches the repo's. Existing public repos were not scanned for copyrighted material.
