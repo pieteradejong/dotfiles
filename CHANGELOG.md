@@ -6,6 +6,9 @@ History before this file: `git log`.
 
 ## [Unreleased]
 
+### Fixed
+- `scripts/audit/30-privacy.sh`: quote `TIMEOUT_BIN="timeout"` to satisfy shellcheck SC2209 (matches `tests-rule`).
+
 ### Added
 - Daily report (D70). `scripts/daily-report.py`, run by the launch agent `com.pieterdejong.dailyreport` at 07:00, writes `~/dev/audit-reports/daily/daily-YYYY-MM-DD.md` and a `.json` beside it (mode 600). It has five sections: Needs action, Scheduled jobs (every agent in the launchd register), Administrative work (decisions, TODO items opened and ticked, `[Unreleased]` lines, register changes; a diff against the previous run's snapshot), Git work (today's commits per own repo) and Claude sessions (session-log entries; transcripts counted, never read). It ends with a counts-only notification. No git command runs in a skip-listed repo, and it writes nothing inside a git repo. `--stdout` and `--json` write nothing. The Drive copy comes from the nightly `~/dev` backup. `maintenance-status` shows `daily report Nd ago: N to act on`, `overdue` after 2 days, and no longer counts that job's exit 1 as a failure. `./test.sh daily`.
 - `bin/maintenance-app` (D71): a local web app over the daily reports, on stdlib Python only. It shows today's tiles and Needs action, a jobs × 30 days grid, trends of administrative work and activity, each day's report, *today so far* (collected in memory) and the weekly dashboard. It serves `127.0.0.1` on a free port behind a per-run token (then an HttpOnly cookie), rejects foreign Host headers, matches day paths against `YYYY-MM-DD`, escapes all report text, sends CSP `default-src 'none'`, and writes nothing. `./test.sh app`.
