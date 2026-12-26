@@ -5005,3 +5005,21 @@ GitHub's runner shows up at the next monthly run. A new input of a listed suite 
 `deploycanary` pass with the same number of checks in a copy with only their inputs; the first try showed that `dotaudit` lacked
 two. `git-mirror --check` on the real repos: 148 of 182 have equal refs, so the next run skips them. `launchctl print` shows
 the canary on day 1 at 12:00. Not seen yet: a monthly CI run and a mirror run that skips (`TODO.md`).
+
+## D122 — Commercial app designs carry a browse-to-conversion friction goal · 2026-12-26
+
+**Problem.** Nothing told an assistant designing a commercial app to treat the path from browsing to buying or getting in
+touch as a goal of its own. Pieter asked for that goal on every commercial web, mobile or tablet design, visual and functional.
+
+**Decision.** A section § Commercial app design in the global `CLAUDE.md`, because that file loads in every session. Each
+commercial design names its conversion (purchase or connection: sign-up, booking, enquiry, contact), the path to it and
+what that path costs, with visual and functional points and a walk-through on phone, tablet and desktop. The wording of
+the points and the ban on dark patterns are the assistant's elaboration of Pieter's one-sentence rule.
+
+**Rejected.**
+- *Only in `~/dev/CLAUDE.md` or the templates.* Sessions started elsewhere, and projects not made from a template, would miss it.
+- *A general "good UX" line.* It names no conversion and cannot be checked against a design.
+- *An automated check.* A script cannot tell which project is commercial or what its conversion is.
+
+**Verified:** 2026-12-26. `./test.sh docs`, `./test.sh claudemd`, `./test.sh claudecfg` and `./test.sh logs` pass, including the
+check that the live copy matches the repo's. Not applied to existing commercial projects.

@@ -147,6 +147,26 @@ symbol or emoji, so the meaning survives `NO_COLOR`, pipes and colour-blindness.
   the same colours, `[n/N]` positions, a heartbeat at least every 10 s during a long step, counters
   on long loops, a closing table, and the `NO_COLOR`/`FORCE_COLOR`/tty switch.
 
+## Commercial app design
+
+Whenever you design an app for commercial purposes (web, mobile or tablet), add one specific design
+goal to the brief, plan or design doc, next to the project's other goals: **minimize friction from
+browsing to purchase or connection** ("connection": a sign-up, booking, enquiry, contact or
+other conversion the product exists for). Rationale: `~/dev/dotfiles/docs/design-decisions.md` D122.
+
+- **State it for this product**, not as a slogan: name the conversion, the path a visitor takes to it
+  from each entry point, and how many steps, fields and screens that path costs.
+- **Visual**: one clear primary call to action per screen, visible without scrolling on a phone and
+  reachable by thumb; the price and the next step always in view; nothing competing with them.
+- **Functional**: the fewest steps and fields that work; guest checkout or contact with no forced
+  account; autofill, saved state and platform payment (Apple Pay, Google Pay) where they fit; fast
+  load; errors shown inline with nothing typed lost.
+- **Check it** on phone, tablet and desktop before calling a design done: walk the path and count the
+  steps. A step that does not serve the visitor or a legal need is cut or moved after the conversion.
+- Never reduce friction by deceiving: no dark patterns, hidden costs, pre-ticked extras or
+  hard-to-cancel flows.
+- Non-commercial work (internal tools, personal and family projects) owes none of this.
+
 ## Original files
 
 - Never edit, overwrite, rename, delete, `chmod` or `chflags` an original file, or anything inside a
