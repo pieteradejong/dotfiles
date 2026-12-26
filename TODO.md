@@ -6,6 +6,7 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
 
 ## Verify after the next scheduled runs
 
+- [ ] 2026-12-25: Pieter wants the GitHub work weekly at most, probably monthly, and nothing checked twice when its content is identical. Proposed, waiting for his OK: the `tests` CI job monthly and by hand instead of on every push (43 push runs in 30 days, 1 green); `git-mirror` skips a repo whose GitHub and GitLab refs already match; the audit's uncloned-repo scan and each `./test.sh` suite skip when inputs, rules and tool versions hash the same as at the last pass; the deploy canary and settings sweep monthly. The secret scan stays on every push. Replaces the parallel-jobs idea under D109.
 - [ ] D120, 2026-12-25: after a week (2027-01-01), open the control room's Memory page and `maintenance --trend`: are the samples 10 minutes apart, and are the alerts useful or too many (thresholds at the top of `scripts/memwatch.py`)?
 - [ ] D120, 2026-12-25: restart the control room so it serves `/memory`: `launchctl kickstart -k gui/$(id -u)/com.pieterdejong.controlroom`.
 - [ ] D120, 2026-12-25: not built yet, Pieter to pick: flag Claude sessions older than 3 days and Finder above 1 GB in `maintenance`; a disk forecast chart; `Nice` and `LowPriorityIO` for `weeklycleanup`; a time limit and its own slot for `gitmirror` (its 2026-12-20 run overlapped `deploycanary`).
