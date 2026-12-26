@@ -11,8 +11,12 @@
 # can never send an excluded repo out. Format: one repo name per line, a reason after it, `#`
 # comments. Only refs/heads/* and refs/tags/* are mirrored, never GitHub's refs/pull/*.
 #
-# Usage:  bin/git-mirror [--list] [--check] [--only a,b,c] [--no-canary] [--summary]
-#   (none)      fetch, create missing projects, push, verify each repo against its GitLab copy
+# Usage:  bin/git-mirror [--list] [--check] [--full] [--only a,b,c] [--no-canary] [--summary]
+#   (none)      for each repo whose GitHub and GitLab branches and tags differ: fetch, create a
+#               missing project, push, verify. Git names a commit by a hash of its content and
+#               history, so equal refs mean equal content: such a repo is left alone (D121)
+#   --full      do all of that for every repo, equal or not; a run does so by itself when the last
+#               full one is over 90 days old
 #   --list      print what is in scope and what is excluded, and why; no network beyond gh
 #   --check     compare GitHub with GitLab by `git ls-remote`, change nothing; exit 1 on drift
 #   --only      limit the run to these repo names (comma-separated)
@@ -47,7 +51,7 @@
 #         (~/dev/audit-reports/git-mirror) · GM_TRIGGER (manual; the plist sets launchd) ·
 #         GITHUB_GIT_BASE (https://github.com) · GITLAB_GIT_BASE (https://gitlab.com) ·
 #         GM_CANARY (mirror-canary) · GM_CANARY_DIR (~/Library/Caches/mirror-canary/mirror-canary) ·
-#         GH, CURL, SECURITY (tools; tests stub them) · NO_COLOR / FORCE_COLOR
+#         GM_FULL_DAYS (90) · GH, CURL, SECURITY (tools; tests stub them) · NO_COLOR / FORCE_COLOR
 #
 # bash 3.2 compatible (macOS /bin/bash).
 
@@ -74,11 +78,12 @@ SECURITY="${SECURITY:-security}"
 GM_CANARY="${GM_CANARY:-mirror-canary}"
 GM_CANARY_DIR="${GM_CANARY_DIR:-$HOME/Library/Caches/mirror-canary/mirror-canary}"
 
-MODE=push; ONLY=""; SUMMARY=0; NO_CANARY=0
+MODE=push; ONLY=""; SUMMARY=0; NO_CANARY=0; FULL=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --list)    MODE=list ;;
     --check)   MODE=check ;;
+    --full)    FULL=1 ;;
     --only)    shift; ONLY="${1:-}"; [ -n "$ONLY" ] || { echo "--only needs a value" >&2; exit 2; } ;;
     --only=*)  ONLY="${1#--only=}" ;;
     --summary) SUMMARY=1 ;;
@@ -113,7 +118,7 @@ die()  { # <exit> <text>
 T0=$(date +%s)
 STAMP="$(date +%Y-%m-%dT%H:%M:%S)"
 REPORT=""; REPORT_WRITTEN=0; CANARY=skipped; CANARY_DETAIL=""
-N_TOTAL=0; N_OK=0; N_CREATED=0; N_FAILED=0; N_DRIFT=0; N_EMPTY=0
+N_TOTAL=0; N_OK=0; N_CREATED=0; N_FAILED=0; N_DRIFT=0; N_EMPTY=0; N_SAME=0
 
 log_run() { # <exit> [note] — one line per run in runs.log (not for --list)
   [ "$MODE" = list ] && return 0
@@ -197,6 +202,8 @@ fi
 # --- setup: lock, report, token, group ------------------------------------------------------------
 LOCK="$GM_CACHE/.lock"
 mkdir -p "$GM_CACHE" && chmod 700 "$GM_CACHE"
+# No full run on record, or one too old: this run trusts nothing it saw before.
+[ -f "$GM_CACHE/.last-full" ] && [ -z "$(find "$GM_CACHE/.last-full" -mtime +"${GM_FULL_DAYS:-90}" 2>/dev/null)" ] || [ -n "$ONLY" ] || FULL=1
 mkdir "$LOCK" 2>/dev/null || die 2 "another run is in progress ($LOCK; remove it if no git-mirror is running)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/git-mirror.XXXXXX")"
 trap 'rm -rf "$WORK"; rmdir "$LOCK" 2>/dev/null' EXIT
@@ -257,6 +264,17 @@ mirror_one() { # <name> <default-branch>: returns 0 in sync, 1 failed, 2 drift
     gl_git ls-remote "$gl" 2>/dev/null | refs_of > "$WORK/gl.refs" || { row "$name" "🟡 drift" "no GitLab copy"; return 2; }
     if cmp -s "$WORK/gh.refs" "$WORK/gl.refs"; then row "$name" "✓ in sync" "$(grep -c . "$WORK/gh.refs") refs"; return 0; fi
     row "$name" "🟡 drift" "$(comm -3 "$WORK/gh.refs" "$WORK/gl.refs" | grep -c .) ref(s) differ"; return 2
+  fi
+
+  # 0. the same refs on both sides: nothing to copy. Still refused if the copy is not private.
+  if [ "$FULL" = 0 ] \
+    && gh_git ls-remote "$GITHUB_GIT_BASE/$GM_OWNER/$name.git" 2>/dev/null | refs_of > "$WORK/gh.refs" && [ -s "$WORK/gh.refs" ] \
+    && gl_git ls-remote "$gl" 2>/dev/null | refs_of > "$WORK/gl.refs" && cmp -s "$WORK/gh.refs" "$WORK/gl.refs"; then
+    code="$(api GET "/projects/$(urlenc "$GITLAB_GROUP/$name")")"
+    if [ "$code" = 200 ]; then
+      [ "$(jq -r '.visibility' "$WORK/body")" = private ] || { row "$name" "✗ failed" "GitLab project is not private: not pushed"; return 1; }
+      N_SAME=$((N_SAME + 1)); row "$name" "✓ in sync" "$(grep -c . "$WORK/gh.refs") refs · unchanged"; return 0
+    fi
   fi
 
   # 1. fetch into the bare cache: heads and tags only
@@ -376,6 +394,8 @@ progress "$N_TOTAL" "$N_TOTAL" "done"
 
 [ "$DO_CANARY" = 1 ] && canary_restore
 EXIT=0; [ $((N_FAILED + N_DRIFT)) -gt 0 ] && EXIT=1
+# A repo that failed is retried every week anyway, so it does not make the next run a full one.
+[ "$FULL" = 1 ] && [ "$MODE" = push ] && [ -z "$ONLY" ] && touch "$GM_CACHE/.last-full"
 [ "$CANARY" = fail ] && EXIT=1
 SECS=$(( $(date +%s) - T0 ))
 
@@ -384,8 +404,8 @@ step "[2/2] Writing the report"
 {
   printf '# git-mirror %s\n\n' "$STAMP"
   printf -- '- Mode: %s · trigger: %s · target: %s/%s (private)\n' "$MODE" "$GM_TRIGGER" "$GITLAB_URL" "$GITLAB_GROUP"
-  printf -- '- %s repo(s): %s in sync (%s created), %s empty, %s failed, %s drift · %ss · exit %s\n\n' \
-    "$N_TOTAL" "$N_OK" "$N_CREATED" "$N_EMPTY" "$N_FAILED" "$N_DRIFT" "$SECS" "$EXIT"
+  printf -- '- %s repo(s): %s in sync (%s created, %s unchanged and skipped), %s empty, %s failed, %s drift · %ss · exit %s\n\n' \
+    "$N_TOTAL" "$N_OK" "$N_CREATED" "$N_SAME" "$N_EMPTY" "$N_FAILED" "$N_DRIFT" "$SECS" "$EXIT"
   printf -- '- Canary: %s%s\n\n' "$CANARY" "${CANARY_DETAIL:+ ($CANARY_DETAIL)}"
   printf '| Repo | State | Detail |\n|---|---|---|\n'
   cat "$ROWS"
@@ -405,7 +425,7 @@ fi
 say ""
 [ "$EXIT" = 0 ] && ok "every repo in scope matches its GitLab copy"
 say "${B}  State        Count${R}"
-say "  ${GR}✓${R} in sync     $N_OK  ($N_CREATED created)"
+say "  ${GR}✓${R} in sync     $N_OK  ($N_CREATED created, $N_SAME unchanged and skipped)"
 say "  ${YE}▷${R} empty       $N_EMPTY"
 say "  ${YE}⚠${R} drift       $N_DRIFT"
 say "  ${RD}✗${R} failed      $N_FAILED"

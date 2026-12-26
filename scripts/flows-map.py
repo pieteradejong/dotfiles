@@ -105,6 +105,8 @@ def interval(trigger):
         return timedelta(hours=1)
     if days in WEEKDAYS:
         return timedelta(days=7)
+    if days == "monthly":
+        return timedelta(days=31)
     return timedelta(days=1)
 
 
@@ -259,7 +261,10 @@ def trigger_text(t):
     if kind == "schedule":
         days = t.get("days", "daily")
         when = ", ".join(t.get("times") or [])
-        parts.append(f"{DAY_NAMES[WEEKDAYS[days]] if days in WEEKDAYS else days} {when}".strip())
+        name = DAY_NAMES[WEEKDAYS[days]] if days in WEEKDAYS else days
+        if days == "monthly":
+            name += f", day {t.get('day', 1)}"
+        parts.append(f"{name} {when}".strip())
     elif kind == "watch":
         parts.append("watcher / always on")
     elif kind == "once":
@@ -414,7 +419,7 @@ def schedule_rows(d):
             continue
         key = t.get("label") or f["id"]
         r = rows.setdefault(key, {"name": key.replace("com.pieterdejong.", ""), "type": t["type"],
-                                  "times": t.get("times") or [], "days": t.get("days", "daily"),
+                                  "times": t.get("times") or [], "days": t.get("days", "daily"), "day": t.get("day", 1),
                                   "flows": [], "statuses": []})
         r["flows"].append(f["name"])
         r["statuses"].append(f["status"])
@@ -451,6 +456,8 @@ def render_timeline(rows):
             hh, mm = (int(v) for v in tm.split(":"))
             x = x0 + (x1 - x0) * (hh + mm / 60) / 24
             day = DAY_NAMES[WEEKDAYS[r["days"]]] + " " if r["days"] in WEEKDAYS else ""
+            if r["days"] == "monthly":
+                day = f"day {r['day']} "
             p.append(f'<circle class="mark s-{s}" cx="{x:.1f}" cy="{cy:.1f}" r="7"/>'
                      f'<text class="marklabel" x="{x + 11:.1f}" y="{cy + 4:.1f}">{E(day + tm)}</text>')
     p.append("</svg>")
@@ -459,12 +466,14 @@ def render_timeline(rows):
 
 def render_week(rows):
     cols = {i: [] for i in range(7)}
-    daily = []
+    daily, monthly = [], []
     for r in rows:
         if r["type"] != "schedule" or not r["times"]:
             continue
         if r["days"] in WEEKDAYS:
             cols[WEEKDAYS[r["days"]]].append(r)
+        elif r["days"] == "monthly":
+            monthly.append(r)
         else:
             daily.append(r)
     item = lambda r: f'<li>{chip(r["status"])} <b>{E(", ".join(r["times"]))}</b> {E(r["name"])}</li>'
@@ -473,6 +482,8 @@ def render_week(rows):
         out.append(f'<div class="day"><h4>{DAY_NAMES[i]}</h4><ul>{"".join(item(r) for r in cols[i]) or "<li class=muted>—</li>"}</ul></div>')
     out.append("</div>")
     out.append('<p class="muted">Every day: ' + " · ".join(f'{E(", ".join(r["times"]))} {E(r["name"])}' for r in daily) + "</p>")
+    if monthly:
+        out.append('<p class="muted">Every month: ' + " · ".join(f'day {r["day"]}, {E(", ".join(r["times"]))} {E(r["name"])}' for r in monthly) + "</p>")
     return "".join(out)
 
 

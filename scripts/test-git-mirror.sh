@@ -193,6 +193,21 @@ grep -q 'created=0' "$T/logs/runs.log" && [ "$(tail -n 1 "$T/logs/runs.log" | gr
 [ -d "$T/gitlab/pieteradejong-mirror/repo-a.git" ] && ! gl_refs repo-a | grep -q refs/heads/feature && pass "deleted branch pruned on GitLab" || fail "deleted branch pruned on GitLab"
 [ "$(gl_refs repo-b)" = "$(gh_refs repo-b)" ] && pass "new commit mirrored" || fail "new commit mirrored"
 
+header "the same refs on both sides: skipped, unless --full or the last full run is too old"
+rm -rf "$T/cache/repo-a.git" "$T/reports/"*; sleep 1
+run --no-canary; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$T/reports/"*.md | grep -c 'refs · unchanged')" = 2 ] && [ ! -d "$T/cache/repo-a.git" ] \
+  && pass "both repos unchanged: nothing fetched or pushed" || fail "both repos unchanged and skipped (got $rc: $(grep -h 'repo-' "$T/reports/"*.md))"
+tail -n 1 "$T/logs/runs.log" | grep -q 'ok=2 ' && pass "a skipped repo still counts as in sync" || fail "a skipped repo still counts as in sync"
+printf public > "$T/api/repo-a.vis"
+run --only repo-a; rc=$?
+[ "$rc" = 1 ] && grep -q 'not private' "$OUT" && pass "an unchanged copy that is not private still fails" || fail "an unchanged public copy still fails (got $rc)"
+printf private > "$T/api/repo-a.vis"
+run --no-canary --full && [ -d "$T/cache/repo-a.git" ] && pass "--full copies and verifies every repo" || fail "--full copies and verifies every repo"
+rm -rf "$T/cache/repo-a.git"; touch -t 202001010000 "$T/cache/.last-full"
+run --no-canary && [ -d "$T/cache/repo-a.git" ] && [ -z "$(find "$T/cache/.last-full" -mtime +1)" ] \
+  && pass "a full run over 90 days ago: this run is full, and says so for the next" || fail "an old full run makes this one full"
+
 header "--check: reports drift, changes nothing"
 run --check; rc=$?
 [ "$rc" = 0 ] && pass "in sync → exit 0" || fail "in sync → exit 0 (got $rc)"

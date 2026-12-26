@@ -5,7 +5,8 @@
 #                  (the same reusable workflow every other repo calls)
 #   security-prev  the same, under the previous tip's rules (D56)
 #   private-guard  private/ must never be tracked, nor any submodule/gitlink
-#   tests          ./test.sh — gate, guard hook, sweep, audit, dotaudit, shellcheck, ruff, docs
+#   tests          monthly and by hand, not on a push (D121; run it locally before pushing):
+#                  ./test.sh — gate, guard hook, sweep, audit, dotaudit, shellcheck, ruff, docs
 
 name: ci
 
@@ -13,7 +14,7 @@ on:
   push:
   pull_request:
   schedule:
-    - cron: "0 6 * * 1"   # weekly full sweep, Mondays 06:00 UTC
+    - cron: "0 6 1 * *"   # monthly full sweep, the 1st at 06:00 UTC (D121)
   workflow_dispatch:
 
 permissions:
@@ -60,8 +61,9 @@ jobs:
           fi
 
   tests:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

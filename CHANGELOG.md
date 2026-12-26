@@ -7,6 +7,11 @@ History before this file: `git log`.
 ## [Unreleased]
 
 ### Changed
+- `./test.sh` skips a slow suite when its files, command and tools are the same as at its last pass, for at most 90 days; `./test.sh --all` or `./test.sh NAME` runs it anyway, and CI never skips (D121).
+- CI runs `./test.sh` monthly and by hand instead of on every push, with a 60-minute limit; the secret scan and the `private/` guard stay on every push (D121).
+- `scripts/security-audit.sh` checks GitHub once a calendar month and repeats those findings in the other weeks; `--github` checks now. It no longer rescans an uncloned repo that is unchanged since a clean scan, and FAILs when it cannot list the repos (D121).
+- `bin/git-mirror` skips a repo whose branches and tags are the same on GitHub and GitLab; `--full` copies every repo, and happens by itself every 90 days (D121).
+- `com.pieterdejong.deploycanary` runs on the 1st of the month at 12:00 instead of every Sunday (D121). The daily report and the flows page understand monthly jobs.
 - `bin/maintenance` (D120): app sizes include compressed and swapped memory, so DO NOW names apps it used to miss; the Memory section lists the top 5 apps that way. It takes about 3 s longer.
 - `claude/CLAUDE.md` (copied to `~/.claude/CLAUDE.md`) § Security & privacy floor: copyrighted third-party material never goes into anything pushed or published publicly; private cloud backups are exempt (D119). `scripts/claude-config-check.py` fails when the rule is missing, and the go-public checklist in `docs/policy/security-and-privacy.md` has the matching check.
 - `bin/cloud-check` (D118): with `--bucket`, sign-in opens that bucket instead of listing all of them; a rate limit is told apart from a refused key; a failed upload, a failed download and different bytes are reported separately; the S3 probe is always `STANDARD`. rclone's notices on stderr no longer count as content, which made `--write` fail on Drive.

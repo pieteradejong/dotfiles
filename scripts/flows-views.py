@@ -577,7 +577,8 @@ def expected_slots(trig, since, until):
     out = []
     d = since.replace(hour=0, minute=0, second=0)
     while d <= until:
-        if days == "daily" or (days in WEEKDAYS and d.weekday() == WEEKDAYS[days]):
+        if (days == "daily" or (days in WEEKDAYS and d.weekday() == WEEKDAYS[days])
+                or (days == "monthly" and d.day == trig.get("day", 1))):
             for tm in trig["times"]:
                 try:
                     hh, mm = (int(v) for v in tm.split(":"))

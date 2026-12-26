@@ -47,7 +47,7 @@ flowchart LR
 | Part | Where | Job |
 |---|---|---|
 | The script | `bin/git-mirror` | the whole run: scope, canary, fetch, create, push, verify, restore, log |
-| Schedule | `macos/com.pieterdejong.gitmirror.plist`, installed in `~/Library/LaunchAgents/` | Sundays 11:00, an hour after the security audit and an hour before the deploy canary. A missed run happens on wake. |
+| Schedule | `macos/com.pieterdejong.gitmirror.plist`, installed in `~/Library/LaunchAgents/` | Sundays 11:00, an hour after the security audit. A missed run happens on wake. |
 | Scope | `gh repo list`, minus forks, minus the exclude list | which repos are backed up |
 | Exclude list | `private/registers/git-mirror-exclude.txt` (private: it names repos) | repos that never leave GitHub. The script refuses to run without this file. |
 | Cache | `~/Library/Caches/git-mirror/<repo>.git` | bare copies, fetched with `refs/heads/*` and `refs/tags/*` only (never GitHub's `refs/pull/*`) |

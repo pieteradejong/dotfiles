@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Weekly deploy canary: scripts/deploy-canary.sh, Sundays 12:00 (D103). It deploys the private
+  Monthly deploy canary: scripts/deploy-canary.sh, the 1st at 12:00 (D103, D121). It deploys the private
   canary repo three times with `deploy` (good, bad held, fix) and writes the report to
-  ~/dev/audit-reports/deploy-canary/. 12:00 is two hours after Sunday's 10:00 security audit,
-  which `deploy` needs to be at most 7 days old. Each run pushes 3 commits to
+  ~/dev/audit-reports/deploy-canary/. `deploy` needs a security audit at most 7 days old, which
+  Sunday's 10:00 run gives it. Each run pushes 3 commits to
   pieteradejong/deploy-canary and nowhere else (Pieter's standing OK, 2026-11-28).
   Install:   cp macos/com.pieterdejong.deploycanary.plist ~/Library/LaunchAgents/
              launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.pieterdejong.deploycanary.plist
@@ -34,8 +34,8 @@
     </dict>
     <key>StartCalendarInterval</key>
     <dict>
-        <key>Weekday</key>
-        <integer>0</integer>
+        <key>Day</key>
+        <integer>1</integer>
         <key>Hour</key>
         <integer>12</integer>
         <key>Minute</key>

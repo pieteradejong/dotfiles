@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# test.sh — every test in this repo, in one command. CI runs exactly this.
+# test.sh — every test in this repo, in one command. CI runs exactly this, monthly.
 #
 #   ./test.sh                 all suites
 #   ./test.sh gate            one suite: toolchain | coverage | scan | shellcheck |
@@ -13,6 +13,8 @@
 #   ./test.sh --verbose       pass --verbose through to each suite
 #   ./test.sh --docker        also run the restore suite (needs Docker: colima start);
 #                             without it the suite is listed as skipped, never silently absent
+#   ./test.sh --all           run every suite, also one whose files and tools are the same as at
+#                             its last pass (skipped otherwise, for 90 days; D121)
 #   ./test.sh --list          print each suite and what it proves; run nothing
 #
 # Colour only on a terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 turns it on (D67).
@@ -127,13 +129,15 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 VERBOSE=""
 DOCKER=0
 LIST=0
+ALL=0
 ONLY=""
 for a in "$@"; do
   case "$a" in
     --verbose) VERBOSE="--verbose" ;;
     --docker)  DOCKER=1 ;;
     --list)    LIST=1 ;;
-    toolchain|coverage|scan|shellcheck|actionlint|zsh-syntax|ruff|bin|gate|tools|dotaudit|containers|maint|llmidle|pwdgen|logs|docs|claudemd|claudecfg|templates|latestdeps|models|hfmodels|cistatus|canary|deploycanary|cloudcanary|memwatch|gitmirror|daily|flows|views|dags|control-room|app|notes|mobile|entry|restore) ONLY="$a" ;;
+    --all)     ALL=1 ;;
+    toolchain|coverage|scan|shellcheck|actionlint|zsh-syntax|ruff|bin|gate|tools|dotaudit|containers|maint|llmidle|pwdgen|logs|docs|claudemd|claudecfg|templates|latestdeps|models|hfmodels|cistatus|canary|deploycanary|cloudcanary|memwatch|gitmirror|daily|flows|views|dags|control-room|app|notes|mobile|seen|entry|restore) ONLY="$a" ;;
     -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 2 ;;
   esac
@@ -155,6 +159,8 @@ claude/hooks/prompt-followup.sh
 claude/hooks/stop-notify.sh
 claude/hooks/stop-git-check.sh
 claude/hooks/statusline.sh
+scripts/test/seen.sh
+scripts/test-seen.sh
 scripts/dev-audit.sh
 scripts/audit/lib.sh
 scripts/audit/10-git-hygiene.sh
@@ -356,24 +362,39 @@ suite_what() {
     app)        echo "the control room's Maintenance tab on a loopback port: token, Host check, paths, escaping, CSP, nav" ;;
     notes)      echo "notes search on a loopback port: AND/phrase/ranking, escaping, ids, token, Host, CSP" ;;
     mobile)     echo "the mobile-vetting audit: a clean fixture passes, a broken one trips every check (skips without npm ci)" ;;
+    seen)       echo "suites are skipped only when files, tools and command match the last pass, for 90 days (throwaway repo)" ;;
     entry)      echo "init.sh and run.sh: help, usage errors, --check never installs" ;;
     restore)    echo "a clean restore in a debian container ends in the expected state" ;;
     *)          echo "(no description: add one to suite_what)" ;;
   esac
 }
 
+# shellcheck source=scripts/test/seen.sh
+. scripts/test/seen.sh
+# Skipping is for a full local run: a suite asked for by name always runs, and so does all of CI.
+SEEN=1
+if [ "$ALL" = 1 ] || [ -n "$ONLY" ] || [ -n "${CI:-}${GITHUB_ACTIONS:-}" ]; then SEEN=0; fi
+
 RESULTS=""
 FAILED=0
 T0=$(date +%s)
 run_suite() { # <name> <command...>: says what the suite proves, runs it with its output streaming
-  local name="$1" rc start took; shift
+  local name="$1" rc start took key="" when; shift
   [ -z "$ONLY" ] || [ "$ONLY" = "$name" ] || return 0
   if [ "$LIST" = 1 ]; then printf '%s%-11s%s %s\n' "$BOLD" "$name" "$RESET" "$(suite_what "$name")"; return 0; fi
   printf '\n%s════ %s ════%s  %s\n' "$BOLD$CYAN" "$name" "$RESET" "$(suite_what "$name")"
+  [ -n "${CI:-}${GITHUB_ACTIONS:-}" ] || key="$(seen_key "$name" "$@")"
+  if [ "$SEEN" = 1 ] && when="$(seen_hit "$name" "$key")"; then
+    echo "  unchanged since it passed on $when (same files, same tools) — not run again; ./test.sh $name runs it"
+    RESULTS="$RESULTS\n  ${GREEN}✓${RESET} $(printf '%-11s' "$name") ${DIM}unchanged since $when${RESET}"
+    return 0
+  fi
   start=$(date +%s)
   "$@"; rc=$?
   took=$(( $(date +%s) - start ))
   if [ "$rc" = 0 ]; then
+    # Not recorded when a file changed while the suite ran.
+    [ -n "$key" ] && [ "$key" = "$(seen_key "$name" "$@")" ] && seen_store "$name" "$key"
     RESULTS="$RESULTS\n  ${GREEN}✓${RESET} $(printf '%-11s' "$name") ${DIM}${took}s${RESET}"
   else
     RESULTS="$RESULTS\n  ${BOLD}${RED}✗ $(printf '%-11s' "$name")${RESET} ${DIM}${took}s${RESET}  exit $rc  ${DIM}rerun: ./test.sh $name${RESET}"
@@ -565,6 +586,7 @@ restore_docker() {
     bash -c "apt-get update -qq && apt-get install -qq -y zsh git >/dev/null && bash /dotfiles/scripts/test/assertions.sh"
 }
 
+run_suite seen     bash scripts/test-seen.sh $VERBOSE
 run_suite entry    bash scripts/test-entrypoints.sh $VERBOSE
 if [ "$DOCKER" = 1 ]; then
   run_suite restore restore_docker

@@ -418,6 +418,8 @@ class UnitTest(unittest.TestCase):
         self.assertEqual(len(V.expected_slots({"type": "schedule", "times": ["03:00"], "days": "daily"}, since, until)), 7)
         self.assertEqual(V.expected_slots({"type": "schedule", "times": ["09:00"], "days": "sun"}, since, until),
                          [datetime(2026, 11, 22, 9, 0)])
+        self.assertEqual(V.expected_slots({"type": "schedule", "times": ["12:00"], "days": "monthly", "day": 1},
+                                          datetime(2026, 10, 2), until), [datetime(2026, 11, 1, 12, 0)])
         self.assertEqual(V.expected_slots({"type": "watch"}, since, until), [])
         self.assertEqual(V.expected_slots({"type": "schedule", "times": ["bad"], "days": "daily"}, since, until), [])
 

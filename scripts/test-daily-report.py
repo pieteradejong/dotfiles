@@ -178,6 +178,16 @@ class DailyReport(unittest.TestCase):
         self.assertTrue(any("nightly: due Fri 05:00" in a or "nightly: due" in a for a in data["needs_action"]))
         self.assertIn("## Needs action", md)
 
+    def test_monthly_job_is_due_only_on_its_day(self):
+        t = self.t
+        (t / "register.md").write_text(REGISTER
+            + "| `com.pieterdejong.m14` | yes | monthly on the 14th 05:00 | m | `x` | - | - |\n"
+            + "| `com.pieterdejong.m1` | yes | monthly on the 1st 12:00 | m | `x` | - | - |\n")
+        (t / "lc.txt").write_text(self.lc_out + "-\t0\tcom.pieterdejong.m14\n-\t0\tcom.pieterdejong.m1\n")
+        _r, _md, data = self.report()
+        self.assertNotEqual(self.job(data, "m14")["status"], "not due")
+        self.assertEqual(self.job(data, "m1")["status"], "not due")
+
     def test_cleanup_links_newest_report_with_ram(self):
         t = self.t
         reg = (t / "register.md").read_text()

@@ -17,7 +17,7 @@ Replaces the old `weekly-cleanup.md` and `mac-maintenance.md`.
 | [Look-alike directories](#look-alike-directories) | `bin/dir-dupes` | section 13 of each audit, `--quick` included | `dir-dupes` | read-only always: reports, never moves or deletes | `~/dev/audit-reports/dir-dupes/dir-dupes-YYYY-MM-DD.{md,tsv}` · the `maintenance` screen (DUPLICATES) | `./test.sh bin`, `./test.sh tools` | — | D117 |
 | [CI status](#ci-status) | `scripts/ci-status.py` | section 11 of each audit, `--quick` included | `scripts/ci-status.py --only REPO` | read-only always (`gh api` GETs) | `~/dev/audit-reports/ci-status/ci-status-YYYY-MM-DD.{md,tsv}` · the daily report's `## CI` | `./test.sh cistatus`, `ruff` | — | D79 |
 | [Template canary](#template-canary) | `scripts/template-canary.sh` | by hand, after a template change | `scripts/template-canary.sh --dry-run` | `--dry-run` pushes nothing; otherwise pushes `canary/*` branches to the private canary repo only | `~/dev/audit-reports/template-canary/template-canary-YYYY-MM-DD.{md,tsv}` | `./test.sh canary` | — | D79 |
-| [Deploy canary](#deploy-canary) | `scripts/deploy-canary.sh` | Sundays 12:00 (installed 2026-11-30) | `scripts/deploy-canary.sh --dry-run` | `--dry-run` pushes nothing; otherwise `deploy --yes` pushes 3 commits to the private canary repo only | `~/dev/audit-reports/deploy-canary/deploy-canary-YYYY-MM-DD.{md,tsv}` · `~/Library/Logs/deploy-canary/launchd.out` | `./test.sh deploycanary` | `macos/com.pieterdejong.deploycanary.plist` | D102, D103 |
+| [Deploy canary](#deploy-canary) | `scripts/deploy-canary.sh` | the 1st of the month, 12:00 (monthly since 2026-12-25) | `scripts/deploy-canary.sh --dry-run` | `--dry-run` pushes nothing; otherwise `deploy --yes` pushes 3 commits to the private canary repo only | `~/dev/audit-reports/deploy-canary/deploy-canary-YYYY-MM-DD.{md,tsv}` · `~/Library/Logs/deploy-canary/launchd.out` | `./test.sh deploycanary` | `macos/com.pieterdejong.deploycanary.plist` | D102, D103 |
 | [Cloud canary](#cloud-canary) | `scripts/cloud-canary.sh` | Mondays 12:00 (installed 2026-12-24) | `scripts/cloud-canary.sh` | `--dry-run` uploads nothing; otherwise overwrites one tiny probe file per remote, never deletes | `~/dev/audit-reports/cloud-canary/cloud-canary-YYYY-MM-DD.{md,tsv}` · `~/Library/Logs/cloud-canary/launchd.out` · [notification and status line](#reports) | `./test.sh cloudcanary` | `macos/com.pieterdejong.cloudcanary.plist` | D118 |
 | [GitLab backup mirror](#gitlab-backup-mirror) | `bin/git-mirror` | Sundays 11:00 (installed 2026-12-12) | `git-mirror --list`, `git-mirror --check` | `--list` and `--check` change nothing; otherwise creates private GitLab projects and pushes heads and tags | `~/Library/Logs/git-mirror/runs.log` (one line per run) · `~/dev/audit-reports/git-mirror/git-mirror-YYYY-MM-DD-HHMM.md` · `~/Library/Logs/git-mirror/launchd.out` | `./test.sh gitmirror` | `macos/com.pieterdejong.gitmirror.plist` | D112 |
 | [Daily report](#daily-report-and-web-app) | `scripts/daily-report.py` | daily 07:00 | `scripts/daily-report.py --stdout` | `--stdout`/`--json` write nothing | `~/dev/audit-reports/daily/daily-YYYY-MM-DD.{md,json}` · [notification and status line](#reports) · Drive via the nightly `dev` backup | `./test.sh daily`, `ruff` | `macos/com.pieterdejong.dailyreport.plist` | D70 |
@@ -232,7 +232,7 @@ hand for now. Making it a weekly audit step waits on the repo being created (`TO
 ### Deploy canary
 
 `bin/deploy` ([deploy-pipeline.md](deploy-pipeline.md) § 5) is tested against stubs.
-[`scripts/deploy-canary.sh`](../scripts/deploy-canary.sh) runs it for real every week on a throwaway
+[`scripts/deploy-canary.sh`](../scripts/deploy-canary.sh) runs it for real every month on a throwaway
 site, the private repo `pieteradejong/deploy-canary` with Vercel project `deploy-canary-padj`. The
 site's source is [`canary/deploy-site/`](../canary/deploy-site/). One run is three real commits,
 each taken by `deploy --yes --no-padj`:
@@ -277,6 +277,13 @@ Why: [D103](design-decisions.md#d103--a-weekly-deploy-canary-proves-deploy-both-
 
 ### Install / operate
 
+**The GitHub sections (3, 4, 7, 11, 12) run once a calendar month**, in the month's first audit. The
+other weeks repeat their findings from the last report with the date they were checked, so an open
+finding stays listed; a check that could not run is tried again the next week. After fixing a GitHub
+finding, `--github` clears it now. Section 4 scans a repo again only when its branches or tags, the
+rules, the script or gitleaks changed since a clean scan, or that scan is over 90 days old. A repo
+with a finding is scanned every time ([D121](design-decisions.md#d121--github-is-checked-monthly-and-unchanged-content-is-not-checked-twice--2026-12-25)).
+
 ```zsh
 cp ~/dev/dotfiles/macos/com.pieterdejong.securityaudit.plist ~/Library/LaunchAgents/
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.pieterdejong.securityaudit.plist
@@ -284,6 +291,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.pieterdejong.securit
 launchctl kickstart gui/$(id -u)/com.pieterdejong.securityaudit   # run now
 ~/dev/dotfiles/scripts/security-audit.sh --quick --no-notify      # fast manual run (skips 2 and 4)
 ~/dev/dotfiles/scripts/security-audit.sh --history                # force full-history dotaudit
+~/dev/dotfiles/scripts/security-audit.sh --github                 # check GitHub now, not only once a month
 
 launchctl bootout gui/$(id -u)/com.pieterdejong.securityaudit     # disable
 ```
@@ -671,6 +679,10 @@ workflow do not change. Each run fetches every repo's branches and tags into a b
 project with `visibility=private`, pushes with `--prune`, then checks that GitLab's refs equal the
 cache's. A GitLab project that is not private is never pushed to.
 
+A repo whose branches and tags are already the same on both sides is skipped: equal refs mean equal
+content. `git-mirror --full` copies and verifies every repo; a run does that by itself when the last
+full one is over 90 days old ([D121](design-decisions.md#d121--github-is-checked-monthly-and-unchanged-content-is-not-checked-twice--2026-12-25)).
+
 Scope: `gh repo list` minus forks, minus the private exclude list
 (`private/registers/git-mirror-exclude.txt`, one name and reason per line). Without that file the
 script refuses to run. `git-mirror --list` shows what is in and out and why.
@@ -689,7 +701,8 @@ check for any of our launchd jobs that failed).
 ```zsh
 git-mirror --list                    # scope and exclusions; no API call
 git-mirror --only repo-a,repo-b      # a first real run on a few repos
-git-mirror                           # all repos in scope
+git-mirror                           # all repos in scope, unchanged ones skipped
+git-mirror --full                    # every repo, also unchanged ones
 git-mirror --check                   # GitHub vs GitLab by ls-remote; exit 1 on drift, changes nothing
 tail -n 5 ~/Library/Logs/git-mirror/runs.log
 launchctl kickstart gui/$(id -u)/com.pieterdejong.gitmirror   # run the weekly job now

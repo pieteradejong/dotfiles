@@ -55,6 +55,9 @@ CATALOG = {
         {"id": "weekly", "name": "Weekly clean", "kind": "maintenance",
          "trigger": {"type": "schedule", "label": "com.example.weekly", "times": ["09:00"], "days": "sun"},
          "script": "clean.sh", "log": "", "checks": [{"launchd": "com.example.weekly"}]},
+        {"id": "monthly", "name": "Monthly canary", "kind": "maintenance",
+         "trigger": {"type": "schedule", "label": "com.example.monthly", "times": ["12:00"], "days": "monthly", "day": 1},
+         "script": "canary.sh", "log": ""},
         {"id": "findings", "name": "Audit", "kind": "maintenance",
          "trigger": {"type": "schedule", "label": "com.example.audit", "times": ["10:00"], "days": "sun"},
          "script": "audit.sh", "log": "", "checks": [{"launchd": "com.example.audit", "ok_exit": [0, 1]}]},
@@ -149,6 +152,11 @@ class FlowsMapTest(unittest.TestCase):
             self.assertIn(f'data-key="flow:{f["id"]}"' if f["kind"] == "backup" else "<h4>", text)
         for view in ('id="map"', 'id="when"', 'id="cov"', 'id="maint"', "Needs attention (6)"):
             self.assertIn(view, text)
+
+    def test_monthly_flow_is_listed_with_its_day(self):
+        page = self.run_map("--stdout").stdout
+        self.assertIn("Every month: day 1, 12:00", page)
+        self.assertIn("monthly, day 1 12:00", page)
 
     def test_escaping(self):
         text = self.run_map("--stdout").stdout

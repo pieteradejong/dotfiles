@@ -154,6 +154,9 @@ def cadence(trigger):
     for i, day in enumerate(WEEKDAYS):
         if day in t:
             return {"kind": "weekly", "weekday": i, "hour": hour, "minute": minute}
+    m = re.search(r"monthly on the (\d{1,2})", t)
+    if m:
+        return {"kind": "monthly", "day": int(m.group(1)), "hour": hour, "minute": minute}
     if "daily" in t:
         return {"kind": "daily", "hour": hour, "minute": minute}
     if "watchpaths" in t or "every" in t:
@@ -163,12 +166,12 @@ def cadence(trigger):
 
 def due_in(cad, since, until):
     """The scheduled time that fell inside the window, or None."""
-    if cad["kind"] not in ("daily", "weekly"):
+    if cad["kind"] not in ("daily", "weekly", "monthly"):
         return None
     d = since.date()
     while d <= until.date():
         at = datetime(d.year, d.month, d.day, cad["hour"], cad["minute"])
-        if since < at <= until and (cad["kind"] == "daily" or at.weekday() == cad["weekday"]):
+        if since < at <= until and (cad["kind"] == "daily" or at.weekday() == cad.get("weekday") or at.day == cad.get("day")):
             return at
         d += timedelta(days=1)
     return None
@@ -509,7 +512,7 @@ def job_status(row, lc, since, until, incomplete):
     elif due and not (ev.get("ran") and ev["ran"] >= due - timedelta(minutes=5)):
         job["status"] = "missing"
         act = act or f"{short}: due {due:%a %H:%M} but no run since"
-    elif cad["kind"] == "weekly" and not due:
+    elif cad["kind"] in ("weekly", "monthly") and not due:
         job["status"] = "not due"
     elif cad["kind"] == "watch" and ev["result"].startswith("no activity"):
         job["status"] = "idle"

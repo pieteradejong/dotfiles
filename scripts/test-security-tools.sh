@@ -320,6 +320,9 @@ case "$*" in
   "auth status"*)   echo "  - Token scopes: 'repo'"; exit 0 ;;
   "api user/keys --jq length"*) echo 2; exit 0 ;;
   "api user/keys"*) echo "2024-01-01T00:00:00Z"; exit 0 ;;
+  # D121: the uncloned repos of section 4, only in its own test (GH_UNCLONED).
+  *diskUsage*) [ -n "$GH_UNCLONED" ] || exit 1; printf 'far\tpieteradejong/far\tPRIVATE\t10\n'; exit 0 ;;
+  "repo clone pieteradejong/far"*) git clone -q --mirror "$GH_UNCLONED" "$4"; exit ;;
   # One public repo, compliant on the enforced settings, with code-scanning alerts and a report.
   "repo list"*)     printf 'pubrepo\tpieteradejong/pubrepo\tPUBLIC\tfalse\tfalse\tpieteradejong\t2026-11-01T00:00:00Z\n'; exit 0 ;;
   "api --paginate repos/pieteradejong/pubrepo/code-scanning/alerts"*) printf 'high\nmedium\nnone\n'; exit 0 ;;
@@ -537,6 +540,60 @@ mkdir -p "$A/first"
 HOME="$A/home" DEV_ROOT="$A/dev" PATH="$A/bin:$REAL_PATH" "$DOTFILES_DIR/scripts/security-audit.sh" --quick --no-notify --out "$A/first" > "$OUT" 2>&1
 grep -q 'first full report in' "$(first "$A"/first/security-audit-*.md)" 2>/dev/null \
   && pass "a run with no previous report says so instead of diffing" || fail "first-run delta message missing"
+# D121: the GitHub sections run once a calendar month; the other weeks repeat their findings.
+M="$A/month"; mkdir -p "$M"; this="$(date +%Y-%m-%d)"; base="$(date +%Y-%m)-00"   # sorts before today, same month
+sections() { # <file>: a full report with the GitHub sections
+  { printf '# Weekly security & privacy audit — x\n\n## 1. Commit/push gate\n\n- ok\n\n## 3. GitHub repo settings\n\n- **WARN** 7 repo(s) from the last check\n  - a detail line\n'
+    printf '\n## 7. GitHub account\n\n- SSH keys on the account: 99\n\n## 11. CI status\n\n- **FAIL** CI red: carried-repo\n\n## 12. Code scanning and private vulnerability reports\n\n- fine\n'; } > "$1"
+}
+month_run() {
+  AUDIT_LOG_DIR="$A/month-logs" AUDIT_CACHE_DIR="$A/month-cache" DEV_ROOT="$A/dev" PATH="$A/bin:$REAL_PATH" \
+    "$DOTFILES_DIR/scripts/security-audit.sh" --quick --no-notify --out "$M" "$@" > "$OUT" 2>&1
+}
+r="$M/security-audit-$this.md"
+sections "$M/security-audit-$base.md"; : > "$A/ci-status.calls"
+month_run
+grep -q '^- \*\*WARN\*\* 7 repo(s) from the last check$' "$r" && grep -q '^  - a detail line$' "$r" && grep -q 'account: 99' "$r" \
+  && grep -q '^- \*\*FAIL\*\* CI red: carried-repo$' "$r" && [ ! -s "$A/ci-status.calls" ] \
+  && pass "GitHub already checked this month: the findings are repeated, GitHub is not asked" || fail "monthly sections not repeated"
+[ "$(grep -c "^- last checked $base — GitHub sections" "$r")" = 4 ] && pass "each repeated section says when it was checked" || fail "repeated sections lack the check date"
+sed -n '/^## Since last run/,/^## 1\./p' "$r" | grep -qE 'carried-repo|7 repo' && fail "a repeated finding counted as new or resolved" || pass "a repeated finding is neither new nor resolved"
+month_run --github
+! grep -q 'carried-repo$' <(grep '^- \*\*' "$r") && [ -s "$A/ci-status.calls" ] && pass "--github checks GitHub again now" || fail "--github did not check GitHub again"
+: > "$A/ci-status.calls"; printf -- '- **FAIL** settings sweep could not run (exit 2): offline\n' >> "$M/security-audit-$base.md"
+month_run; [ -s "$A/ci-status.calls" ] && pass "a GitHub check that could not run is tried again, not repeated" || fail "a failed GitHub check was repeated"
+rm "$M/security-audit-$base.md"; sections "$M/security-audit-2020-01-05.md"; : > "$A/ci-status.calls"
+month_run; [ -s "$A/ci-status.calls" ] && pass "a new month: GitHub is checked again" || fail "a new month did not check GitHub"
+
+# D121: section 4 scans an uncloned repo again only when it, the rules or gitleaks changed.
+F="$A/far"; mkdir -p "$F/bin" "$F/dev" "$F/out"; cp "$A/bin/gh" "$F/bin/gh"; echo '[]' > "$F/hits"; echo 1.0 > "$F/version"
+cat > "$F/bin/gitleaks" <<EOF2
+#!/bin/bash
+[ "\$1" = version ] && { cat "$F/version"; exit 0; }
+case "\$*" in *mirrors/far.git*) echo scan >> "$F/scans" ;; esac
+while [ \$# -gt 0 ]; do [ "\$1" = --report-path ] && cp "$F/hits" "\$2"; shift; done
+EOF2
+chmod +x "$F/bin/gitleaks"
+git init -q "$F/src"; echo one > "$F/src/f"; git -C "$F/src" add f; git -C "$F/src" commit -q -m one
+far_run() { # sets SCANS: how often gitleaks scanned the repo in this run
+  : > "$F/scans"
+  GH_UNCLONED="$F/src" AUDIT_LOG_DIR="$F/logs" AUDIT_CACHE_DIR="$F/cache" DEV_ROOT="$F/dev" SKIPLIST_FILE="$S/skiplist.conf" \
+    TEMPLATE_VERSIONS="$A/bin/template-versions" PATH="$F/bin:$REAL_PATH" \
+    "$DOTFILES_DIR/scripts/security-audit.sh" --github --no-notify --out "$F/out" > "$OUT" 2>&1
+  SCANS="$(num "$(wc -l < "$F/scans")")"
+}
+num() { printf '%s' "$1" | tr -dc '0-9'; }
+far_is() { if [ "$SCANS" = "$1" ]; then pass "$2"; else fail "$2 (scanned $SCANS times, expected $1)"; fi; }
+far_run; far_is 1 "an uncloned repo is scanned the first time"
+far_run; far_is 0 "the same refs, rules and gitleaks after a clean scan: not scanned again"
+grep -q '0 scanned, 1 unchanged since a clean scan' "$F/out/security-audit-$this.md" && pass "the report counts it as unchanged" || fail "the report does not count the unchanged repo"
+echo two >> "$F/src/f"; git -C "$F/src" commit -q -am two; far_run; far_is 1 "a new commit: scanned again"
+echo 1.1 > "$F/version"; far_run; far_is 1 "a new gitleaks version: scanned again"
+touch -t 202001010000 "$F/cache/clean/far"; far_run; far_is 1 "a clean scan over 90 days old: scanned again"
+echo '[{"RuleID":"x","Fingerprint":"abc:f:x:1"}]' > "$F/hits"; echo 1.2 > "$F/version"
+far_run; far_run; far_is 1 "a repo with a finding is scanned every time"
+grep -q 'FAIL\*\* pieteradejong/far (PRIVATE): gitleaks reports 1 secret' "$F/out/security-audit-$this.md" && pass "and its finding is reported every time" || fail "the finding is not reported again"
+
 git init -q "$A/repo-out"
 HOME="$A/home" DEV_ROOT="$A/dev" PATH="$A/bin:$REAL_PATH" "$DOTFILES_DIR/scripts/security-audit.sh" --quick --no-notify --out "$A/repo-out" > "$OUT" 2>&1; rc=$?
 [ "$rc" = 3 ] && pass "refuses to write its report into a git repo" || fail "report into git repo exit $rc"

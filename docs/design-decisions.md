@@ -4971,3 +4971,37 @@ was one before-and-after reading in each weekly cleanup report.
 
 **Verified:** 2026-12-25. All 38 `./test.sh` suites pass: `memwatch` 15, `bin` 376, `app` 16 and `control-room` 32 tests pass. `bin/maintenance --plain` on
 this Mac showed Chrome at 30.6 GB. The mobile audit of `/memory` with made-up samples: 0 FAIL, 0 WARN on 5 devices.
+
+## D121 — GitHub is checked monthly, and unchanged content is not checked twice · 2026-12-25
+
+**Problem.** The full test suite ran on GitHub on every push: 43 runs in 30 days, 1 of them green, most stopped at the 20-minute
+limit. The weekly `git-mirror` run grew from 1.3 to 8.5 hours, though most repos had not changed. The audit
+scanned the full history of the same unchanged repos every week. Pieter wants GitHub work monthly, and no second check
+of identical content.
+
+**Decision.**
+- *Monthly:* the `tests` job in CI (also by hand), the deploy canary, and the audit's GitHub sections. In the other weeks
+  the audit repeats their findings with the date they were checked, so an open finding never drops out of the report.
+- *Every push:* the secret scan and the `private/` guard. A leaked secret cannot wait a month.
+- *Skipped when unchanged, by hash:* `git-mirror` compares the branches and tags on both sides, and a git commit ID is a hash
+  of the content and history. The audit hashes a repo's refs with the rules, the script and the gitleaks version.
+  `./test.sh` hashes the bytes of a suite's input files, its command and the tool versions (`scripts/test/seen.sh`).
+- *Only a pass is remembered*, and for 90 days at most. A finding, a partial scan or a failed update is checked again.
+- A suite is on the skip list only if it passes in a copy of the repo that holds nothing but its listed inputs
+  (`scripts/test-seen.sh --prove`). Suites that read this Mac's live state always run.
+  One exception: a `dotaudit` check runs the audit over the real `~/dev` to catch it running out of processes. It tests the
+  audit's code, so changes in `~/dev` do not make the suite run again.
+
+**Rejected.**
+- *The whole audit monthly.* `deploy` needs an audit at most 7 days old, and the local checks cost GitHub nothing.
+- *Hashing settings, key ages or dependency versions.* They change without any file changing, so they are only checked less often.
+- *Parallel CI jobs* to fit the 20 minutes. A monthly run can take an hour.
+- *Skipping by modification time.* A checkout changes times without changing content, and the reverse can happen too.
+
+**Cost.** A GitHub setting that drifts, or a red workflow in another repo, can go unseen for a month. A test that only fails on
+GitHub's runner shows up at the next monthly run. A new input of a listed suite must be added to `seen_inputs`.
+
+**Verified:** 2026-12-25. All 39 `./test.sh` suites pass (`shellcheck` after one fix). `dotaudit`, `maint`, `gate`, `gitmirror` and
+`deploycanary` pass with the same number of checks in a copy with only their inputs; the first try showed that `dotaudit` lacked
+two. `git-mirror --check` on the real repos: 148 of 182 have equal refs, so the next run skips them. `launchctl print` shows
+the canary on day 1 at 12:00. Not seen yet: a monthly CI run and a mirror run that skips (`TODO.md`).

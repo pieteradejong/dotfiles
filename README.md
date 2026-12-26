@@ -213,8 +213,9 @@ reasoning in [docs/design-decisions.md](docs/design-decisions.md). In short:
   blocked everywhere; personal data is blocked on the way to a public remote.
 - **Private material lives in `private/`**, a separate private repo cloned in place. It is
   gitignored, refused by the gate at commit and push, and refused again by CI.
-- **CI** runs a full-history gitleaks scan, the `private/` guard and `./test.sh` on every push.
-- **Weekly**, `scripts/security-audit.sh` audits every repo, GitHub's settings and this machine.
+- **CI** runs a full-history gitleaks scan and the `private/` guard on every push, and `./test.sh` once a month (D121);
+  run it here before pushing. A suite whose files and tools are unchanged since it passed is skipped; `--all` runs all.
+- **Weekly**, `scripts/security-audit.sh` audits every repo and this machine; the GitHub part runs once a month.
 
 **Quick safety check** before committing here (about a second): `security/gate.sh scan-tree`
 checks everything `git add -A` would commit (secrets, credential files, personal data) and prints

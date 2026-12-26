@@ -122,7 +122,8 @@ Production-shaped projects add `prod`, `debug`, `type-check`.
   (`PROJECT_MANIFEST_ERE` in `security/patterns.sh`) must have a `test.sh` that runs a real test
   command, and a workflow that runs `./test.sh` on every push. The push gate, local and in CI, blocks
   `no-test-sh`, `test-sh-shallow` and `no-tests-ci`. Existing repos meet it on their next push, not
-  in a sweep. The gate checks the wiring and runs nothing; CI runs the tests. After a push, the
+  in a sweep. `dotfiles` itself runs its suite monthly in CI, because it takes longer than a push is
+  worth; its secret scan stays on every push (D121). The gate checks the wiring and runs nothing; CI runs the tests. After a push, the
   run is watched: red CI is not done (`claude/CLAUDE.md` § Commit and push), and `ci-status.py`
   reports a red tests workflow as a FAIL.
 - **A repo with a manifest has an `unused-deps` step** (D94): pinned `npx --yes knip@<exact> --dependencies`

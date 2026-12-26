@@ -4,6 +4,19 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-25 — GitHub monthly, and nothing unchanged is checked twice (D121)
+
+**Asked:** what runs on GitHub, make it weekly at most and probably monthly, and don't check again what was already checked,
+byte for byte.
+
+**Done:** the full tests in CI and the deploy canary run monthly; the audit asks GitHub once a month and repeats its findings
+in between. `git-mirror`, the audit's scan of uncloned repos and the slow `./test.sh` suites skip what is unchanged by hash.
+The secret scan stays on every push.
+
+**Found on the way:** the audit said nothing when it could not list the GitHub repos; it now FAILs.
+
+**Open:** `TODO.md`, the D121 lines.
+
 ## 2026-12-25 — Memory history: `memwatch`, `maintenance --trend` and a Memory page (D120)
 
 **Asked:** why the Mac is slow, then improvements to the maintenance scripts, launchd and visualizations, built in the repo
