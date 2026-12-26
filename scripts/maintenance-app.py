@@ -10,6 +10,8 @@ Reads ~/dev/audit-reports/daily/daily-*.json (written by scripts/daily-report.py
   /day/YYYY-MM-DD    one day's report, its markdown rendered (escape first, then a small subset)
   /day/YYYY-MM-DD.md that day's markdown, as text
   /live              "today so far": daily-report.py's collector run in memory; writes nothing
+  /memory            memory per app now and over 7 days, from bin/memwatch's samples (D120,
+                     scripts/memory-page.py)
   /dashboard         the weekly audit dashboard (dashboard.html beside the reports)
   /flows             the flows page (flows/flows.html beside the reports): flow map, Scripts graph,
                      Run history (D89, D95); the daily report rebuilds it every morning
@@ -31,6 +33,7 @@ import importlib.util
 import json
 import os
 import re
+import time
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -55,6 +58,8 @@ def load(name, file):
 
 DASH = load("audit_dashboard", "audit-dashboard.py")
 esc = DASH.esc
+MW = load("memwatch", "memwatch.py")
+MEM = load("memory_page", "memory-page.py")
 
 CSS = DASH.CSS + """
 .grid-wrap{overflow:auto;border:1px solid var(--line);border-radius:6px}
@@ -204,7 +209,7 @@ def render_markdown(text):
 
 def page(title, body):
     sub = ('<nav class="sub"><div><a href="/maintenance">Overview</a><a href="/live">Today so far</a>'
-           '<a href="/dashboard">Weekly audit dashboard</a><a href="/flows">Flows, scripts &amp; runs</a></div></nav>')
+           '<a href="/memory">Memory</a><a href="/dashboard">Weekly audit dashboard</a><a href="/flows">Flows, scripts &amp; runs</a></div></nav>')
     return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             f"<title>{esc(title)} · Control room</title><style>{CSS}{NAV_CSS}</style></head><body>{nav('maintenance')}"
@@ -307,6 +312,11 @@ def overview(reports):
     return page("Maintenance", body)
 
 
+def memory_page():
+    now = time.time()
+    return page("Memory", f"<style>{MEM.CSS}</style>{MEM.body(MW.read_samples(now - 7 * 86400), now)}<script>{MEM.JS}</script>")
+
+
 def day_page(d, md_text, live=False):
     title = "Today so far" if live else f"Daily report {d['date']}"
     raw = "" if live else f'<a class="live" href="/day/{esc(d["date"])}.md">raw markdown</a>'
@@ -379,6 +389,8 @@ class App(BaseHTTPRequestHandler):
                 rep = cfg["report_mod"]
                 d, _ = rep.collect(None, rep.load_state())  # in memory: no file and no state written
                 return self.send(200, day_page(d, rep.render_md(d), live=True))
+            if path == "/memory":
+                return self.send(200, memory_page())
             if path == "/dashboard":
                 f = reports.parent / "dashboard.html"
                 if not f.is_file():

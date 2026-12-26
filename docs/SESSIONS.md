@@ -4,6 +4,19 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-25 — Memory history: `memwatch`, `maintenance --trend` and a Memory page (D120)
+
+**Asked:** why the Mac is slow, then improvements to the maintenance scripts, launchd and visualizations, built in the repo
+that fits best. That is this one: the command, the tab and the plists were already here.
+
+**Done:** `bin/memwatch` samples memory every 10 minutes under launchd (`com.pieterdejong.memwatch`, installed);
+`maintenance` counts compressed memory; `maintenance --trend` and the control room's `/memory` page draw the history.
+
+**Found on the way:** resident size hid most of the problem (Chrome: 6.4 GB shown, 31 GB held). The dashboard's chart
+colours fail a colour-blindness check.
+
+**Open:** `TODO.md`, the D120 lines.
+
 ## 2026-12-24 — Weekly cloud canary: upload to and download from S3, Drive and B2 (D118)
 
 **Asked:** weekly canaries in the maintenance scripts that test upload and download for S3, Google Drive and Backblaze

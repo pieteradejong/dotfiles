@@ -29,6 +29,7 @@ Replaces the old `weekly-cleanup.md` and `mac-maintenance.md`.
 | [Disk cleanup](#weekly-disk-cleanup) | `bin/weekly-disk-cleanup.sh` | Sundays 09:00 | `weekly-disk-cleanup.sh` | `--dry-run` | `~/dev/audit-reports/weekly-cleanup/weekly-cleanup-YYYY-MM-DD-HHMMSS.md` · `~/.weekly-disk-cleanup.log` · [notification and status line](#reports) | `./test.sh bin` (static + `--dry-run`, never a real run) | `macos/com.pieterdejong.weeklycleanup.plist` | D18, D20, D27, D60, D86 |
 | [Mac maintenance](#mac-maintenance-manual) | `scripts/mac-maintenance.sh` | by hand | `scripts/mac-maintenance.sh` | `--dry-run` | `~/dev/audit-reports/mac-maintenance/mac-maintenance-YYYY-MM-DD-HHMMSS.md` · `~/maintenance-YYYYMMDD.log` · [notification](#reports) | `./test.sh maint` (real run on a fake HOME, notifier and LLM unloader stubbed) · `./test.sh llmidle` | — | D29, D60, D86, D91 |
 | [X follower review](#weekly-x-follower-review) | `projects/twittertools/scripts/weekly_followers.sh` (outside this repo) | Mondays 09:00 · **not installed yet** | `scripts/weekly_followers.sh --no-mail` | none: every run is a paid API read (~$1.30) | `twittertools/logs/follower_watch.log` (no longer mailed: `mail-report` is retired, D60) | twittertools `./test.sh followers` (fake API, stub mail); plist: `./test.sh bin` | `macos/com.pieterdejong.twitterfollowers.plist` | D53 |
+| [Memory history](#memory-history-memwatch) | `bin/memwatch` | every 10 minutes | `memwatch --sample` · `maintenance --trend` | `--apps` and `--trend` only read; `--sample` adds one line to its own log | `~/Library/Logs/memwatch/memwatch-YYYY-MM.jsonl` · the control room's Memory page · a notification while pressure lasts | `./test.sh memwatch`, `ruff` | `macos/com.pieterdejong.memwatch.plist` | D120 |
 | [Reports](#reports) | `bin/notify-local`, `bin/maintenance-status`, the dashboard | end of each run above; every session start | `maintenance-status` | read-only | Notification Center · session start · `dashboard.html` | `./test.sh bin`, `./test.sh tools` | — | D60 |
 | [Docs backup](#daily-docs-backup) | `~/docs/.backup/backup_docs.py` (outside this repo; targets `~/docs`, `~/dev`, `~/media/convos`) | daily 03:00 | `python3 ~/docs/.backup/backup_docs.py --execute` | without `--execute` | `~/docs/.backup/logs/` | — | `macos/com.pieterdejong.docsbackup.plist` | [policy/backups.md](policy/backups.md) |
 | [Media backup](#media-backup-to-s3-manual) | `bin/media-backup` (wrapper; logic in the private media repo) | by hand | `media-backup --execute` | dry run by default; `--offline` | `~/.cache/media-video-backup/upload-<ts>.log` | `./test.sh bin` (stub media repo, nothing uploaded) | — | D46 |
@@ -938,7 +939,7 @@ would make the Mac faster right away, the biggest gain first, each with a comman
 
   | Trigger | Advice |
   |---|---|
-  | One app holds ≥ 3 GB across all its processes (≥ 1.5 GB, and ✗, while memory pressure is warn or critical). A browser's helpers count toward the browser. | Close tabs or windows, or `osascript -e 'quit app "…"'` (a normal quit, never `kill`) |
+  | One app holds ≥ 3 GB across all its processes, compressed and swapped memory included (D120) (≥ 1.5 GB, and ✗, while memory pressure is warn or critical). A browser's helpers count toward the browser. | Close tabs or windows, or `osascript -e 'quit app "…"'` (a normal quit, never `kill`) |
   | Ollama holds models in memory | `llm-unload-idle.sh` (`--force` once a connected client is done) |
   | Colima is running with no container | `colima stop` |
   | Swap ≥ 4 GB (✗ from 8 GB), or compressed memory ≥ 25% of RAM | Up ≥ 7 days: restart when convenient. Otherwise: quit the biggest app. Swap drains only as apps quit or the Mac restarts. |
@@ -963,6 +964,22 @@ would make the Mac faster right away, the biggest gain first, each with a comman
   heartbeat). `--plain`, `NO_COLOR=1` or a pipe give plain text.
 - **For deeper work:** `mac-maintenance.sh --dry-run` for the full report, and
   `weekly-disk-cleanup.sh --dry-run` for what a cleanup would free.
+
+## Memory history: `memwatch`
+
+`bin/memwatch` answers which app is growing, and since when
+([D120](design-decisions.md#d120--memory-is-measured-with-compressed-memory-included-and-sampled-every-10-minutes--2026-12-25)).
+It counts compressed and swapped memory, which `ps` leaves out.
+
+- **Every 10 minutes** launchd runs `memwatch --sample` (about 3 s; up to 30 s on a busy Mac, because launchd holds it back). It adds one JSON line: pressure, swap,
+  compressor, free disk and the 15 biggest apps, by name only.
+- **A notification** comes after 3 samples in a row at `warn` or `critical`, at most once every 6 hours. A gap of more
+  than 45 minutes (the Mac asleep) starts the count again.
+- **In the terminal:** `maintenance --trend` (or `--trend 30`) draws sparklines.
+- **In the browser:** the control room's Maintenance tab → **Memory**: memory per app now, swap and compressed memory
+  over 7 days with restarts marked, and memory by app over time. A hole in a chart is the Mac asleep or off.
+- **Stop it:** `launchctl bootout gui/$(id -u)/com.pieterdejong.memwatch`. The samples stay; nothing prunes them (about
+  4 MB a month at most).
 
 ## Reading the output in a terminal
 

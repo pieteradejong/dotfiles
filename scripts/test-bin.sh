@@ -1838,6 +1838,18 @@ MT_CODE="$(grep -vE '^[[:space:]]*#' "$MT")"
   && pass "DO NOW only prints its commands; the only probes are colima status and docker ps" \
   || fail "bin/maintenance runs an action"
 
+# Memory per app from memwatch (D120): compressed memory counts; without it, the resident sizes.
+printf '#!/bin/sh\n[ "$1" = --apps ] && printf "31000\\t126\\tBig Browser\\tapp\\n900\\t2\\ttool\\tcli\\n"\n[ "$1" = --trend ] && echo "trend args: $*"\nexit 0\n' > "$MTD/mw"; chmod +x "$MTD/mw"
+STUB_CPU_TOP=10.0 STUB_RSS=mid MEMWATCH_BIN="$MTD/mw" mt
+donow | grep -qx '  ⚠ Big Browser holds 30.3 GB in 126 processes — close tabs or windows, or quit it:' && ! donow | grep -q 'Fake App' \
+  && grep -qx '   31000 MB  Big Browser' "$OUT" \
+  && pass "app sizes come from memwatch --apps, compressed memory included, also listed under Memory" || fail "memwatch sizes: $(donow | tr '\n' '|')"
+STUB_CPU_TOP=10.0 STUB_RSS=big MEMWATCH_BIN="$MTD/none" mt
+donow | grep -q '^  ⚠ Big Browser holds 3.3 GB' && ! grep -q '^Top apps' "$OUT" \
+  && pass "no memwatch → the resident sizes, as before" || fail "memwatch fallback: $(donow | tr '\n' '|')"
+MEMWATCH_BIN="$MTD/mw" mt --trend 3; a="$(cat "$OUT")"; MEMWATCH_BIN="$MTD/mw" mt --trend 3 4; rc=$?
+[ "$a" = "trend args: --trend 3" ] && [ "$rc" = 2 ] && pass "--trend [DAYS] hands over to memwatch; extra arguments exit 2" || fail "--trend: $a rc=$rc"
+
 header "dir-dupes: look-alike directory names, read-only (invented fixtures)"
 
 DD="$BIN_DIR/dir-dupes"; TAB="$(printf '\t')"

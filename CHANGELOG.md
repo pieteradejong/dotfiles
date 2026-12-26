@@ -7,6 +7,7 @@ History before this file: `git log`.
 ## [Unreleased]
 
 ### Changed
+- `bin/maintenance` (D120): app sizes include compressed and swapped memory, so DO NOW names apps it used to miss; the Memory section lists the top 5 apps that way. It takes about 3 s longer.
 - `claude/CLAUDE.md` (copied to `~/.claude/CLAUDE.md`) § Security & privacy floor: copyrighted third-party material never goes into anything pushed or published publicly; private cloud backups are exempt (D119). `scripts/claude-config-check.py` fails when the rule is missing, and the go-public checklist in `docs/policy/security-and-privacy.md` has the matching check.
 - `bin/cloud-check` (D118): with `--bucket`, sign-in opens that bucket instead of listing all of them; a rate limit is told apart from a refused key; a failed upload, a failed download and different bytes are reported separately; the S3 probe is always `STANDARD`. rclone's notices on stderr no longer count as content, which made `--write` fail on Drive.
 - `scripts/security-audit.sh --help` prints the whole header, sections 11 to 13 included, instead of its first 28 lines.
@@ -14,6 +15,7 @@ History before this file: `git log`.
 - `scripts/template-versions.py` reads manifests in a template's `backend/` and `frontend/` subfolders as well as its root (local-app's layout): the check shows them as `backend/requirements.txt` and so on, and `--apply` runs `npm install` in the right folder and snapshots and restores the subfolder manifests. The root `.nvmrc` still bounds `@types/node` found in a subfolder. 2 new cases in `scripts/test-template-versions.py`.
 
 ### Added
+- `bin/memwatch` (D120), every 10 minutes (`com.pieterdejong.memwatch`): samples pressure, swap, compressed memory, free disk and the 15 biggest apps, and notifies when pressure lasts for 3 samples. `maintenance --trend [DAYS]` and the control room's new Memory page (`/memory`) draw the samples. New `./test.sh memwatch` suite.
 - `scripts/cloud-canary.sh` (D118), Mondays 12:00 (`com.pieterdejong.cloudcanary`): uploads a tiny probe to S3, Google Drive and Backblaze B2, downloads it and compares the bytes. Exit 1 when a remote fails, 2 when blocked. New `./test.sh cloudcanary` suite, a `cloudcanary` row in the daily report, and a diagram in `docs/maintenance.md` § Cloud canary.
 - `bin/cloud-check --summary` (D118): one tab-separated line (state, remote, upload, download, reason, seconds) for scripts, with the nightly backup's 10 low-level retries instead of 2.
 - `bin/dir-dupes` (D117): a read-only report of look-alike directory names under `~/dev` (possible duplicate folders, worktrees, empty folders), with size, last commit and remote as evidence and a private ignore file for reviewed pairs. It runs weekly as section 13 of `scripts/security-audit.sh` (info lines only), writing `~/dev/audit-reports/dir-dupes/dir-dupes-YYYY-MM-DD.{md,tsv}`; `bin/maintenance` gains a DUPLICATES section that shows the newest report, with ⚠ when it is over 8 days old.

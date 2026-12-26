@@ -7,7 +7,7 @@
 #                                        actionlint | zsh-syntax | ruff | bin | gate | tools |
 #                                        dotaudit | containers | maint | pwdgen | logs |
 #                                        docs | claudemd | claudecfg | templates | latestdeps | models | cistatus |
-#                                        canary | deploycanary | cloudcanary | dags |
+#                                        canary | deploycanary | cloudcanary | memwatch | dags |
 #                                        entry |
 #                                        restore
 #   ./test.sh --verbose       pass --verbose through to each suite
@@ -71,6 +71,9 @@
 #   deploycanary scripts/test-deploy-canary.sh  (deploy-canary.sh: good/bad/fix phases through
 #                                                the real gate to a local stand-in remote,
 #                                                stub deploy, gh and curl; offline)
+#   memwatch    scripts/test-memwatch.py        (memwatch, D120: top/ps parsing, per-app totals, the
+#                                                log, the alert rule, --trend, the Memory page, the
+#                                                plist; stub top/ps/sysctl/notifier, offline)
 #   cloudcanary scripts/test-cloud-canary.sh    (cloud-canary.sh over the real cloud-check and a
 #                                                stub rclone: upload, download, compare, retries,
 #                                                blocked vs failed, dry run, report; offline)
@@ -130,7 +133,7 @@ for a in "$@"; do
     --verbose) VERBOSE="--verbose" ;;
     --docker)  DOCKER=1 ;;
     --list)    LIST=1 ;;
-    toolchain|coverage|scan|shellcheck|actionlint|zsh-syntax|ruff|bin|gate|tools|dotaudit|containers|maint|llmidle|pwdgen|logs|docs|claudemd|claudecfg|templates|latestdeps|models|hfmodels|cistatus|canary|deploycanary|cloudcanary|gitmirror|daily|flows|views|dags|control-room|app|notes|mobile|entry|restore) ONLY="$a" ;;
+    toolchain|coverage|scan|shellcheck|actionlint|zsh-syntax|ruff|bin|gate|tools|dotaudit|containers|maint|llmidle|pwdgen|logs|docs|claudemd|claudecfg|templates|latestdeps|models|hfmodels|cistatus|canary|deploycanary|cloudcanary|memwatch|gitmirror|daily|flows|views|dags|control-room|app|notes|mobile|entry|restore) ONLY="$a" ;;
     -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 2 ;;
   esac
@@ -209,6 +212,7 @@ bin/agents-app
 bin/control-room
 bin/notes-app
 bin/mem-report
+bin/memwatch
 bin/write-report
 "
 
@@ -291,6 +295,9 @@ scripts/app/control-room.py
 scripts/app/models.py
 scripts/app/test-control-room.py
 scripts/maintenance-app.py
+scripts/memory-page.py
+scripts/memwatch.py
+scripts/test-memwatch.py
 scripts/test-maintenance-app.py
 scripts/notes-app.py
 scripts/test-notes-app.py
@@ -339,6 +346,7 @@ suite_what() {
     canary)     echo "template canary through the real gate to a local stand-in remote: copy, rewrite, push, wait (offline)" ;;
     deploycanary) echo "deploy canary through the real gate to a local stand-in remote: good green, bad held, fix green; blocked vs red (offline)" ;;
     cloudcanary) echo "cloud canary over the real cloud-check and a stub rclone: upload, download, compare, retries, blocked vs failed, dry run (offline)" ;;
+    memwatch)   echo "memory per app with compressed memory, the sample log, the alert rule, --trend, the Memory page (stub tools, offline)" ;;
     gitmirror)  echo "bin/git-mirror against stub GitHub/GitLab: exclusions, private-only create, push, prune, drift, no token leak, run log (offline)" ;;
     daily)      echo "the daily report over a fake HOME and ~/dev: jobs, repos, TODO diff, privacy (offline)" ;;
     flows)      echo "the backup and maintenance flows page over a fake HOME: statuses, coverage, privacy (offline)" ;;
@@ -544,6 +552,7 @@ run_suite flows    python3 scripts/test-flows-map.py $VERBOSE
 run_suite views    python3 scripts/test-flows-views.py $VERBOSE
 run_suite dags     python3 scripts/test-flows-dags.py $VERBOSE
 run_suite control-room python3 scripts/app/test-control-room.py $VERBOSE
+run_suite memwatch python3 scripts/test-memwatch.py $VERBOSE
 run_suite app      python3 scripts/test-maintenance-app.py $VERBOSE
 run_suite notes    python3 scripts/test-notes-app.py $VERBOSE
 run_suite mobile   bash scripts/test-mobile-vetting.sh

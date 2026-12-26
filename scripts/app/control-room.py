@@ -10,7 +10,7 @@ bookmark. notes-app stays its own app. Tabs, each with the same nav:
                  flags), then every flagged plist, then the rest on request
   /models        local models: what is in memory now, what Ollama has installed against the lineup,
                  the Hugging Face cache, disk free (scripts/app/models.py, D101), refreshed every 10 s
-  /maintenance, /day/YYYY-MM-DD[.md], /live, /dashboard, /flows
+  /maintenance, /memory, /day/YYYY-MM-DD[.md], /live, /dashboard, /flows
                  the maintenance pages (scripts/maintenance-app.py)
   /api/agents, /api/models, /api/summary, /api/days, /api/day/YYYY-MM-DD   the same data as JSON
 
@@ -55,7 +55,7 @@ MA, DR = A.MA, A.DR                          # maintenance pages and handler; th
 NA = MA.load("notes_app", "notes-app.py")    # load_token (D81)
 E = html.escape
 CSP = A.CSP
-TAB_PATHS = {"/", "/agents", "/launchd", "/models", "/maintenance", "/live", "/dashboard", "/flows"}
+TAB_PATHS = {"/", "/agents", "/launchd", "/models", "/maintenance", "/memory", "/live", "/dashboard", "/flows"}
 INVENTORY_TTL = 30  # seconds: launchctl print per LaunchDaemon is slow, so the plist inventory is cached
 _inventory = {"t": 0.0, "rows": None}
 

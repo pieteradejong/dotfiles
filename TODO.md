@@ -6,6 +6,10 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
 
 ## Verify after the next scheduled runs
 
+- [ ] D120, 2026-12-25: after a week (2027-01-01), open the control room's Memory page and `maintenance --trend`: are the samples 10 minutes apart, and are the alerts useful or too many (thresholds at the top of `scripts/memwatch.py`)?
+- [ ] D120, 2026-12-25: restart the control room so it serves `/memory`: `launchctl kickstart -k gui/$(id -u)/com.pieterdejong.controlroom`.
+- [ ] D120, 2026-12-25: not built yet, Pieter to pick: flag Claude sessions older than 3 days and Finder above 1 GB in `maintenance`; a disk forecast chart; `Nice` and `LowPriorityIO` for `weeklycleanup`; a time limit and its own slot for `gitmirror` (its 2026-12-20 run overlapped `deploycanary`).
+- [ ] D120, 2026-12-25: the audit dashboard's chart colours (`--c1`…`--c8` in `scripts/audit-dashboard.py`) fail the colour-blindness check: orange and green look alike. Move them to the Memory page's set.
 - [ ] D118, 2026-12-24: get the cloud canary green on all three remotes (Drive passed 2026-12-24; S3 and B2 are left), then fill in D118's Verified line. Pieter: the new AWS key and the B2 key (steps in the media repo's `TODO.md`, 2026-12-10 items), and Drive's own client ID (the "personal Google Drive client_id" item below). After each: `scripts/cloud-canary.sh --only s3` (or `b2`, `drive`).
 - [ ] D118, 2026-12-24: after Monday 2026-12-28 12:00, check that `~/dev/audit-reports/cloud-canary/cloud-canary-2026-12-28.md` exists and that Tuesday's daily report has the `cloudcanary` row.
 - [ ] D118, 2026-12-24: decide on the unmerged branch `cursor/cloud-storage-health-d3ff` (2026-12-09): a read-only cloud tile for the control room. If wanted, let it read the canary's newest `.tsv` instead of calling the providers itself.

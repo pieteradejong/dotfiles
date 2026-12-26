@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#
+# memwatch — memory per app, compressed and swapped memory included, now and over time (D120).
+#
+# Usage: memwatch [--trend [DAYS]] | --apps | --sample [--no-notify]
+#
+#   (no args)       the same as --trend 7
+#   --trend [DAYS]  sparklines of swap, compressed memory and free disk, and the biggest apps
+#   --apps          one line per app, largest first: MB, processes, name, app|cli (tab-separated)
+#   --sample        add one sample to the log; launchd runs this every 10 minutes
+#
+# The code is scripts/memwatch.py; its --help has the fields, the alert rule and the privacy notes.
+set -euo pipefail
+case "${1:-}" in -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;; esac
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec python3 "$SCRIPT_DIR/../scripts/memwatch.py" "$@"

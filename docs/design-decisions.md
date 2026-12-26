@@ -4944,3 +4944,30 @@ public destination, not only git. `claude-config-check.py` requires the phrase, 
 
 **Verified:** `./test.sh claudecfg`, `./test.sh docs` and `./test.sh claudemd` pass, including the check that the live
 copy matches the repo's. Existing public repos were not scanned for copyrighted material.
+
+## D120 — Memory is measured with compressed memory included, and sampled every 10 minutes · 2026-12-25
+
+**Problem.** On a slow Mac with 21 GB of swap, `maintenance` said Chrome held 6.4 GB. It added up resident sizes (`ps`
+rss), which leave out memory that macOS has compressed or swapped; `top` put Chrome at 31 GB. Superhuman (0.6 against
+2.6 GB) stayed under the DO NOW limit altogether. And nothing recorded which app grew or when: the only history
+was one before-and-after reading in each weekly cleanup report.
+
+**Decision.** One script, `bin/memwatch` (`scripts/memwatch.py`), measures memory per app from `top`'s MEM and CMPRS columns.
+- `maintenance` takes its app sizes from `memwatch --apps`, and falls back to resident sizes when that gives nothing.
+- launchd runs `memwatch --sample` every 10 minutes: one JSON line, app names only.
+- `maintenance --trend` and the control room's `/memory` page draw the samples.
+- It notifies after 3 bad samples in a row, at most every 6 hours, so a short spike says nothing.
+- The page's colours are a set validated for colour-blind readers. The audit dashboard's own set failed that check
+  (its orange and green look alike), and is unchanged here.
+
+**Rejected.**
+- *Its own repo, or `MacOS-Performance-Monitor`.* The command, the tab and the launchd plists it extends are all here. The
+  Swift app keeps no history and reads resident sizes.
+- *`footprint` or `vmmap` per process.* More exact, but one call per process, for about 1000 processes.
+- *Quitting apps or old Claude sessions by itself.* D105 holds: it tells, Pieter acts.
+- *Reading trends from the weekly reports*, as the README planned. One reading a week cannot show what grew.
+
+**Cost.** About 3 s of low-priority CPU every 10 minutes (25 s of waiting on a busy Mac: launchd holds it back), and `maintenance` takes about 3 s longer.
+
+**Verified:** 2026-12-25. All 38 `./test.sh` suites pass: `memwatch` 15, `bin` 376, `app` 16 and `control-room` 32 tests pass. `bin/maintenance --plain` on
+this Mac showed Chrome at 30.6 GB. The mobile audit of `/memory` with made-up samples: 0 FAIL, 0 WARN on 5 devices.

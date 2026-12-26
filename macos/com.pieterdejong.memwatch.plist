@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Memory sampler: bin/memwatch, every 10 minutes (D120). One JSON line per run (pressure, swap,
+  compressed memory, free disk, the 15 biggest apps by name) in ~/Library/Logs/memwatch/, which
+  "maintenance" (its trend option) and the control room's Memory page draw. About 3 s of CPU per run.
+  Install:   cp macos/com.pieterdejong.memwatch.plist ~/Library/LaunchAgents/
+             launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.pieterdejong.memwatch.plist
+             (and update dotfiles/private/registers/launchd.md, D69)
+  Run now:   launchctl kickstart gui/$(id -u)/com.pieterdejong.memwatch
+  Remove:    launchctl bootout gui/$(id -u)/com.pieterdejong.memwatch
+  Runs missed while the Mac sleeps are skipped; a gap in the charts is the Mac asleep or off.
+  The script path goes through $HOME so no absolute home path is published here.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.pieterdejong.memwatch</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>-c</string>
+        <string>umask 077; mkdir -p "$HOME/Library/Logs/memwatch" &amp;&amp; exec "$HOME/dev/dotfiles/bin/memwatch" --sample &gt; "$HOME/Library/Logs/memwatch/launchd.out" 2&gt;&amp;1</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+    <key>StartInterval</key>
+    <integer>600</integer>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>Nice</key>
+    <integer>10</integer>
+    <key>LowPriorityIO</key>
+    <true/>
+</dict>
+</plist>

@@ -475,7 +475,7 @@ class ServerTest(ServerBase):
         self.assertNotIn("*:", out)
 
     def test_inputs_unchanged(self):
-        for path in ("/", "/agents", "/launchd", "/models", "/api/models", "/api/agents", "/api/summary", "/maintenance", "/live",
+        for path in ("/", "/agents", "/launchd", "/models", "/api/models", "/api/agents", "/api/summary", "/maintenance", "/memory", "/live",
                      "/day/2026-11-22", "/api/days"):
             self.assertIn(self.get(path)[0].status, (200, 404), path)
         self.run_app("--json")
@@ -483,7 +483,7 @@ class ServerTest(ServerBase):
 
 
     def test_every_tab_needs_the_token_and_has_the_nav(self):
-        for path in ("/", "/agents", "/launchd", "/models", "/maintenance", "/live", "/day/2026-11-22",
+        for path in ("/", "/agents", "/launchd", "/models", "/maintenance", "/memory", "/live", "/day/2026-11-22",
                      "/day/2026-11-22.md", "/api/summary", "/api/agents", "/api/models", "/api/days"):
             self.assertEqual(self.get(path, token=False)[0].status, 403, path)
             self.assertEqual(self.get(path, host="evil.example:80")[0].status, 403, path)

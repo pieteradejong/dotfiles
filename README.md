@@ -29,7 +29,7 @@ My macOS dev and home setup, kept in git for two reasons.
 | ✓ done | One drawn view for the maintenance scripts: steps, ✓/▷/✗ results, bars, heartbeat, summary table | `bin/maint-pretty` |
 | ✓ done | `maintenance`: load, CPU, memory, loaded models, disk, thermal and the scheduled jobs on one screen, in about 2 s, read-only | `bin/maintenance` |
 | planned | Counters inside the two slow steps (`12/48 projects`, `4/30 folders`) instead of only a heartbeat | `weekly-disk-cleanup.sh`, `--disk` |
-| planned | Trends: a sparkline of RAM pressure, swap and free disk over the last 30 runs, read from the saved markdown reports (`maintenance --trend`) | `bin/maintenance` |
+| ✓ done | Trends: sparklines of swap, compressed memory, free disk and the biggest apps from 10-minute samples (`maintenance --trend`), and charts in the control room (D120) | `bin/memwatch` |
 | planned | The same plain-symbol summary table at the end of each markdown report, so the file reads like the screen | `bin/write-report` |
 | planned | One shared colour switch (`NO_COLOR`/`FORCE_COLOR`/tty) instead of the copies in each script, if a third script needs it | `bin/` |
 | planned | `weekly-cleanup-check` and `maintenance-status` drawn through the same view when run in a terminal | `bin/maint-pretty` |
