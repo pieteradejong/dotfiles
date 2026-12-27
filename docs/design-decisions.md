@@ -5092,3 +5092,28 @@ That run showed `app` red: Home answered 500 without the private launchd registe
 **Verified:** 2026-12-26. `status.py --lines` and `maintenance-status` both show `gitmirror` as known and `cloudcanary` and
 `docsbackup` as failed. `./test.sh daily`: the git-mirror case covers known, the visible result, and an expired date.
 
+## D124 — The phone view is its own React Native app, fed one reduced summary a day through Supabase · 2026-12-26
+
+**Problem.** Pieter wants the control room on his iPhone as well as on the Mac, and one phone push a day (D123 addendum).
+The control room listens on `127.0.0.1` only, and the Mac sleeps much of the day, so the phone cannot simply ask it.
+
+**Decision.** Pieter's choices, in his words: the mobile daily dashboard is "a react native and optionally supabase app",
+and the backend is "the simplest possible supabase project".
+- The app is its own private project, `~/dev/projects/command-center`, from the `rn-supabase` template. Its backend is one
+  table of daily summaries that only its owner can read or write (that repo's decision 2).
+- This repo will upload one reduced summary a day from the daily report job: states, counts and job names. Never session
+  names, folders, notes or log lines. The uploader is not built yet.
+- This is an exception to D60 (no outside service in the maintenance path), limited to that summary.
+- The control room itself stays local and read-only. Tailscale, which Pieter also asked for, is for opening the full
+  control room from the phone's browser; the app does not need it.
+
+**Rejected.**
+- *The app reading `/api/summary` over a private network only.* It shows nothing while the Mac sleeps, and gives no push.
+- *Uploading the full summary.* Session names and folders can be private.
+- *A service-role key on the Mac.* A leaked one opens the whole project; the owner's own sign-in reaches only the owner's rows.
+
+**Cost.** Job names and counts leave the Mac. The phone shows the state as of the last upload, so the app shows its age.
+
+**Verified:** NOT YET for this repo: no uploader, no hosted project, no app on the phone. In the app's repo, its first
+commit `84dccca`: `./test.sh --integration` passes, with the owner-only access tested against a local Supabase.
+
