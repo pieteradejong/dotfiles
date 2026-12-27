@@ -132,7 +132,8 @@ class DailyReport(unittest.TestCase):
                         AUDIT_LOG=str(t / "audit.log"), CLEANUP_LOG=str(t / "none.log"),
                         BACKUP_REPORT=str(t / "backup.md"), BACKUP_REGISTER=str(t / "backup-state.md"), RCDEV_LOG_DIR=str(t / "rc"),
                         CLAUDE_PROJECTS=str(self.home / ".claude/projects"), GIT=str(t / "bin/git"),
-                        NOTIFY_BIN=str(t / "bin/no-notify"), FLOWS_MAP="")
+                        NOTIFY_BIN=str(t / "bin/no-notify"), FLOWS_MAP="",
+                        FLOWS_CATALOG=str(t / "no-catalog.json"))
 
     def tearDown(self):
         self.tmp.cleanup()

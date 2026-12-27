@@ -38,13 +38,13 @@ SESSION_MAX = 64 * 1024
 CSP = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; "
        "img-src data:; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
 # lower = more urgent; the list sorts by it
-RANK = {"waiting": 0, "failed": 1, "busy": 2, "running": 3, "idle": 4, "scheduled": 5, "loaded": 6,
-        "not loaded": 7}
+RANK = {"waiting": 0, "failed": 1, "known": 2, "busy": 3, "running": 4, "idle": 5, "scheduled": 6, "loaded": 7,
+        "not loaded": 8}
 EMOJI = {"waiting": "🟡", "failed": "🔴", "busy": "🔵", "running": "🟢", "idle": "⚪", "scheduled": "🕒",
-         "loaded": "⚪", "not loaded": "⚫"}
+         "loaded": "⚪", "not loaded": "⚫", "known": "🟡"}
 LABEL = {"waiting": "waiting for you", "failed": "failed", "busy": "busy", "running": "running",
          "idle": "idle", "scheduled": "waiting for its time", "loaded": "loaded, not running",
-         "not loaded": "installed, not loaded"}
+         "not loaded": "installed, not loaded", "known": "known issue"}
 KINDS = ["Claude session", "Our agent", "Third-party agent", "App", "Apple"]
 
 
@@ -57,6 +57,7 @@ def _load(name, file):
 
 MA = _load("maintenance_app", "maintenance-app.py")  # the request handler, its guards and the nav
 DR = MA.load("daily_report", "daily-report.py")       # launchctl_list, AGENTS_DIR, REGISTER, now
+S = _load("cr_status", "app/status.py")               # the one rule for a job's state (D123)
 
 E = html.escape
 
@@ -185,22 +186,8 @@ def register():
 
 
 def catalog():
-    """label -> (flow names, ok exit codes) from the flows catalog (private)."""
-    out = {}
-    try:
-        c = json.loads(CATALOG.read_text())
-    except (OSError, ValueError):
-        return out
-    for f in c.get("flows") or []:
-        t = f.get("trigger") or {}
-        if not t.get("label"):
-            continue
-        names, ok = out.setdefault(t["label"], ([], set()))
-        names.append(f.get("name", f.get("id", "")))
-        for ch in f.get("checks") or []:
-            if ch.get("launchd") == t["label"]:
-                ok.update(ch.get("ok_exit") or [0])
-    return out
+    """label -> the job's rule (flow names, accepted exit codes, always-on, known issue): status.py."""
+    return S.catalog(CATALOG)
 
 
 def short(s, n):
@@ -240,14 +227,14 @@ def launch_agents(procs, reg, cat):
         else:
             kind = "Third-party agent"
         cmd = procs.get(str(pid), ("", ""))[1] if pid else ""
-        names, ok = cat.get(label, ([], {0}))
+        names = cat.get(label, {}).get("names", [])
         r = reg.get(label, {})
+        # ours: the one rule (status.py, D123). "found" stays "waiting for its time": it ran to the end.
+        v = S.verdict(label, pid, code, cat.get(label)) if kind == "Our agent" else {"state": "", "why": "", "next": ""}
         if pid:
             status = "running"
-        elif code not in (None, *(ok or {0})) and kind == "Our agent":
-            status = "failed"
         elif kind == "Our agent":
-            status = "scheduled"
+            status = {"failed": "failed", "known": "known"}.get(v["state"], "scheduled")
         else:
             status = "loaded"
         if names:
@@ -266,24 +253,27 @@ def launch_agents(procs, reg, cat):
         if r.get("trigger"):
             detail.append(f"when: {short(r['trigger'], 120)}")
         if not pid and code is not None:
-            detail.append(f"last exit {code}" + (" (fine for this job)" if code in (ok or set()) and code else ""))
+            detail.append(f"last exit {code}" + (" (fine for this job)" if v["state"] == "found" else ""))
+        if v["state"] == "known" or (v["state"] == "failed" and code in (None, 0)):
+            detail.append(v["why"])
         rows.append({"id": f"launchd:{label}", "kind": kind, "name": name, "purpose": purpose,
                      "status": status, "where": label, "pid": pid, "since": None, "last": None,
-                     "status_since": None, "detail": detail, "remote": False})
+                     "status_since": None, "detail": detail, "remote": False,
+                     "verdict": v["state"], "why": v["why"], "next": v["next"]})
     # installed (a plist in ~/Library/LaunchAgents) but not loaded
     for plist in sorted(glob.glob(str(Path(DR.AGENTS_DIR) / "*.plist"))):
         label = Path(plist).stem
         if label in seen or lc is None:
             continue
         mine = label.startswith(OURS)
-        names = cat.get(label, ([], set()))[0]
+        names = cat.get(label, {}).get("names", [])
         r = reg.get(label, {})
         rows.append({"id": f"launchd:{label}", "kind": "Our agent" if mine else "Third-party agent",
                      "name": label.replace(OURS, "") if mine else label,
                      "purpose": ", ".join(names) or short(r.get("runs") or label_words(label), 160),
                      "status": "not loaded", "where": label, "pid": None, "since": None, "last": None,
                      "status_since": None, "detail": ["plist installed, but launchd has not loaded it"],
-                     "remote": False})
+                     "remote": False, "verdict": "", "why": "", "next": ""})
     return rows, lc is None
 
 
@@ -362,7 +352,7 @@ main{max-width:1000px;margin:0 auto;padding:14px 14px calc(40px + env(safe-area-
 h1{font-size:21px;margin:2px 0}.muted{color:var(--muted)}
 .counts{display:flex;flex-wrap:wrap;gap:6px 10px;margin:10px 0}.cnt{white-space:nowrap}
 .st{display:inline-block;padding:2px 9px;border-radius:999px;font-size:13px;font-weight:600;white-space:nowrap;background:var(--off-bg);color:var(--muted)}
-.st.s-waiting{background:var(--warn-bg);color:var(--warn)}.st.s-failed{background:var(--bad-bg);color:var(--bad)}
+.st.s-waiting,.st.s-known{background:var(--warn-bg);color:var(--warn)}.st.s-failed{background:var(--bad-bg);color:var(--bad)}
 .st.s-busy{background:var(--busy-bg);color:var(--busy)}.st.s-running{background:var(--ok-bg);color:var(--ok)}
 .bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:12px 0}
 .bar button{font:inherit;font-size:15px;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--ink);cursor:pointer}

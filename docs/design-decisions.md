@@ -5023,3 +5023,53 @@ the points and the ban on dark patterns are the assistant's elaboration of Piete
 
 **Verified:** 2026-12-26. `./test.sh docs`, `./test.sh claudemd`, `./test.sh claudecfg` and `./test.sh logs` pass, including the
 check that the live copy matches the repo's. Not applied to existing commercial projects.
+
+## D123 — One rule for a job's state, read by every status reader; the two shims archived · 2026-12-26
+
+**Problem.** Pieter wants one place to watch AI agents, launchd and other jobs, and system performance. The control room
+(D100) already is that place, but the same job state was worked out in three places with three rules. On 2026-12-26
+`launchctl` showed 6 of our jobs with a non-zero last exit. The control room called 4 of them failed, `maintenance-status`
+called a different 4 failed, and the daily report used a list per log reader. A centre that disagrees with the terminal
+line is not one.
+
+**Decision.**
+- *Extend the control room; build no second app.* The plan has more steps (other AI tools, a Jobs tab, a System tab, a new
+  Home); this decision covers the first: one rule.
+- *`scripts/app/status.py` holds the rule.* A job is running, ok, found (it ran to the end and its exit code is one the
+  private flows catalog accepts for it), known (it failed and the catalog carries a known issue), or failed.
+- *A known issue needs a date.* `"known_issue": {"note", "until"}` on the job's check. Without a date, or after it, the job
+  is failed again, so a known issue cannot hide a job for good. No job is marked known yet: that is Pieter's call per job.
+- *A job that should always run and has no process is failed*, whatever its last exit code. The daily report already said
+  so; the control room showed it as waiting for its time.
+- *Readers call the file, not the server.* `maintenance-status` runs `status.py --lines`, the daily report loads its
+  catalog rule, the control room imports it, and `/api/summary` carries the result under `"jobs"`.
+- *`maintenance-status` keeps the old exit-code rule as a fallback* for when the file cannot run. It is a hook, and a hook
+  that prints nothing on an error would hide a failed job.
+- *Three choices of Pieter's for the later steps (2026-12-26):* cloud sources (CI, Vercel, cloud Claude sessions) come in,
+  cached; a newly failed job or a stuck agent raises an alert; the app stays read-only and shows the command to copy.
+- *The shims `bin/agents-app` and `bin/maintenance-app` are archived.* They were the same 15 lines except for the tab,
+  were due to go on 2026-12-04, and nothing ran them but `test.sh`. `control-room open [TAB]` replaces both.
+- *The apps start without Python's reverse lookup of their own address* (`LocalServer` in `scripts/maintenance-app.py`).
+  This is the suspected cause of the `control-room` suite taking 9 minutes on GitHub's runner and 12 s here: the suite
+  starts a server per case, and each start asks the resolver for the name of `127.0.0.1`.
+
+**Rejected.**
+- *A new command-center app.* It would be a fourth reader with a fourth rule.
+- *`maintenance-status` reading `/api/summary` over HTTP*, as the plan first said. It would need the token in a hook, print
+  nothing when the server is down, and add a request to every new terminal. Calling the same file gives the same answer.
+- *A known issue without an end date.* It turns red into yellow for ever.
+- *A "blocked" state of its own.* An exit code alone cannot tell a crash from a refusal; the jobs that know the difference
+  (the canaries, exit 2) say so in their reports. It waits for the *Now* tab (`TODO.md`).
+- *Keeping the three jobs that `maintenance-status` skips by name as the rule.* They are still left out of its last part,
+  because each has a part of its own on that line, but what counts as failed no longer depends on a list of names.
+
+**Cost.** `maintenance-status` starts Python once more (0.09 s measured). A job whose accepted exit code hides a real crash
+stays "found": `daily-report.py` exits 1 both for "something to act on" and for a crash (open in `TODO.md`). The catalog
+is private, so on a Mac without it only the built-in rule for the daily report applies.
+
+**Verified:** 2026-12-26. `./test.sh`: 38 suites pass (`control-room` now 39 cases, 7 of them new for the rule), with `scan`
+red only because this line was still missing; `./test.sh scan` passes with it. On the live Mac, after restarting the control
+room: `/api/summary` and `maintenance-status` both name `cloudcanary`, `docsbackup` and `gitmirror` as failed, and
+`dailyreport`, `latestdeps` and `securityaudit` as found. With `STATUS_PY` pointing at a missing file, `maintenance-status`
+falls back and lists `latestdeps` as failed again. `control-room open agents` builds the Agents tab's address. NOT YET: the
+suite's time on GitHub's runner (`TODO.md`).

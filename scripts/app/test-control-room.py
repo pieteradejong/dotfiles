@@ -20,6 +20,7 @@ import json
 import os
 import re
 import socket
+import socketserver
 import stat
 import subprocess
 import sys
@@ -55,6 +56,9 @@ LAUNCHCTL_LINES = (
     "-\\t2\\tcom.pieterdejong.broken",
     "-\\t1\\tcom.pieterdejong.audit",
     "-\\t0\\tcom.pieterdejong.weekly",
+    "-\\t3\\tcom.pieterdejong.knownjob",
+    "-\\t3\\tcom.pieterdejong.expired",
+    "-\\t0\\tcom.pieterdejong.keepalive",
     "501\\t0\\tcom.logitech.thing",
     "-\\t0\\tcom.vendor.updater.helper",
     "-\\t0\\torg.example.registered",
@@ -96,6 +100,12 @@ CATALOG = {"flows": [
      "checks": [{"launchd": "com.pieterdejong.audit", "ok_exit": [0, 1]}]},
     {"id": "broken", "name": "Broken job", "trigger": {"type": "schedule", "label": "com.pieterdejong.broken"}},
     {"id": "planned", "name": "Planned job", "trigger": {"type": "schedule", "label": "com.pieterdejong.planned"}},
+    {"id": "knownjob", "name": "Known job", "trigger": {"type": "schedule", "label": "com.pieterdejong.knownjob"},
+     "checks": [{"launchd": "com.pieterdejong.knownjob", "known_issue": {"note": "waiting for a new key", "until": "2026-12-31"}}]},
+    {"id": "expired", "name": "Expired job", "trigger": {"type": "schedule", "label": "com.pieterdejong.expired"},
+     "checks": [{"launchd": "com.pieterdejong.expired", "known_issue": {"note": "old", "until": "2026-11-21"}}]},
+    {"id": "keepalive", "name": "Keepalive job", "trigger": {"type": "watch", "label": "com.pieterdejong.keepalive"},
+     "checks": [{"launchd": "com.pieterdejong.keepalive", "running": True}]},
 ]}
 
 
@@ -122,6 +132,14 @@ OLLAMA = {
 }
 
 
+class QuickServer(ThreadingHTTPServer):
+    """No reverse lookup of 127.0.0.1 at start: slow on a CI runner (maintenance-app.LocalServer, D123)."""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 class StubOllama:
     """An in-test Ollama on a free loopback port: serves OLLAMA, records (method, path) of every request."""
 
@@ -141,7 +159,7 @@ class StubOllama:
 
             def log_message(self, *a):
                 pass
-        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.srv = QuickServer(("127.0.0.1", 0), H)
         self.host = f"127.0.0.1:{self.srv.server_address[1]}"
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
@@ -301,8 +319,8 @@ class SessionsTest(Base):
 
     def test_sort_puts_what_needs_you_first(self):
         statuses = [a["status"] for a in self.data()["agents"]]
-        order = {"waiting": 0, "failed": 1, "busy": 2, "running": 3, "idle": 4, "scheduled": 5, "loaded": 6,
-                 "not loaded": 7}
+        order = {"waiting": 0, "failed": 1, "known": 2, "busy": 3, "running": 4, "idle": 5, "scheduled": 6,
+                 "loaded": 7, "not loaded": 8}
         self.assertEqual(statuses, sorted(statuses, key=order.get))
         self.assertEqual(statuses[0], "waiting")
 
@@ -316,6 +334,70 @@ class SessionsTest(Base):
         self.assertFalse([a for a in d["agents"] if a["kind"] == "Claude session"])
 
 
+class StatusRuleTest(Base):
+    """scripts/app/status.py: the one rule for a job's state (D123)."""
+
+    def setUp(self):
+        super().setUp()
+        spec = importlib.util.spec_from_file_location("status_rule", HERE / "status.py")
+        self.S = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.S)
+        self.day = self.S.date(2026, 11, 22)
+
+    def v(self, pid, code, **rule):
+        return self.S.verdict("com.pieterdejong.x", pid, code, rule, self.day)["state"]
+
+    def test_verdicts(self):
+        self.assertEqual(self.v("12", 1), "running")                       # a process beats a past exit
+        self.assertEqual((self.v(None, 0), self.v(None, None)), ("ok", "ok"))
+        self.assertEqual(self.v(None, 1, found={1}), "found")
+        self.assertEqual(self.v(None, 2, found={1}), "failed")             # only the accepted code
+        self.assertEqual(self.v(None, 0, always=True), "failed")           # should run, does not
+        self.assertEqual(self.v("12", 0, always=True), "running")
+
+    def test_known_issue_needs_a_date_that_has_not_passed(self):
+        def known(until):
+            return {"note": "n", "until": until}
+        self.assertEqual(self.v(None, 1, known=known("2026-11-22")), "known")   # its last day counts
+        self.assertEqual(self.v(None, 1, known=known("2026-11-21")), "failed")
+        self.assertEqual(self.v(None, 1, known={"note": "n"}), "failed")        # no date: never known
+        self.assertEqual(self.v(None, 1, known=known("soon")), "failed")
+        self.assertEqual(self.v(None, 0, known=known("2026-12-31")), "ok")      # it works again
+        self.assertEqual(self.v(None, 1, found={1}, known=known("2026-12-31")), "found")
+
+    def test_catalog(self):
+        c = self.S.catalog(self.inputs / "flows.json")
+        self.assertEqual(c["com.pieterdejong.audit"]["found"], {1})        # 0 is never "found"
+        self.assertTrue(c["com.pieterdejong.keepalive"]["always"])
+        self.assertEqual(c["com.pieterdejong.knownjob"]["known"]["until"], "2026-12-31")
+        self.assertEqual(c["com.pieterdejong.dailyreport"]["found"], {1})  # built in (D70)
+        for bad in ("not json", "[1, 2]", '{"flows": [1, {"trigger": "x"}, {"trigger": {"label": "a"}, "checks": [3]}]}'):
+            (self.inputs / "bad.json").write_text(bad)
+            self.assertIn("com.pieterdejong.dailyreport", self.S.catalog(self.inputs / "bad.json"))
+        self.assertEqual(set(self.S.catalog(self.inputs / "missing.json")), {"com.pieterdejong.dailyreport"})
+
+    def status(self, *args, env=None):
+        return subprocess.run([sys.executable, str(HERE / "status.py"), *args], env=env or self.env,
+                              capture_output=True, text=True, timeout=60, check=False)
+
+    def test_lines_and_json(self):
+        r = self.status("--lines")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rows = [ln.split("\t") for ln in r.stdout.splitlines()]
+        self.assertEqual({(x[0], x[1], x[2]) for x in rows},
+                         {("broken", "2", "failed"), ("expired", "3", "failed"), ("keepalive", "0", "failed"),
+                          ("knownjob", "3", "known")})                     # audit (found) and web (running) are not listed
+        d = json.loads(self.status("--json").stdout)
+        self.assertEqual(d["counts"], {"running": 1, "ok": 1, "found": 1, "known": 1, "failed": 3})
+        self.assertNotIn("com.logitech.thing", {j["label"] for j in d["jobs"]})
+
+    def test_without_launchctl_and_bad_usage(self):
+        r = self.status("--lines", env=dict(self.env, LAUNCHCTL=str(self.t / "bin" / "missing")))
+        self.assertEqual((r.returncode, r.stdout), (3, ""))
+        self.assertEqual(self.status().returncode, 2)
+        self.assertEqual(self.status("--lines", "--json").returncode, 2)
+
+
 class LaunchdTest(Base):
     def test_our_agents(self):
         a = self.by_name(self.data())
@@ -327,6 +409,20 @@ class LaunchdTest(Base):
         self.assertEqual(a["weekly"]["purpose"], "weekly.sh cleans caches")  # from the register, markdown removed
         self.assertIn("when: Sundays 09:00", a["weekly"]["detail"])
         self.assertEqual((a["planned"]["status"], a["planned"]["purpose"]), ("not loaded", "Planned job"))
+
+    def test_one_rule_for_our_agents(self):
+        """status.py's verdict is on every row of ours (D123): found, known, expired, always-on."""
+        a = self.by_name(self.data())
+        self.assertEqual((a["audit"]["verdict"], a["audit"]["status"]), ("found", "scheduled"))
+        self.assertEqual((a["knownjob"]["verdict"], a["knownjob"]["status"]), ("known", "known"))
+        self.assertIn("known issue until 2026-12-31: waiting for a new key (exit 3)", a["knownjob"]["detail"])
+        self.assertEqual((a["expired"]["verdict"], a["expired"]["status"]), ("failed", "failed"))
+        self.assertIn("expired", a["expired"]["why"])
+        self.assertEqual(a["keepalive"]["status"], "failed")      # exit 0, but it should always run
+        self.assertIn("not running, and it should always run", a["keepalive"]["detail"])
+        self.assertIn("launchctl kickstart gui/$(id -u)/com.pieterdejong.broken", a["broken"]["next"])
+        self.assertEqual((a["web"]["verdict"], a["web"]["next"]), ("running", ""))
+        self.assertEqual(a["com.logitech.thing"].get("verdict"), "")   # the rule is for our jobs only
 
     def test_third_party_purpose(self):
         a = self.by_name(self.data())
@@ -468,6 +564,15 @@ class ServerTest(ServerBase):
         self.assertEqual(r.getheader("Content-Type"), "application/json")
         self.assertIn("fix-the-build", {a["name"] for a in json.loads(body)["agents"]})
 
+    def test_server_start_does_no_hostname_lookup(self):
+        """HTTPServer.server_bind calls socket.getfqdn; LocalServer must not (seconds per start on a CI runner)."""
+        src = (REPO / "scripts" / "maintenance-app.py").read_text()
+        self.assertIn("class LocalServer(ThreadingHTTPServer)", src)
+        for f in ("scripts/app/control-room.py", "scripts/notes-app.py"):
+            text = (REPO / f).read_text()
+            self.assertIn("MA.LocalServer((", text, f)
+            self.assertNotIn("ThreadingHTTPServer(", text, f)
+
     def test_binds_loopback_only(self):
         out = subprocess.run(["lsof", "-nP", "-a", "-p", str(self.proc.pid), "-iTCP", "-sTCP:LISTEN"],
                              capture_output=True, text=True, check=False).stdout
@@ -501,7 +606,13 @@ class ServerTest(ServerBase):
         s = json.loads(js)
         self.assertEqual(s["agents"]["waiting"], 1)
         self.assertEqual(s["agents"]["busy"], 1)
-        self.assertEqual(s["launchd"]["failed"], 1)            # broken (exit 2)
+        self.assertEqual(s["launchd"]["failed"], 3)            # broken (exit 2), expired, keepalive
+        self.assertEqual((s["launchd"]["known"], s["launchd"]["found"]), (1, 1))   # knownjob; audit
+        self.assertEqual({j["name"]: j["state"] for j in s["jobs"]},
+                         {"broken": "failed", "expired": "failed", "keepalive": "failed", "knownjob": "known",
+                          "audit": "found"})
+        self.assertTrue(all(j["why"] for j in s["jobs"]))
+        self.assertIn("🟡 known issue", body)
         self.assertEqual(s["maintenance"]["date"], "2026-11-22")
         self.assertEqual(s["maintenance"]["to_act_on"], 1)
         self.assertEqual(s["maintenance"]["backups_bad"], 2)
@@ -519,6 +630,8 @@ class ServerTest(ServerBase):
     def test_launchd_tab(self):
         r, body = self.get("/launchd")
         self.assertEqual(r.status, 200)
+        self.assertIn("next: <code>read its log, then run it again: launchctl kickstart gui/$(id -u)/com.pieterdejong.broken</code>", body)
+        self.assertIn("🟡 known issue", body)
         for text in ("broken", "gdrive FAIL, dev OK", "failed · 2026-11-22 03:00:00",  # the daily report's result
                      "own, not in the register",                                       # web and planned
                      "in the register, but no plist installed",                         # gone

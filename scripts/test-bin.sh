@@ -1945,12 +1945,28 @@ printf '#!/bin/sh\nprintf "PID\\tStatus\\tLabel\\n"\nprintf "4102\\t0\\tcom.piet
 chmod +x "$MSD/launchctl"
 mkdir -p "$MSD/dev"
 ms() { CLEANUP_LOG="$MSD/cleanup.log" AUDIT_LOG="$MSD/audit.log" LAUNCHCTL="$MSD/launchctl" CLEANUP_SCRIPT="$CLEANUP" \
-  DEV_ROOT="$MSD/dev" SKIPLIST_FILE="$MSD/none" "$MS" "$@" > "$OUT" 2>&1; }
+  DEV_ROOT="$MSD/dev" SKIPLIST_FILE="$MSD/none" FLOWS_CATALOG="${MS_CATALOG:-$MSD/none}" "$MS" "$@" > "$OUT" 2>&1; }
 ms; rc=$?
 [ "$rc" = 0 ] && [ "$(wc -l < "$OUT" | tr -d ' ')" = 1 ] \
   && grep -qxF 'Maintenance: cleanup 0d ago, Self-check OK · ⚠ audit 0d ago: 10 FAIL (14 new) · ⚠ docsbackup: last run failed (exit 1)' "$OUT" \
   && pass "one line: cleanup verdict, audit FAILs, and only our stopped jobs with a non-zero exit" \
   || fail "maintenance-status line: $(cat "$OUT")"
+# The one rule (scripts/app/status.py, D123): the catalog decides what a non-zero exit means.
+printf '{"flows":[{"id":"d","name":"Docs","trigger":{"label":"com.pieterdejong.docsbackup"},"checks":[{"launchd":"com.pieterdejong.docsbackup","ok_exit":[0,1]}]}]}' > "$MSD/found.json"
+MS_CATALOG="$MSD/found.json" ms
+grep -qxF 'Maintenance: cleanup 0d ago, Self-check OK · ⚠ audit 0d ago: 10 FAIL (14 new)' "$OUT" \
+  && pass "an exit code the catalog accepts for a job is not a failed job" || fail "found, not failed: $(cat "$OUT")"
+printf '{"flows":[{"id":"d","name":"Docs","trigger":{"label":"com.pieterdejong.docsbackup"},"checks":[{"launchd":"com.pieterdejong.docsbackup","known_issue":{"note":"key rotation","until":"2999-01-01"}}]}]}' > "$MSD/known.json"
+MS_CATALOG="$MSD/known.json" ms
+grep -qF ' · docsbackup: known issue (exit 1)' "$OUT" && ! grep -q 'docsbackup: last run failed' "$OUT" \
+  && pass "a known issue with a date ahead is named, without the ⚠" || fail "known issue: $(cat "$OUT")"
+printf '{"flows":[{"id":"d","name":"Docs","trigger":{"label":"com.pieterdejong.docsbackup"},"checks":[{"launchd":"com.pieterdejong.docsbackup","known_issue":{"note":"key rotation","until":"2020-01-01"}}]}]}' > "$MSD/expired.json"
+MS_CATALOG="$MSD/expired.json" ms
+grep -qF '⚠ docsbackup: last run failed (exit 1)' "$OUT" \
+  && pass "a known issue past its date is a failed job again" || fail "expired known issue: $(cat "$OUT")"
+MS_CATALOG="$MSD/found.json" STATUS_PY="$MSD/no-status.py" ms
+grep -qF '⚠ docsbackup: last run failed (exit 1)' "$OUT" && ! grep -q 'securityaudit: last run' "$OUT" \
+  && pass "without status.py the old rule still reports a non-zero exit" || fail "fallback rule: $(cat "$OUT")"
 printf '%s\n' "  Weekly disk cleanup - x" "--- npm cache ---" "Self-check: 2 problem(s)" > "$MSD/cleanup.log"
 ms
 grep -q '⚠ cleanup 0d ago: [0-9]* problem(s) (weekly-cleanup-check)' "$OUT" \
@@ -1969,7 +1985,7 @@ grep -q 'maintenance-status' "$(dirname "$BIN_DIR")/claude/hooks/session-start.s
 mkdir -p "$MSD/daily"
 printf '#!/bin/sh\nprintf -- "-\\t1\\tcom.pieterdejong.dailyreport\\n"\n' > "$MSD/launchctl-daily"; chmod +x "$MSD/launchctl-daily"
 msd() { CLEANUP_LOG="$MSD/none" AUDIT_LOG="$MSD/none" LAUNCHCTL="$MSD/launchctl-daily" DEV_ROOT="$MSD/dev" \
-  SKIPLIST_FILE="$MSD/none" DAILY_DIR="$MSD/daily" "$MS" > "$OUT" 2>&1; }
+  SKIPLIST_FILE="$MSD/none" DAILY_DIR="$MSD/daily" FLOWS_CATALOG="$MSD/none" "$MS" > "$OUT" 2>&1; }
 msd
 grep -q 'daily' "$OUT" && fail "no daily report yet, yet a daily part: $(cat "$OUT")" \
   || pass "no daily report yet: no daily part, and dailyreport's exit 1 is not 'last run failed'"
@@ -2042,28 +2058,36 @@ ms --bogus; rc=$?
 grep -q '_maint_status_once' "$(dirname "$BIN_DIR")/shell/.zshrc" && grep -q 'maintenance-status" --quiet' "$(dirname "$BIN_DIR")/shell/.zshrc" \
   && pass "shell/.zshrc runs maintenance-status --quiet before the first prompt" || fail "zshrc hook missing"
 
-header "control-room and its shims (D100)"
+header "control-room open (D100, D123)"
 
 CR_T="$T/cr"; mkdir -p "$CR_T/cfg"; chmod 700 "$CR_T/cfg"
 printf '#!/bin/sh\nprintf "%%s\\n" "$1" > "%s/opened"\n' "$CR_T" > "$CR_T/open"; chmod +x "$CR_T/open"
-for pair in agents-app:/agents maintenance-app:/maintenance; do
-  name="${pair%%:*}"; tab="${pair#*:}"; rm -f "$CR_T/opened"
-  OPEN="$CR_T/open" CONTROL_ROOM_TOKEN="$CR_T/cfg/token" CONTROL_ROOM_PORT=8750 "$BIN_DIR/$name" > "$OUT" 2>&1; rc=$?
+for pair in agents:/agents /maintenance:/maintenance :/; do
+  arg="${pair%%:*}"; tab="${pair#*:}"; rm -f "$CR_T/opened"
+  # shellcheck disable=SC2086  # an empty arg is no argument, on purpose
+  OPEN="$CR_T/open" CONTROL_ROOM_TOKEN="$CR_T/cfg/token" CONTROL_ROOM_PORT=8750 "$BIN_DIR/control-room" open $arg > "$OUT" 2>&1; rc=$?
   tok="$(cat "$CR_T/cfg/token" 2>/dev/null)"
   [ "$rc" = 0 ] && [ -n "$tok" ] && [ "$(cat "$CR_T/opened" 2>/dev/null)" = "http://127.0.0.1:8750$tab?t=$tok" ] \
     && ! grep -qF "$tok" "$OUT" \
-    && pass "$name opens the control room's $tab tab and prints no token" || fail "$name shim (rc=$rc): $(cat "$CR_T/opened" 2>/dev/null)"
-  rm -f "$CR_T/opened"
-  OPEN="$CR_T/open" "$BIN_DIR/$name" --help > "$OUT" 2>&1 && grep -q "control room" "$OUT" && [ ! -e "$CR_T/opened" ] \
-    && pass "$name --help names the control room and opens nothing" || fail "$name --help"
+    && pass "control-room open ${arg:-(no tab)} opens $tab and prints no token" || fail "control-room open $arg (rc=$rc): $(cat "$CR_T/opened" 2>/dev/null)"
 done
-[ "$(stat -f %Lp "$CR_T/cfg/token")" = 600 ] && pass "the shims' token file is made mode 600" || fail "token file mode"
+rm -f "$CR_T/opened"
+OPEN="$CR_T/open" CONTROL_ROOM_TOKEN="$CR_T/cfg/token" "$BIN_DIR/control-room" open nosuchtab > "$OUT" 2>&1; rc=$?
+[ "$rc" = 2 ] && [ ! -e "$CR_T/opened" ] && pass "control-room open with an unknown tab exits 2 and opens nothing" \
+  || fail "control-room open nosuchtab (rc=$rc)"
+OPEN="$CR_T/open" CONTROL_ROOM_TOKEN="$CR_T/cfg/token" "$BIN_DIR/control-room" open agents launchd > "$OUT" 2>&1; rc=$?
+[ "$rc" = 2 ] && [ ! -e "$CR_T/opened" ] && pass "control-room open takes at most one tab" || fail "control-room open with two tabs (rc=$rc)"
+for name in agents-app maintenance-app; do
+  [ ! -e "$BIN_DIR/$name" ] && [ -f "$(dirname "$BIN_DIR")/archive/$name" ] \
+    && pass "the $name shim is archived, not on PATH (D123)" || fail "$name should be in archive/ only"
+done
+[ "$(stat -f %Lp "$CR_T/cfg/token")" = 600 ] && pass "the token file control-room open makes is mode 600" || fail "token file mode"
 "$BIN_DIR/control-room" --help > "$OUT" 2>&1 && grep -q "Launchd" "$OUT" && grep -q "Models" "$OUT" \
   && pass "control-room --help lists the tabs" || fail "control-room --help"
 
 header "publishability"
 
-for f in "$LLM" "$CLEANUP" "$BIN_DIR/maint-pretty" "$BIN_DIR/maintenance" "$BIN_DIR/dir-dupes" "$BIN_DIR/mem-report" "$BIN_DIR/write-report" "$BIN_DIR/control-room" "$BIN_DIR/agents-app" "$BIN_DIR/maintenance-app" "$RCDEV" "$RCDEV_PLIST" "$RCDEV_PROJ_PLIST" "$VP" "$MB" "$CC" "$BIN_DIR/README.md"; do
+for f in "$LLM" "$CLEANUP" "$BIN_DIR/maint-pretty" "$BIN_DIR/maintenance" "$BIN_DIR/dir-dupes" "$BIN_DIR/mem-report" "$BIN_DIR/write-report" "$BIN_DIR/control-room" "$RCDEV" "$RCDEV_PLIST" "$RCDEV_PROJ_PLIST" "$VP" "$MB" "$CC" "$BIN_DIR/README.md"; do
   : > "$OUT"
   grep -nE '/Users/[a-z]' "$f" > "$OUT" 2>&1
   [ -s "$OUT" ] && fail "$(basename "$f") contains no absolute /Users/<name>/ path" \

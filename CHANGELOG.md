@@ -7,6 +7,9 @@ History before this file: `git log`.
 ## [Unreleased]
 
 ### Changed
+- One rule for a launchd job's state (D123, new `scripts/app/status.py`): running, ok, found something, known issue, failed. The control room, `bin/maintenance-status` and `scripts/daily-report.py` all use it, so their counts agree. `maintenance-status` no longer calls a job failed when its exit code is one the catalog accepts for it (`latestdeps` exit 1); it falls back to the old exit-code rule when the file cannot run.
+- Control room (D123): a job that should always run and has no process is 🔴 failed, also when its last exit was 0. A new 🟡 *known issue* state shows a failing job whose catalog check has a `known_issue` with a date that has not passed. The Launchd tab shows the next step as a command to copy, and `/api/summary` gains `"jobs"` and the `known` and `found` counts.
+- The control room and `notes-app` start without the reverse hostname lookup Python's HTTP server does on every start (D123). On this Mac that changes nothing; it is the suspected cause of the `control-room` test suite taking 9 minutes on GitHub's runner.
 - `./test.sh` skips a slow suite when its files, command and tools are the same as at its last pass, for at most 90 days; `./test.sh --all` or `./test.sh NAME` runs it anyway, and CI never skips (D121).
 - CI runs `./test.sh` monthly and by hand instead of on every push, with a 60-minute limit; the secret scan and the `private/` guard stay on every push (D121).
 - `scripts/security-audit.sh` checks GitHub once a calendar month and repeats those findings in the other weeks; `--github` checks now. It no longer rescans an uncloned repo that is unchanged since a clean scan, and FAILs when it cannot list the repos (D121).
@@ -20,6 +23,8 @@ History before this file: `git log`.
 - `scripts/template-versions.py` reads manifests in a template's `backend/` and `frontend/` subfolders as well as its root (local-app's layout): the check shows them as `backend/requirements.txt` and so on, and `--apply` runs `npm install` in the right folder and snapshots and restores the subfolder manifests. The root `.nvmrc` still bounds `@types/node` found in a subfolder. 2 new cases in `scripts/test-template-versions.py`.
 
 ### Added
+- `control-room open [TAB]` (D123): opens the always-on control room in the browser, at Home or at one tab (`agents`, `launchd`, `models`, `maintenance`, `memory`, `live`, `dashboard`, `flows`), and prints no token.
+- `scripts/app/status.py --json` and `--lines` (D123): every launchd job of ours with its state, reason and next step; `--lines` lists only the failed and known ones.
 - `claude/CLAUDE.md` (copied to `~/.claude/CLAUDE.md`) § Commercial app design: every commercial web, mobile or tablet app design carries a specific goal, visual and functional, to minimize friction from browsing to purchase or connection (D122).
 - `bin/memwatch` (D120), every 10 minutes (`com.pieterdejong.memwatch`): samples pressure, swap, compressed memory, free disk and the 15 biggest apps, and notifies when pressure lasts for 3 samples. `maintenance --trend [DAYS]` and the control room's new Memory page (`/memory`) draw the samples. New `./test.sh memwatch` suite.
 - `scripts/cloud-canary.sh` (D118), Mondays 12:00 (`com.pieterdejong.cloudcanary`): uploads a tiny probe to S3, Google Drive and Backblaze B2, downloads it and compares the bytes. Exit 1 when a remote fails, 2 when blocked. New `./test.sh cloudcanary` suite, a `cloudcanary` row in the daily report, and a diagram in `docs/maintenance.md` § Cloud canary.
@@ -198,6 +203,7 @@ History before this file: `git log`.
 - `docs/maintenance.md` rewritten as the README for every maintenance job: at-a-glance table (script, schedule, safe mode, output, tests, plist, decisions), testing, decisions and open-items sections.
 
 ### Removed
+- `bin/agents-app` and `bin/maintenance-app` (D123): moved to `archive/`. Use `control-room open agents` and `control-room open maintenance`.
 - `bin/mail-report` and `scripts/test-mail-report.py`, moved to `archive/`, and the `mail` suite in `test.sh`. The two maintenance jobs no longer mail: the Gmail Keychain item was never created, so every run since 2026-10-18 logged `report not mailed (exit 3)`. The twittertools follower review mailed only when it found `mail-report`, so it now just logs. `docs/maintenance.md` § Email reports is now § Reports; `docs/reinstall-commands.md` drops the Keychain item (D60).
 
 ### Fixed

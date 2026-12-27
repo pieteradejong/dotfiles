@@ -461,6 +461,24 @@ def stdout_path(label):
         return None
 
 
+_found = {}
+
+
+def found_exits(label):
+    """Exit codes that mean "ran to the end and found something" for this job, from the one rule
+    (scripts/app/status.py, D123), so this report, the control room and maintenance-status agree.
+    An unreadable rule gives none: the log readers' own ok_exit still apply."""
+    if "rules" not in _found:
+        try:
+            spec = importlib.util.spec_from_file_location("job_status_rule", REPO / "scripts" / "app" / "status.py")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _found["rules"] = mod.catalog()
+        except Exception:  # noqa: BLE001 — a broken rule file must not stop the report
+            _found["rules"] = {}
+    return set(_found["rules"].get(label, {}).get("found") or ())
+
+
 def job_status(row, lc, since, until, incomplete):
     label, short = row["label"], row["label"][len(PREFIX):]
     cad = cadence(row["trigger"])
@@ -506,7 +524,8 @@ def job_status(row, lc, since, until, incomplete):
             act = act or f"{short}: not running (KeepAlive job)"
         else:
             job["status"] = "running"
-    elif ev.get("failed") or (pid is None and code not in (None, 0) and code not in ev.get("ok_exit", {0})):
+    elif ev.get("failed") or (pid is None and code not in (None, 0)
+                              and code not in (ev.get("ok_exit", {0}) | found_exits(label))):
         job["status"] = "failed"
         act = act or f"{short}: last run exited {code}"
     elif due and not (ev.get("ran") and ev["ran"] >= due - timedelta(minutes=5)):

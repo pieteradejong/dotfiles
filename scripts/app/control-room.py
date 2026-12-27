@@ -13,6 +13,8 @@ bookmark. notes-app stays its own app. Tabs, each with the same nav:
   /maintenance, /memory, /day/YYYY-MM-DD[.md], /live, /dashboard, /flows
                  the maintenance pages (scripts/maintenance-app.py)
   /api/agents, /api/models, /api/summary, /api/days, /api/day/YYYY-MM-DD   the same data as JSON
+                 (/api/summary's "jobs": every job of ours that is failed, known or found, with
+                 the reason and the next step from the one rule, scripts/app/status.py, D123)
 
 Read-only and local by construction (docs/policy/secure-development.md), on maintenance-app's
 handler: 127.0.0.1 only, a token (per run, or kept in a mode-600 file with --token-file for an
@@ -35,7 +37,6 @@ import secrets
 import subprocess
 import sys
 import time
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -103,12 +104,14 @@ def launchd_rows(agents, inv, day):
         j = jobs.get(label, {})
         rows.append({"label": label, "name": a["name"], "purpose": a["purpose"], "status": a["status"],
                      "detail": a["detail"], "report": j.get("status"), "last_run": j.get("last_run"),
-                     "result": j.get("result") or "", "flags": list(flags.get(label, []))})
+                     "result": j.get("result") or "", "flags": list(flags.get(label, [])),
+                     "next": a.get("next", "")})
     for r in DR.parse_register(DR.REGISTER):
         if r["installed"] and r["label"] not in seen:
             rows.append({"label": r["label"], "name": r["label"].replace(A.OURS, ""), "purpose": "",
                          "status": "not loaded", "detail": [f"when: {A.clean(r['trigger'])}"], "report": None,
-                         "last_run": None, "result": "", "flags": ["in the register, but no plist installed"]})
+                         "last_run": None, "result": "", "flags": ["in the register, but no plist installed"],
+                         "next": ""})
     rows.sort(key=lambda r: (A.RANK.get(r["status"], 9), r["name"]))
     return rows
 
@@ -124,6 +127,9 @@ def summary(agents, inv, day, aud, models=None):
     for a in ours:
         if a["status"] == "failed":
             needs.append({"tab": "/launchd", "text": f"🔴 {a['name']} failed ({'; '.join(a['detail']) or 'last exit not 0'})"})
+    # every job that is not plainly fine, with the one rule's reason and next step (status.py, D123)
+    jobs = [{"name": a["name"], "state": a["verdict"], "why": a["why"], "next": a["next"]}
+            for a in ours if a.get("verdict") in ("failed", "known", "found")]
     for r in inv:
         if r["flags"] and r["own"]:
             needs.append({"tab": "/launchd", "text": f"🟡 {r['label']}: {', '.join(r['flags'])}"})
@@ -137,6 +143,8 @@ def summary(agents, inv, day, aud, models=None):
                    "idle": sum(a["status"] == "idle" for a in claude), "sessions": len(claude)},
         "launchd": {"ours": len(ours), "running": sum(a["status"] == "running" for a in ours),
                     "failed": sum(a["status"] == "failed" for a in ours),
+                    "known": sum(a["status"] == "known" for a in ours),
+                    "found": sum(a.get("verdict") == "found" for a in ours),
                     "not_loaded": sum(a["status"] == "not loaded" for a in ours),
                     "flagged": sum(bool(r["flags"]) for r in inv), "plists": len(inv)},
         "maintenance": {"date": day["date"] if day else None,
@@ -145,7 +153,7 @@ def summary(agents, inv, day, aud, models=None):
                         "backups_bad": day["counts"].get("backups_bad") if day else None,
                         "audit": aud},
         "models": dict(models["totals"], up=models["ollama"]["up"]) if models else None,
-        "counts": c, "needs": needs,
+        "jobs": jobs, "counts": c, "needs": needs,
     }
 
 
@@ -199,7 +207,8 @@ def home(s):
         f'{count(ag["busy"], "🔵 busy")}{count(ag["idle"], "⚪ idle")}</div>'
         f'<div class="sub">{ag["sessions"]} Claude sessions live</div></a>'
         f'<a class="tile" href="/launchd"><h2>🕒 Launchd</h2><div class="big">{count(ld["running"], "🟢 running")}'
-        f'{count(ld["failed"], "🔴 failed")}{count(ld["not_loaded"], "⚫ not loaded")}</div>'
+        f'{count(ld["failed"], "🔴 failed")}{count(ld["known"], "🟡 known issue") if ld["known"] else ""}'
+        f'{count(ld["not_loaded"], "⚫ not loaded")}</div>'
         f'<div class="sub">{ld["ours"]} of ours · {ld["flagged"]} of {ld["plists"]} plists flagged</div></a>'
         + models_tile(s.get("models"))
         + f'<a class="tile" href="/maintenance"><h2>🧰 Maintenance</h2><div class="big">{m_big}</div>'
@@ -301,8 +310,9 @@ def launchd_page(rows, inv):
         flags = "".join(f'<span class="flag">⚠ {E(f)}</span>' for f in r["flags"])
         report = (f'{E(r["report"])}' + (f' · {E(r["last_run"])}' if r["last_run"] else "")) if r["report"] else "—"
         return (f'<tr><td class="n">{A.brk(r["name"])}{"<br>" + flags if flags else ""}</td><td>{A.chip(r["status"])}</td>'
-                f'<td class="w">{A.brk(r["purpose"] or "—")}<div class="muted">{E(det)}</div></td>'
-                f'<td>{report}</td><td class="w">{E(r["result"] or "—")}</td></tr>')
+                f'<td class="w">{A.brk(r["purpose"] or "—")}<div class="muted">{E(det)}</div>'
+                + (f'<div class="muted">next: <code>{E(r["next"])}</code></div>' if r.get("next") else "")
+                + f'</td><td>{report}</td><td class="w">{E(r["result"] or "—")}</td></tr>')
     head = "<tr><th>Agent</th><th>Now</th><th>Purpose · schedule</th><th>Daily report</th><th>Last result</th></tr>"
     flagged = [r for r in inv if r["flags"]]
     rest = [r for r in inv if not r["flags"]]
@@ -398,7 +408,7 @@ def main(argv):
         print(f"http://127.0.0.1:{args.port}{tab or args.print_url}?t={token}")
         return 0
     try:
-        srv = ThreadingHTTPServer(("127.0.0.1", args.port), ControlRoom)
+        srv = MA.LocalServer(("127.0.0.1", args.port), ControlRoom)
     except OSError as e:
         print(f"control-room: cannot listen on 127.0.0.1:{args.port} ({e.strerror}); leave out --port", file=sys.stderr)
         return 2

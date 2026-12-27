@@ -51,7 +51,6 @@ import subprocess
 import sys
 import threading
 from datetime import datetime
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -466,7 +465,7 @@ def main(argv):
     if all(src.error for src in idx.sources):
         return 2
     try:
-        srv = ThreadingHTTPServer(("127.0.0.1", args.port), NotesApp)
+        srv = MA.LocalServer(("127.0.0.1", args.port), NotesApp)
     except OSError as e:
         print(f"notes-app: cannot listen on 127.0.0.1:{args.port} ({e.strerror}); leave out --port", file=sys.stderr)
         return 2

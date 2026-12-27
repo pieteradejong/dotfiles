@@ -2,17 +2,28 @@
 #
 # control-room — one local app for agents, launchd, local models and maintenance (D100, D101).
 #
-# Usage: control-room [--port N] [--no-open] [--token-file PATH] [--print-url [TAB]] [--reports DIR]
+# Usage: control-room open [TAB]
+#        control-room [--port N] [--no-open] [--token-file PATH] [--print-url [TAB]] [--reports DIR]
 #        control-room --json
+#
+# control-room open [TAB] opens the always-on app in the browser: no TAB is Home, else one of
+# agents, launchd, models, maintenance, memory, live, dashboard, flows. It prints no token.
+# Env for open: CONTROL_ROOM_PORT (8750) · CONTROL_ROOM_TOKEN (~/.config/control-room/token) · OPEN (open)
 #
 # Tabs: Home (what needs you), Agents (Claude sessions and launch agents, refreshed every 5 s),
 # Launchd (our agents, flagged plists), Models (what is in memory, Ollama's installed models
 # against the lineup, the Hugging Face cache), Maintenance (daily reports, today so far, the
 # weekly audit dashboard) and Flows. On 127.0.0.1 only, behind a token, read-only.
-# Always on as launchd com.pieterdejong.controlroom on port 8750; open it with
-#   open "$(control-room --port 8750 --token-file ~/.config/control-room/token --print-url)"
+# Always on as launchd com.pieterdejong.controlroom on port 8750; open it with `control-room open`.
 # The server is scripts/app/control-room.py; its --help lists the pages and guards.
 set -euo pipefail
 case "${1:-}" in -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;; esac
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ "${1:-}" = open ]; then
+  [ "$#" -le 2 ] || { echo "control-room: open takes at most one tab" >&2; exit 2; }
+  tab="/${2:-}"; tab="/${tab##*/}"
+  url="$(python3 "$SCRIPT_DIR/../scripts/app/control-room.py" --port "${CONTROL_ROOM_PORT:-8750}" \
+    --token-file "${CONTROL_ROOM_TOKEN:-$HOME/.config/control-room/token}" --print-url "$tab")" || exit 2
+  exec "${OPEN:-open}" "$url"
+fi
 exec python3 "$SCRIPT_DIR/../scripts/app/control-room.py" "$@"

@@ -106,7 +106,8 @@
 #                                                behind the token and Host check with the nav, live
 #                                                Claude sessions by pid and start time, .key files
 #                                                never opened, token file, CSP, escaping, inputs
-#                                                unchanged, the real ps format)
+#                                                unchanged, the real ps format; and the one rule
+#                                                for a job's state, scripts/app/status.py, D123)
 #   app         scripts/test-maintenance-app.py (the control room's Maintenance tab on a free
 #                                                loopback port: token, Host check, day paths,
 #                                                escaping, CSP, the nav put into static pages)
@@ -212,9 +213,7 @@ bin/maintenance
 bin/dir-dupes
 bin/notify-local
 bin/maintenance-status
-bin/maintenance-app
 bin/flows
-bin/agents-app
 bin/control-room
 bin/notes-app
 bin/mem-report
@@ -253,6 +252,8 @@ claude/skills/mobile-vetting/scripts/ios-simulator.sh
 LINT_EXEMPT="
 archive/mail-report             retired (D60), kept for reference, never run
 archive/test-mail-report.py     retired with it
+archive/agents-app              retired (D123), replaced by control-room open, never run
+archive/maintenance-app         retired with it
 "
 
 # Test scripts that ./test.sh does not run, with the command that does. Not hermetic:
@@ -298,6 +299,7 @@ scripts/flows-dags.py
 scripts/test-flows-dags.py
 scripts/app/agents.py
 scripts/app/control-room.py
+scripts/app/status.py
 scripts/app/models.py
 scripts/app/test-control-room.py
 scripts/maintenance-app.py
@@ -358,7 +360,7 @@ suite_what() {
     flows)      echo "the backup and maintenance flows page over a fake HOME: statuses, coverage, privacy (offline)" ;;
     views)      echo "the flows page's Scripts graph and Run history: edges, false positives, runs, missed slots, read-only (offline)" ;;
     dags)       echo "the flows page's DAGs tab: catalog checks, trigger-rule states, result-file readers, drift, privacy (offline)" ;;
-    control-room) echo "the control room on a loopback port: Home, Launchd flags, Agents (sessions, .key never opened), Models (stub Ollama: GET only, loopback only; HF cache stays inside), nav, token, Host, CSP, read-only" ;;
+    control-room) echo "the control room on a loopback port: Home, Launchd flags, Agents (sessions, .key never opened), Models (stub Ollama: GET only, loopback only; HF cache stays inside), nav, token, Host, CSP, read-only; the one job-state rule (status.py): found, known issue with a date, failed" ;;
     app)        echo "the control room's Maintenance tab on a loopback port: token, Host check, paths, escaping, CSP, nav" ;;
     notes)      echo "notes search on a loopback port: AND/phrase/ranking, escaping, ids, token, Host, CSP" ;;
     mobile)     echo "the mobile-vetting audit: a clean fixture passes, a broken one trips every check (skips without npm ci)" ;;

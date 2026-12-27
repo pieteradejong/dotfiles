@@ -21,7 +21,7 @@ Replaces the old `weekly-cleanup.md` and `mac-maintenance.md`.
 | [Cloud canary](#cloud-canary) | `scripts/cloud-canary.sh` | Mondays 12:00 (installed 2026-12-24) | `scripts/cloud-canary.sh` | `--dry-run` uploads nothing; otherwise overwrites one tiny probe file per remote, never deletes | `~/dev/audit-reports/cloud-canary/cloud-canary-YYYY-MM-DD.{md,tsv}` · `~/Library/Logs/cloud-canary/launchd.out` · [notification and status line](#reports) | `./test.sh cloudcanary` | `macos/com.pieterdejong.cloudcanary.plist` | D118 |
 | [GitLab backup mirror](#gitlab-backup-mirror) | `bin/git-mirror` | Sundays 11:00 (installed 2026-12-12) | `git-mirror --list`, `git-mirror --check` | `--list` and `--check` change nothing; otherwise creates private GitLab projects and pushes heads and tags | `~/Library/Logs/git-mirror/runs.log` (one line per run) · `~/dev/audit-reports/git-mirror/git-mirror-YYYY-MM-DD-HHMM.md` · `~/Library/Logs/git-mirror/launchd.out` | `./test.sh gitmirror` | `macos/com.pieterdejong.gitmirror.plist` | D112 |
 | [Daily report](#daily-report-and-web-app) | `scripts/daily-report.py` | daily 07:00 | `scripts/daily-report.py --stdout` | `--stdout`/`--json` write nothing | `~/dev/audit-reports/daily/daily-YYYY-MM-DD.{md,json}` · [notification and status line](#reports) · Drive via the nightly `dev` backup | `./test.sh daily`, `ruff` | `macos/com.pieterdejong.dailyreport.plist` | D70 |
-| [Control room: Maintenance tab](#daily-report-and-web-app) | `scripts/maintenance-app.py` (a module of the control room) | always on, in the control room | `maintenance-app` (opens the tab) | read-only always; `127.0.0.1:8750`, token in `~/.config/control-room/token` (600) | the control room's Maintenance tab; `/flows` serves the flows page | `./test.sh app`, `ruff` | — | D71, D95, D100 |
+| [Control room: Maintenance tab](#daily-report-and-web-app) | `scripts/maintenance-app.py` (a module of the control room) | always on, in the control room | `control-room open maintenance` | read-only always; `127.0.0.1:8750`, token in `~/.config/control-room/token` (600) | the control room's Maintenance tab; `/flows` serves the flows page | `./test.sh app`, `ruff` | — | D71, D95, D100 |
 | [Flows page](#flows-page) | `bin/flows` → `scripts/flows-map.py` (+ `scripts/flows-views.py`) | after each daily report, and on demand | `flows` | `--stdout`/`--json` write nothing | `~/dev/audit-reports/flows/flows.html` | `./test.sh flows`, `./test.sh views`, `ruff` | — (run by the daily report) | D89, D95 |
 | [Control room](#control-room) | `bin/control-room` → `scripts/app/control-room.py` (with `scripts/app/agents.py`); launchd `com.pieterdejong.controlroom` | always on (`KeepAlive`), or on demand | `control-room` | read-only always; `127.0.0.1:8750`, token in `~/.config/control-room/token` (600) | browser bookmark (`--print-url`) | `./test.sh control-room`, `ruff` | `~/Library/Logs/control-room/launchd.out` | D96, D100 |
 | [Notes search](#notes-search) | `bin/notes-app` → `scripts/notes-app.py`; launchd `com.pieterdejong.notesapp` | always on (`KeepAlive`), or on demand | `notes-app` | read-only always; `127.0.0.1:8749`, token in `~/.config/notes-app/token` (600) | browser bookmark (`--print-url`) | `./test.sh notes`, `ruff` | `~/Library/Logs/notes-app/launchd.out` | D73, D81 |
@@ -397,7 +397,7 @@ nightly `dev` target of the docs backup, which already syncs `~/dev/audit-report
 ```zsh
 ~/dev/dotfiles/scripts/daily-report.py --stdout   # today so far, writes nothing
 ~/dev/dotfiles/scripts/daily-report.py            # write the report (what the job does)
-maintenance-app                                   # the control room's Maintenance tab, opened in the browser
+control-room open maintenance                     # the control room's Maintenance tab, opened in the browser
 ```
 
 The control room's Maintenance tab ([below](#control-room); `scripts/maintenance-app.py`) serves the reports:
@@ -417,9 +417,9 @@ It is read-only. Why it is built this way: [D70](design-decisions.md#d70--a-dail
 
 `control-room` ([`scripts/app/control-room.py`](../scripts/app/control-room.py), D100) is one local
 app for agents, launchd, local models and maintenance. It is always on as launchd `com.pieterdejong.controlroom` on
-`127.0.0.1:8750`. Open it, and bookmark the page, with
-`open "$(control-room --port 8750 --token-file ~/.config/control-room/token --print-url)"`;
-`--print-url /launchd` (or another tab) gives that tab's bookmark. Tabs, each with the same nav:
+`127.0.0.1:8750`. Open it with `control-room open`, or one tab with `control-room open launchd`
+(`agents`, `models`, `maintenance`, `memory`, `live`, `dashboard`, `flows`), and bookmark the page.
+`--print-url /launchd` prints a tab's bookmark instead of opening it. Tabs, each with the same nav:
 
 - **Home**: four tiles (agents waiting / busy / idle; our launch agents running / failed / not
   loaded, and plists flagged; local models in memory, installed and lineup gaps; the latest daily report's to-act-on count and the newest audit), and
@@ -427,14 +427,32 @@ app for agents, launchd, local models and maintenance. It is always on as launch
 - **Agents**: below;
 - **Launchd**: our agents, one row each with the live state, purpose, schedule from the register, and
   the latest daily report's last run and result, flagged when the register and the disk disagree.
+  The state and the next step come from the one rule below (D123).
   Then every flagged plist (new, own but not in the register, program missing, disabled; D78), then
   the rest;
 - **Models**: [below](#models-tab);
 - **Maintenance**: [the daily report pages](#daily-report-and-web-app);
 - **Flows**: [the flows page](#flows-page).
 
-`agents-app` and `maintenance-app` are kept for a week as commands that open the Agents and
-Maintenance tabs.
+The old `agents-app` and `maintenance-app` commands are archived (D123); `control-room open agents`
+and `control-room open maintenance` replace them.
+
+**One rule for a job's state** ([`scripts/app/status.py`](../scripts/app/status.py), D123). The
+control room, `maintenance-status` and the daily report ask the same file how a launchd job of ours
+is doing, so their counts agree:
+
+- **running**: it has a process;
+- **ok**: its last run exited 0, or it has not run yet;
+- **found**: it ran to the end and found something to read. Its exit code is one the private flows
+  catalog accepts for it (a check's `"ok_exit": [0, 1]`). Not a failure;
+- **known** 🟡: it failed, and its check in the catalog carries
+  `"known_issue": {"note": "…", "until": "YYYY-MM-DD"}` with a date that has not passed. Without a
+  date, or after it, the job is failed again;
+- **failed** 🔴: anything else, and a job marked `"running": true` that has no process.
+
+`scripts/app/status.py --json` prints every job with its state, reason and next step, and `--lines`
+the failed and known ones. `/api/summary` carries the same under `"jobs"`, and the Launchd tab shows
+the next step as a command to copy. The app runs nothing itself.
 
 ### Models tab
 
@@ -1241,6 +1259,7 @@ the rejected alternatives and the `Verified:` line.
 - [D73](design-decisions.md#d73--notes-app-local-read-only-full-text-search-over-the-notes-folder-on-maintenance-apps-handler--2026-11-15) — `notes-app`: local, read-only full-text search over the notes folder.
 - [D96](design-decisions.md#d96--agents-app-an-always-on-page-of-every-agent-running-now-and-what-it-is-for--2026-11-26) — `agents-app`: every agent running now and what for (now the control room's Agents tab).
 - [D100](design-decisions.md#d100--control-room-agents-app-and-maintenance-app-merged-into-one-local-app-notes-app-stays-separate--2026-11-27) — `control-room`: agents, launchd and maintenance in one local app.
+- [D123](design-decisions.md#d123--one-rule-for-a-jobs-state-read-by-every-status-reader-the-two-shims-archived--2026-12-26) — one rule for a job's state, read by the control room, `maintenance-status` and the daily report; `control-room open`; the two shims archived.
 - [D76](design-decisions.md#d76--every-own-project-is-tested-weekly-against-latest-stable-in-a-throwaway-clone-the-pins-stay-put--2026-11-16) — every own project tested weekly against latest stable in a throwaway clone; the pins stay put.
 - [D78](design-decisions.md#d78--expo-follows-latest-stable-and-is-applied-unattended-the-daily-report-lists-every-launchd-job--2026-11-16) — Expo follows npm latest, SDK majors included, and a passing bump is written into a clean checkout, uncommitted; the daily report lists every launchd job on the Mac.
 - [D103](design-decisions.md#d103--a-weekly-deploy-canary-proves-deploy-both-ways-on-a-private-throwaway-site--2026-11-28) — a weekly deploy canary proves `deploy` both ways (good green, bad held, fix green) on a private throwaway site.

@@ -4,6 +4,22 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-26 — Command center, step one: one rule for a job's state (D123)
+
+**Asked:** centralize the monitoring of AI agents, launchd and other jobs, and system performance; plan first. Then: yes to
+cloud sources, alerts and a read-only app, compare the two shims, and start the plan.
+
+**Done:** the control room stays the centre. A new `scripts/app/status.py` decides a job's state for the control room,
+`maintenance-status` and the daily report, so they now name the same failed jobs. A known issue with an end date is a state
+of its own. `control-room open [TAB]` replaces the two shims, which are archived. The control room was restarted and serves
+`/memory`.
+
+**Found on the way:** the control room and `maintenance-status` each called 4 jobs failed, and not the same 4. Python's
+HTTP server looks up the name of its own address on every start; that is the likely reason the `control-room` suite takes
+9 minutes on GitHub's runner.
+
+**Open:** `TODO.md`, the D123 lines: the CI timing to confirm, the known-issue choice per job, and plan steps 3 to 6.
+
 ## 2026-12-25 — GitHub monthly, and nothing unchanged is checked twice (D121)
 
 **Asked:** what runs on GitHub, make it weekly at most and probably monthly, and don't check again what was already checked,

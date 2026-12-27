@@ -33,8 +33,9 @@ import importlib.util
 import json
 import os
 import re
+import socketserver
 import time
-from http.server import BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -324,6 +325,16 @@ def day_page(d, md_text, live=False):
 
 
 # --- server -----------------------------------------------------------------------------------
+
+class LocalServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer without the reverse lookup of its own address. HTTPServer.server_bind
+    calls socket.getfqdn(host) on every start; for 127.0.0.1 that answer is never used here, and
+    on a machine with a slow resolver (a CI runner) it costs seconds per start (D123)."""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
 
 class App(BaseHTTPRequestHandler):
     server_version = "maintenance-app"
