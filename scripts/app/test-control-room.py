@@ -627,6 +627,15 @@ class ServerTest(ServerBase):
         self.assertNotIn(EVIL, body)                            # report text and session names are escaped
         self.assertIn("&lt;img src=x", body)
 
+    def test_home_and_launchd_load_without_the_register(self):
+        """The register is private: a fresh checkout or a CI runner has none. No 500 (D123)."""
+        (self.inputs / "launchd.md").unlink()
+        r, body = self.get("/")
+        self.assertEqual(r.status, 200)
+        self.assertIn("the launchd register is missing", body)
+        self.assertEqual(self.get("/launchd")[0].status, 200)
+        self.assertEqual(self.get("/api/summary")[0].status, 200)
+
     def test_launchd_tab(self):
         r, body = self.get("/launchd")
         self.assertEqual(r.status, 200)

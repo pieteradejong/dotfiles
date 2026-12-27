@@ -5071,5 +5071,7 @@ is private, so on a Mac without it only the built-in rule for the daily report a
 red only because this line was still missing; `./test.sh scan` passes with it. On the live Mac, after restarting the control
 room: `/api/summary` and `maintenance-status` both name `cloudcanary`, `docsbackup` and `gitmirror` as failed, and
 `dailyreport`, `latestdeps` and `securityaudit` as found. With `STATUS_PY` pointing at a missing file, `maintenance-status`
-falls back and lists `latestdeps` as failed again. `control-room open agents` builds the Agents tab's address. NOT YET: the
-suite's time on GitHub's runner (`TODO.md`).
+falls back and lists `latestdeps` as failed again. `control-room open agents` builds the Agents tab's address. On
+GitHub's runner (run 52039634830, by hand): `control-room` took 8 s, where it took 533 s before, and the whole run 834 s.
+That run showed `app` red: Home answered 500 without the private launchd register. Fixed the same day, with a case for it;
+`app` and `control-room` pass in a copy of the tree with no `private/` folder. NOT YET: `app` green on the runner (`TODO.md`).

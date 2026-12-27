@@ -15,10 +15,10 @@ of its own. `control-room open [TAB]` replaces the two shims, which are archived
 `/memory`.
 
 **Found on the way:** the control room and `maintenance-status` each called 4 jobs failed, and not the same 4. Python's
-HTTP server looks up the name of its own address on every start; that is the likely reason the `control-room` suite takes
-9 minutes on GitHub's runner.
+HTTP server looks up the name of its own address on every start; that was why the `control-room` suite took 9 minutes on
+GitHub's runner (8 s after the fix). Home answered 500 on a machine without the private launchd register; fixed.
 
-**Open:** `TODO.md`, the D123 lines: the CI timing to confirm, the known-issue choice per job, and plan steps 3 to 6.
+**Open:** `TODO.md`, the D123 lines: `app` green on the runner to confirm, the known-issue choice per job, and plan steps 3 to 6.
 
 ## 2026-12-25 — GitHub monthly, and nothing unchanged is checked twice (D121)
 

@@ -63,10 +63,19 @@ _inventory = {"t": 0.0, "rows": None}
 
 # --- data -------------------------------------------------------------------------------------
 
+def register_rows():
+    """The launchd register's rows of ours; [] when the file is absent (it is private, so a fresh
+    checkout or a CI runner has none) — Home and Launchd then still load, and Home says so."""
+    try:
+        return DR.parse_register(DR.REGISTER)
+    except OSError:
+        return []
+
+
 def inventory():
     """Every launchd plist with its flags (the daily report's inventory, D78), cached briefly."""
     if _inventory["rows"] is None or time.monotonic() - _inventory["t"] > INVENTORY_TTL:
-        registered = {r["label"] for r in DR.parse_register(DR.REGISTER)}
+        registered = {r["label"] for r in register_rows()}
         _inventory["rows"] = DR.launchd_inventory(DR.launchctl_list(""), registered, None)
         _inventory["t"] = time.monotonic()
     return _inventory["rows"]
@@ -106,7 +115,7 @@ def launchd_rows(agents, inv, day):
                      "detail": a["detail"], "report": j.get("status"), "last_run": j.get("last_run"),
                      "result": j.get("result") or "", "flags": list(flags.get(label, [])),
                      "next": a.get("next", "")})
-    for r in DR.parse_register(DR.REGISTER):
+    for r in register_rows():
         if r["installed"] and r["label"] not in seen:
             rows.append({"label": r["label"], "name": r["label"].replace(A.OURS, ""), "purpose": "",
                          "status": "not loaded", "detail": [f"when: {A.clean(r['trigger'])}"], "report": None,
@@ -130,6 +139,8 @@ def summary(agents, inv, day, aud, models=None):
     # every job that is not plainly fine, with the one rule's reason and next step (status.py, D123)
     jobs = [{"name": a["name"], "state": a["verdict"], "why": a["why"], "next": a["next"]}
             for a in ours if a.get("verdict") in ("failed", "known", "found")]
+    if not Path(DR.REGISTER).is_file():
+        needs.append({"tab": "/launchd", "text": "🟡 the launchd register is missing: no schedules, and every plist of ours is flagged"})
     for r in inv:
         if r["flags"] and r["own"]:
             needs.append({"tab": "/launchd", "text": f"🟡 {r['label']}: {', '.join(r['flags'])}"})
