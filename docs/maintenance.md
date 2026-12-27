@@ -447,7 +447,8 @@ is doing, so their counts agree:
   catalog accepts for it (a check's `"ok_exit": [0, 1]`). Not a failure;
 - **known** 🟡: it failed, and its check in the catalog carries
   `"known_issue": {"note": "…", "until": "YYYY-MM-DD"}` with a date that has not passed. Without a
-  date, or after it, the job is failed again;
+  date, or after it, the job is failed again. The daily report shows such a job as `known`, with its
+  note and its run result, and leaves it out of *to act on*;
 - **failed** 🔴: anything else, and a job marked `"running": true` that has no process.
 
 `scripts/app/status.py --json` prints every job with its state, reason and next step, and `--lines`

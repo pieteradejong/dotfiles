@@ -473,10 +473,21 @@ def found_exits(label):
             spec = importlib.util.spec_from_file_location("job_status_rule", REPO / "scripts" / "app" / "status.py")
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
-            _found["rules"] = mod.catalog()
+            _found["rules"], _found["mod"] = mod.catalog(), mod
         except Exception:  # noqa: BLE001 — a broken rule file must not stop the report
-            _found["rules"] = {}
+            _found["rules"], _found["mod"] = {}, None
     return set(_found["rules"].get(label, {}).get("found") or ())
+
+
+def known_issue(label, day):
+    """The job's known issue from the same rule, as "known issue until <date>: <note>", when it still
+    holds on `day`; else None. A known issue has an end date, so it cannot hide a job for good."""
+    found_exits(label)  # loads the rule once
+    known = _found["rules"].get(label, {}).get("known")
+    if not (known and _found["mod"]):
+        return None
+    until = _found["mod"].known_until(known, day)
+    return f"known issue until {until}: {known.get('note') or 'no note'}" if until else None
 
 
 def job_status(row, lc, since, until, incomplete):
@@ -526,8 +537,12 @@ def job_status(row, lc, since, until, incomplete):
             job["status"] = "running"
     elif ev.get("failed") or (pid is None and code not in (None, 0)
                               and code not in (ev.get("ok_exit", {0}) | found_exits(label))):
-        job["status"] = "failed"
-        act = act or f"{short}: last run exited {code}"
+        known = known_issue(label, until.date())
+        if known:  # still failing, but accepted for now: named in the table, not in "to act on"
+            job["status"], job["note"], act = "known", known, None
+        else:
+            job["status"] = "failed"
+            act = act or f"{short}: last run exited {code}"
     elif due and not (ev.get("ran") and ev["ran"] >= due - timedelta(minutes=5)):
         job["status"] = "missing"
         act = act or f"{short}: due {due:%a %H:%M} but no run since"

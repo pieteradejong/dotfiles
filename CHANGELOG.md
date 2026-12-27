@@ -7,6 +7,7 @@ History before this file: `git log`.
 ## [Unreleased]
 
 ### Changed
+- `scripts/daily-report.py` (D123): a failing job with a known issue that has not expired gets the status `known` and its note, keeps its run result in the table, and is left out of *to act on*. `gitmirror` is the first: known until 2027-01-31.
 - One rule for a launchd job's state (D123, new `scripts/app/status.py`): running, ok, found something, known issue, failed. The control room, `bin/maintenance-status` and `scripts/daily-report.py` all use it, so their counts agree. `maintenance-status` no longer calls a job failed when its exit code is one the catalog accepts for it (`latestdeps` exit 1); it falls back to the old exit-code rule when the file cannot run.
 - Control room (D123): a job that should always run and has no process is 🔴 failed, also when its last exit was 0. A new 🟡 *known issue* state shows a failing job whose catalog check has a `known_issue` with a date that has not passed. The Launchd tab shows the next step as a command to copy, and `/api/summary` gains `"jobs"` and the `known` and `found` counts.
 - The control room and `notes-app` start without the reverse hostname lookup Python's HTTP server does on every start (D123). On this Mac that changes nothing; it is the suspected cause of the `control-room` test suite taking 9 minutes on GitHub's runner.

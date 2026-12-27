@@ -5075,3 +5075,20 @@ falls back and lists `latestdeps` as failed again. `control-room open agents` bu
 GitHub's runner (run 52039634830, by hand): `control-room` took 8 s, where it took 533 s before, and the whole run 834 s.
 That run showed `app` red: Home answered 500 without the private launchd register. Fixed the same day, with a case for it;
 `app` and `control-room` pass in a copy of the tree with no `private/` folder. NOT YET: `app` green on the runner (`TODO.md`).
+
+### D123 addendum — `gitmirror` is a known issue; alerts are one phone push a day · 2026-12-26
+
+- *`gitmirror` is a known issue until 2027-01-31* (Pieter: yes to a date; the date itself is the assistant's pick, five
+  weeks out, and is one line in the private flows catalog). Its weekly run exits 1 while 9 repos are refused by the gate.
+- *The daily report knows the state too:* such a job reads `known` with its note, keeps its run result in the table, and
+  is left out of *to act on*. Without this the report would have called it failed while the control room called it known.
+- *Cost:* until the date, any other failure of that job (a failing canary, drift) is also shown as known. The run result
+  stays visible in the report, and the date ends it.
+- *Alerts (Pieter): a daily phone push*, not one per event. How it reaches the phone is open: a launchd job cannot use
+  Claude Code's push, and D60 keeps outside services out of the maintenance path (`TODO.md`).
+- *Phone access to the control room* (Pieter wants it on the iPhone as well as the Mac) is open too: it listens on
+  `127.0.0.1` only (D100, stretch goal S3). It needs its own decision before anything is opened up.
+
+**Verified:** 2026-12-26. `status.py --lines` and `maintenance-status` both show `gitmirror` as known and `cloudcanary` and
+`docsbackup` as failed. `./test.sh daily`: the git-mirror case covers known, the visible result, and an expired date.
+

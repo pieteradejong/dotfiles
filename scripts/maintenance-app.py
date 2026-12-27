@@ -47,7 +47,8 @@ CSP = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline
        "form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
 STATUS_CLASS = {"ok": "s-ok", "running": "s-ok", "idle": "s-idle", "not due": "s-idle",
                 "pending": "s-pend", "failed": "s-bad", "missing": "s-bad",
-                "stale": "s-bad", "manual": "s-idle", "once": "s-idle", "dry run": "s-pend"}
+                "stale": "s-bad", "manual": "s-idle", "once": "s-idle", "dry run": "s-pend",
+                "known": "s-pend"}
 
 
 def load(name, file):

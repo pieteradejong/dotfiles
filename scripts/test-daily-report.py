@@ -264,6 +264,25 @@ class DailyReport(unittest.TestCase):
         self.assertEqual(self.job(data, "gitmirror")["status"], "failed")
         self.assertTrue(any("GitLab mirror: exit 1" in a and "canary fail" in a for a in data["needs_action"]))
         self.assertNotIn("secret-repo", md + json.dumps(data))
+        # A known issue with a date ahead (the one rule, scripts/app/status.py, D123): named, not acted on.
+        cat = t / "catalog.json"
+        check = {"launchd": "com.pieterdejong.gitmirror", "known_issue": {"note": "old findings", "until": "2026-12-31"}}
+        flow = {"id": "gm", "name": "Mirror", "trigger": {"label": "com.pieterdejong.gitmirror"}, "checks": [check]}
+        cat.write_text(json.dumps({"flows": [flow]}))
+        (t / "state/state.json").unlink()
+        self.run_report("--no-notify", env=dict(env, FLOWS_CATALOG=str(cat)))
+        data = json.loads((self.dev / "audit-reports/daily/daily-2026-11-14.json").read_text())
+        job = self.job(data, "gitmirror")
+        self.assertEqual((job["status"], job["note"]), ("known", "known issue until 2026-12-31: old findings"))
+        self.assertIn("canary fail", job["result"])                 # the run's own result stays visible
+        self.assertFalse(any("GitLab mirror" in a for a in data["needs_action"]))
+        check["known_issue"]["until"] = "2026-11-13"                # the day before the report: expired
+        cat.write_text(json.dumps({"flows": [flow]}))
+        (t / "state/state.json").unlink()
+        self.run_report("--no-notify", env=dict(env, FLOWS_CATALOG=str(cat)))
+        data = json.loads((self.dev / "audit-reports/daily/daily-2026-11-14.json").read_text())
+        self.assertEqual(self.job(data, "gitmirror")["status"], "failed")
+        self.assertTrue(any("GitLab mirror: exit 1" in a for a in data["needs_action"]))
 
     def test_cloud_canary_passed_failed_and_missing(self):
         t = Path(self.env["LAUNCHD_REGISTER"]).parent
