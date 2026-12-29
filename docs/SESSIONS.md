@@ -20,7 +20,7 @@ The Scripts graph reads imports as edges. The Audit page got phone-sized control
 |---|---|---|---|
 | iphone-se, iphone-se-landscape, iphone-17-pro, pixel-7, ipad-mini, pixel-7-throttled | `/`, `/agents`, `/launchd`, `/models`, `/maintenance`, `/dashboard`, `/flows` | 0 | 0 |
 
-**Not verified:** the whole `./test.sh` in one run, and CI (monthly or by hand, D121).
+**Not verified:** the monthly `tests` workflow on GitHub (D121). The `ci` run on the push was green.
 
 **Open (TODO.md):** the two stale pages in `~/dev/audit-reports/` wait for Pieter; the three stylesheets are still three;
 three more proposals from the survey are listed as proposed, not agreed.
