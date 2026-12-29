@@ -428,7 +428,8 @@ app for agents, launchd, local models and maintenance. It is always on as launch
 - **Home**: four tiles (agents waiting / busy / idle; our launch agents running / failed / not
   loaded, and plists flagged; local models in memory, installed and lineup gaps; the latest daily report's to-act-on count and the newest audit), and
   one *Needs you* list from all three. `/api/summary` gives the same as JSON;
-- **Agents**: below;
+- **Agents**: below; at its end, Claude Code token counts for the last 7 days ([`scripts/app/usage.py`](../scripts/app/usage.py), D127),
+  read as counts only from the session transcripts under `~/.claude/projects/`;
 - **Launchd**: first a timeline per agent ([`scripts/app/timeline.py`](../scripts/app/timeline.py), D126): a square
   per day for the last 7 daily reports, the runs due in the next 24 hours read from the agent's plist, and the
   next run in words; the longest failing streak is on top. Then our agents, one row each with the live state, purpose, schedule from the register, and

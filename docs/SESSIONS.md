@@ -4,6 +4,19 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-29 — Agents tab: Claude Code token counts (D127)
+
+**Asked:** "can we add token usage?", then yes to token counts read from the session transcripts. Also asked, for later:
+investigate colour schemes and themes, and animation of what is live in the system (both in `TODO.md`).
+
+**Done:** `scripts/app/usage.py` and its section on the Agents tab; a total on each live session's card; 5 new tests.
+
+**Checked:** 49 tests OK; 8 suites exit 0; mobile audit on `/agents`, six device profiles: `0 FAIL · 0 WARN`, exit 0.
+
+**Not verified:** the whole `./test.sh` in one run.
+
+**Open (TODO.md):** cost, plan limits and a history longer than 7 days are not built.
+
 ## 2026-12-29 — Launchd tab: a timeline of the last 7 days and the next 24 hours (D126)
 
 **Asked:** "I only need one local system dashboard", then: keep the tabs, and suggest a useful way to visualize launchd.

@@ -294,6 +294,9 @@ Planned additions, each with its reference doc. Nothing here is built yet. Sourc
 
 ## Tooling
 
+- [ ] 2026-12-29, D127: the token section shows counts only. Not built: cost in money (needs a price table kept current), plan limits, and a longer history than 7 days (Claude Code deletes old transcripts, so that needs a daily total written to a file).
+- [ ] 2026-12-29, asked by Pieter: control room, investigate colour schemes and themes that make the pages give clear insight and look good (one palette for all tabs, light and dark, checked for colour-blind readers). Related: the three stylesheets not yet merged (D125).
+- [ ] 2026-12-29, asked by Pieter: control room, show through animation what is happening live in the system (a job starting or finishing, a session going busy or waiting, a model loading). Investigate first: which events can be seen as they happen, and motion that respects `prefers-reduced-motion`.
 - [ ] 2026-12-29, D126: `daily.stdout_path()` reads a plist with Python's parser, which refuses three of our plists that launchd accepts (a comment holding `--`: controlroom, notesapp, notesarchive), so the daily report finds no log path for them. `timeline.load_plist()` has the `plutil` fallback; use it there too.
 - [ ] 2026-12-29, D126: the Launchd timeline's past is one square per day because only 2 of 17 jobs write a time per run. If hour-level history is wanted, have each wrapper append `time exit` to one run log.
 - [ ] D125, 2026-12-29: the control room still has three stylesheets with three sets of colour names: `app/dashboard.py` (Audit, Maintenance, notes), `app/agents.py` (Home, Agents, Launchd, Models) and `app/flows.py` (Flows). The page shell and the nav are shared; the colours and the chip, card and table styles are not. Merging them changes how pages look, so it is its own session, with the `mobile-vetting` audit and a look at every tab.

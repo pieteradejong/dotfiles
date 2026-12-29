@@ -28,7 +28,8 @@ from pathlib import Path
 
 import daily as DR  # AGENTS_DIR, REGISTER, now
 import kit
-import status as S  # the one rule for a job's state (D123), and launchctl_list
+import status as S
+import usage as U  # Claude Code token counts (D127)  # the one rule for a job's state (D123), and launchctl_list
 
 REPO = Path(__file__).resolve().parents[2]  # scripts/app/agents-app.py → the repo root
 HOME = Path.home()
@@ -148,7 +149,7 @@ def sessions(procs):
             "status": status, "where": cwd, "pid": pid,
             "since": iso(from_ms(d.get("startedAt"))), "last": iso(from_ms(d.get("updatedAt"))),
             "status_since": iso(from_ms(d.get("statusUpdatedAt"))), "detail": detail,
-            "remote": bool(d.get("bridgeSessionId")),
+            "remote": bool(d.get("bridgeSessionId")), "session_id": str(d.get("sessionId") or ""),
         })
     return live, ended
 
@@ -274,6 +275,10 @@ def collect():
     live, ended = sessions(procs)
     reg, cat = register(), catalog()
     agents, lc_missing = launch_agents(procs, reg, cat)
+    usage = dict(U.collect(now()))
+    per_session = usage.pop("sessions")
+    for a in live:  # the session id is used for the lookup only; it is not part of the answer
+        a["tokens"] = per_session.get(a.pop("session_id")) or None
     rows = live + agents
     rows.sort(key=lambda a: (RANK.get(a["status"], 9), KINDS.index(a["kind"]), a["name"].lower()))
     counts = {}
@@ -289,7 +294,7 @@ def collect():
         notes.append("launchctl could not be run: no launch agents listed")
     if ended:
         notes.append(f"{ended} session file(s) belong to Claude sessions that have ended")
-    return {"generated": now().isoformat(), "counts": counts, "by_kind": by_kind, "agents": rows, "notes": notes}
+    return {"generated": now().isoformat(), "counts": counts, "by_kind": by_kind, "agents": rows, "notes": notes, "usage": usage}
 
 
 # --- page -------------------------------------------------------------------------------------
@@ -325,6 +330,8 @@ def card(a, ref):
         meta.append(f'last active {E(ago(a["last"], ref))}')
     if a["pid"]:
         meta.append(f'pid {E(str(a["pid"]))}')
+    if a.get("tokens"):
+        meta.append(f'<span title="{U.full(a["tokens"])} tokens in this session, subagents included">{U.human(a["tokens"])} tokens</span>')
     det = "".join(f"<li>{E(x)}</li>" for x in a.get("card_detail", a["detail"]))
     return (f'<li class="agent k-{E(a["kind"].split()[0].lower())}" data-kind="{E(a["kind"])}">'
             f'<div class="top">{chip(a["status"])}<span class="kind">{"📱 Remote · " if a["remote"] else ""}{E(a["kind"])}</span></div>'
@@ -372,9 +379,10 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const brk=s=>esc(s).replace(/([./])/g,'$1<wbr>');
 function ago(t){if(!t)return'';const s=Math.floor((Date.now()-Date.parse(t))/1000);
  return s<60?'just now':s<3600?Math.floor(s/60)+' min ago':s<86400?Math.floor(s/3600)+' h ago':Math.floor(s/86400)+' d ago'}
+function human(n){for(const[l,u]of[[1e9,'B'],[1e6,'M'],[1e3,'k']])if(n>=l){const v=n/l;return(v>=100?v.toFixed(0):v.toFixed(1))+u}return String(n)}
 function chip(s){return `<span class="st s-${s.replace(/[^a-z]+/g,'-')}">${EMOJI[s]||''} ${esc(LABEL[s]||s)}</span>`}
 function card(a){const m=[];if(a.where&&a.kind!=='Claude session')m.push(brk(a.where));if(a.since)m.push('started '+ago(a.since));
- if(a.last)m.push('last active '+ago(a.last));if(a.pid)m.push('pid '+esc(a.pid));
+ if(a.last)m.push('last active '+ago(a.last));if(a.pid)m.push('pid '+esc(a.pid));if(a.tokens)m.push(human(a.tokens)+' tokens');
  return `<li class="agent" data-kind="${esc(a.kind)}"><div class="top">${chip(a.status)}<span class="kind">${a.remote?'📱 Remote · ':''}${esc(a.kind)}</span></div>`+
  `<div class="name">${brk(a.name)}</div><div class="purpose">${brk(a.purpose)}</div><div class="meta">${m.join(' · ')}</div>`+
  ((a.card_detail??a.detail).length?`<ul class="det">${(a.card_detail??a.detail).map(x=>'<li>'+esc(x)+'</li>').join('')}</ul>`:'')+'</li>'}
@@ -413,10 +421,12 @@ def page(d):
 <h1>Agents running now</h1>
 <p class="muted"><span id="fresh">as of {E(d["generated"].replace("T", " "))}</span> · local, read-only (D96, D100)</p>
 <div class="counts" id="counts">{counts}</div>
+{U.jump(d["usage"])}
 <div class="bar">{bar}<input id="q" type="search" placeholder="Filter by name, purpose, folder" aria-label="Filter"><span class="muted" id="shown"></span></div>
 <ul class="list" id="list">{"".join(card(a, ref) for a in shown)}</ul>
 <ul class="notes muted">{notes}</ul>
+{U.section(d["usage"])}
 </main>
 <script type="application/json" id="data">{data}</script>
 """
-    return kit.shell("Agents", "agents", body, CSS, js)
+    return kit.shell("Agents", "agents", body, CSS + U.CSS, js)

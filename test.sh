@@ -304,6 +304,7 @@ scripts/app/flows_dags.py
 scripts/app/agents.py
 scripts/app/models.py
 scripts/app/timeline.py
+scripts/app/usage.py
 scripts/app/memwatch.py
 scripts/app/memory_page.py
 scripts/app/web.py

@@ -185,6 +185,14 @@ def session(pid, status, name, proc_start="Sat Nov 21 12:00:20 2026", **extra):
     return d
 
 
+def usage_line(rid, ts, vals, model="claude-test-1", text="PRIVATE-CONVERSATION-TEXT"):
+    """One transcript line as Claude Code writes it: counts under message.usage, the words beside them."""
+    keys = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    return json.dumps({"type": "assistant", "requestId": rid, "timestamp": ts, "sessionId": "s-101",
+                       "message": {"id": f"m-{rid}", "model": model, "content": [{"type": "text", "text": text}],
+                                   "usage": dict(zip(keys, vals))}}) + "\n"
+
+
 def tree(root):
     out = {}
     for dp, _dn, fn in os.walk(root):
@@ -231,6 +239,14 @@ class Base(unittest.TestCase):
         ag = self.inputs / "agents"
         for name in ("com.pieterdejong.web", "com.pieterdejong.planned", "com.other.ghost"):
             (ag / f"{name}.plist").write_text("<plist/>")
+        proj = self.projects = self.inputs / "projects" / "-no-such-folder"
+        (proj / "s-101" / "subagents").mkdir(parents=True)
+        (proj / "s-101.jsonl").write_text(                      # r1 is written twice: counted once
+            usage_line("r1", "2026-11-22T15:00:00.000Z", (10, 200, 3000, 40000)) * 2
+            + usage_line("r2", "2026-11-21T15:00:00.000Z", (1, 2, 3, 4), model="claude-test-2")
+            + usage_line("r3", "2026-11-22T15:00:00.000Z", (9, 9, 9, 9), model="<synthetic>")
+            + '{"type":"user","message":{"content":"PRIVATE-CONVERSATION-TEXT \\"usage\\""}}\nnot json "usage"\n')
+        (proj / "s-101" / "subagents" / "agent-1.jsonl").write_text(usage_line("r9", "2026-11-22T16:00:00.000Z", (0, 500, 0, 0)))
         (self.inputs / "launchd.md").write_text(REGISTER)
         (self.inputs / "flows.json").write_text(json.dumps(CATALOG))
         (self.inputs / "system").mkdir()
@@ -255,7 +271,7 @@ class Base(unittest.TestCase):
         self.stub("ps", f"#!/bin/sh\ncat <<'EOF'\n{PS_OUT}EOF\n")
         self.stub("launchctl", f"#!/bin/sh\nprintf '{LAUNCHCTL_OUT}'\n")
         self.env = dict(os.environ, HOME=h, TZ="America/New_York", NOW="2026-11-22T12:00:00",
-                        CLAUDE_SESSIONS_DIR=str(s), PS=str(t / "bin/ps"), LAUNCHCTL=str(t / "bin/launchctl"),
+                        CLAUDE_PROJECTS=str(self.inputs / "projects"), CLAUDE_SESSIONS_DIR=str(s), PS=str(t / "bin/ps"), LAUNCHCTL=str(t / "bin/launchctl"),
                         LAUNCH_AGENTS_DIR=str(ag), LAUNCHD_REGISTER=str(self.inputs / "launchd.md"),
                         FLOWS_CATALOG=str(self.inputs / "flows.json"), DEV_ROOT=str(self.home / "dev"),
                         LAUNCHD_SYSTEM_DIRS=str(self.inputs / "system"), AUDIT_LOG=str(self.inputs / "audit.log"),
@@ -663,6 +679,98 @@ class ServerTest(ServerBase):
         r = self.run_app("--port", "8750", "--token-file", str(tf), "--print-url", "https://evil.example/")
         self.assertEqual(r.returncode, 2)
         self.assertEqual(r.stdout, "")
+
+
+class UsageTest(ServerBase):
+    """Token counts on the Agents tab (D127): numbers only, a request counted once, nothing written."""
+
+    def test_agents_tab_and_api(self):
+        r, body = self.get("/api/agents")
+        d = json.loads(body)
+        u = d["usage"]
+        self.assertEqual(u["today"], {"input": 10, "output": 700, "cache_write": 3000, "cache_read": 40000, "total": 43710})
+        self.assertEqual(u["total"]["total"], 43710 + 10)        # plus the day before; the synthetic line is not counted
+        self.assertEqual([x["date"] for x in u["days"]][0::6], ["2026-11-16", "2026-11-22"])
+        self.assertEqual([(m["name"], m["total"]) for m in u["models"]], [("claude-test-1", 43710), ("claude-test-2", 10)])
+        self.assertEqual([(m["name"], m["total"]) for m in u["projects"]], [("-no-such-folder", 43720)])
+        self.assertEqual(u["files"], 2)
+        self.assertNotIn("sessions", u)
+        by = {a["name"]: a for a in d["agents"]}
+        self.assertEqual(by["fix-the-build"]["tokens"], 43720)   # session s-101, its subagent file included
+        self.assertIsNone(by["local-time-start"]["tokens"])
+        r, page = self.get("/agents")
+        self.assertEqual(r.status, 200)
+        for text in ('id="tokens">Claude Code tokens, last 7 days', "43,720 in all, 43,710 today", '<a class="use-jump" href="#tokens">',
+                     "2026-11-22: 40,000 cache read tokens", "<td>claude-test-2</td>", "43.7k tokens</span>"):
+            self.assertIn(text, page)
+        for out in (body, page):
+            self.assertNotIn("PRIVATE-CONVERSATION-TEXT", out)   # only the counts leave the transcript
+            self.assertNotIn("s-101", out)
+        self.assertEqual(tree(self.inputs), self.before)         # nothing written, nothing changed
+
+    def test_no_transcripts(self):
+        self.proc.terminate()
+        self.proc.wait(timeout=10)
+        self.proc.stdout.close()
+        self.proc.stderr.close()
+        self.env["CLAUDE_PROJECTS"] = str(self.inputs / "none")
+        self.start()
+        r, page = self.get("/agents")
+        self.assertEqual(r.status, 200)
+        self.assertIn("No session transcript changed in the last 7 days.", page)
+        self.assertNotIn('class="use-jump"', page)
+
+
+class UsageUnitTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(HERE))
+        import usage  # after the path line above
+        cls.u = usage
+
+    def test_human_and_day(self):
+        U = self.u
+        self.assertEqual([U.human(n) for n in (0, 999, 1000, 12345, 218073653, 2500000000)], ["0", "999", "1.0k", "12.3k", "218M", "2.5B"])
+        self.assertIsNone(U.local_day("yesterday"))
+        self.assertIsNone(U.local_day(5))
+        self.assertRegex(U.local_day("2026-11-22T15:00:00.000Z"), r"^2026-11-2[123]$")
+
+    def test_parse_takes_numbers_only(self):
+        U = self.u
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "x.jsonl"
+            f.write_text(usage_line("a", "2026-11-22T15:00:00Z", (1, 2, 3, 4))
+                         + usage_line("a", "2026-11-22T15:00:00Z", (1, 5, 3, 4))            # a later line of the same request
+                         + usage_line("b", "2026-11-22T15:00:00Z", (-5, "7", None, 1.5))     # not counts: read as 0
+                         + usage_line("c", "nope", (9, 9, 9, 9)) + usage_line("d", "2026-11-22T15:00:00Z", (9, 9, 9, 9), model=EVIL)
+                         + '[1, "usage"]\n{"message": {"usage": 5}}\n')
+            cells = U.parse(f)
+        self.assertEqual(len(cells), 1)
+        self.assertEqual(next(iter(cells.values())), [1, 5, 3, 4])
+
+    def test_collect_window_fold_and_refresh(self):
+        U = self.u
+        now = datetime(2026, 11, 22, 12, 0)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for i in range(U.TOP + 2):
+                (root / f"-p{i}").mkdir()
+                (root / f"-p{i}" / f"s{i}.jsonl").write_text(usage_line(f"r{i}", "2026-11-22T15:00:00Z", (i + 1, 0, 0, 0)))
+            old = root / "-p0" / "old.jsonl"
+            old.write_text(usage_line("o", "2026-11-22T15:00:00Z", (1000, 0, 0, 0)))
+            os.utime(old, (0, datetime(2026, 11, 1).timestamp()))                 # not changed in the window: not read
+            os.symlink(root / "-p0" / "s0.jsonl", root / "-p0" / "link.jsonl")    # never followed
+            (root / "-p1" / "early.jsonl").write_text(usage_line("e", "2026-11-01T15:00:00Z", (500, 0, 0, 0)))  # an old day in a fresh file
+            u = U.collect(now, root)
+            self.assertEqual(u["files"], U.TOP + 3)
+            self.assertEqual(u["total"]["input"], sum(range(1, U.TOP + 3)))
+            self.assertEqual(u["projects"][-1], {"input": 3, "output": 0, "cache_write": 0, "cache_read": 0, "total": 3, "name": "other (2)"})
+            self.assertEqual(u["sessions"]["early"], 500)                         # a session's own total covers its whole file
+            (root / "-p0" / "s0.jsonl").write_text(usage_line("r0", "2026-11-22T15:00:00Z", (100, 0, 0, 0)) + "\n")
+            self.assertIs(U.collect(now, root), u)                                # within 30 s: the same answer
+            U._answer["data"] = None
+            self.assertEqual(U.collect(now, root)["total"]["input"], sum(range(1, U.TOP + 3)) + 99)   # the changed file is read again
+        self.assertNotIn("PRIVATE", json.dumps(u))
 
 
 class TimelineTest(unittest.TestCase):

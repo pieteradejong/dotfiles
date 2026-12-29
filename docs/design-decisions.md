@@ -5189,3 +5189,35 @@ runs ahead, the history and streak, and the order, words and escaping; the Launc
 spare port drew all 17 agents from the real plists and 7 real reports (HTTP 200 in 0.09 s). Mobile audit on `/launchd`,
 five devices and a throttled load: `0 FAIL · 0 WARN`, exit 0, after widening the name column (one name split mid-word in
 landscape). NOT YET: the whole `./test.sh` in one run.
+
+## D127 — The Agents tab shows Claude Code token counts, read from the session transcripts as numbers only · 2026-12-29
+
+**Problem.** Nothing on this Mac showed how many tokens the Claude Code sessions use. The only local record is the
+session transcripts under `~/.claude/projects/`, and those hold whole conversations: the daily report counts the files
+and, by its own rule, never opens them.
+
+**Decision.** Pieter approved opening them for token counts only. `scripts/app/usage.py` reads, from each line that has a
+`usage` object, the four counts, the model name, the time and the request id, and keeps nothing else: no text reaches the
+page, the API, a log or a cache. The Agents tab shows the last 7 days as four tiles (input, output, cache write, cache
+read), each with its own bars, a table per day, project and model, and each live session's total on its card.
+- A request is written on several lines with the same counts, so it is counted once, by request id.
+- Subagent transcripts count towards their session and project.
+- The daily report is unchanged: it still does not open transcripts.
+
+**Rejected.**
+- *One stacked chart of the four kinds.* Cache reads were 96% of the week (218M of 227M), so the other three would be
+  invisible. Four small charts, each on its own scale and in one colour, show each kind's shape.
+- *Cost in money.* It needs a price per model and kind that changes; a stale price is a wrong number that looks exact.
+- *A cache file on disk.* A full read of the week (264 MB) takes well under a second because only lines holding
+  `"usage"` are parsed, and the app is always on; memory is enough, and nothing derived from transcripts is written.
+- *A tab of its own.* Tokens belong to the Claude sessions, which the Agents tab already lists.
+
+**Cost.** Counts only: no money, no plan limits, nothing from claude.ai or another machine. Only 7 days, and only while
+the transcripts exist. The section is at the end of a long tab, reached by a one-line link at the top.
+
+**Verified:** 2026-12-29. `python3 scripts/app/test-control-room.py`: 49 tests OK (5 new: the tab and API with a fixture
+whose marker text must not appear and whose session id must not appear, no transcripts, the number format, the parser on
+bad lines, and the window, folding and refresh). `./test.sh` suites `ruff`, `coverage`, `control-room`, `app`, `views`,
+`flows`, `daily`, `notes`: each exit 0. On the real files a control room on a spare port counted 226.5M tokens over 7
+days from 58 files and answered in 0.07 s. Mobile audit on `/agents`, five devices and a throttled load:
+`0 FAIL · 0 WARN`, exit 0. NOT YET: the whole `./test.sh` in one run.
