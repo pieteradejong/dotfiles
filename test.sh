@@ -89,9 +89,9 @@
 #   daily       scripts/test-daily-report.py    (the daily report over a fake HOME and ~/dev:
 #                                                job statuses, skip/fork repos untouched,
 #                                                TODO diff, privacy, file modes; offline)
-#   flows       scripts/test-flows-map.py       (the flows page over a fake HOME: every status,
-#                                                coverage verdicts, mode 600, no external URL,
-#                                                escaping, log lines never shown; offline)
+#   flows       scripts/test-flows-map.py       (the Flows tab over a fake HOME: every status,
+#                                                coverage verdicts, no external URL, nothing
+#                                                written, escaping, log lines never shown; offline)
 #   views       scripts/test-flows-views.py     (the Scripts graph and Run history tabs, D95:
 #                                                edge detection and its false-positive guards,
 #                                                runs from logs/outputs/daily reports, missed
@@ -100,7 +100,7 @@
 #   dags        scripts/test-flows-dags.py      (the DAGs tab, D114: definition checks, trigger-rule
 #                                                state inference, each result-file reader, drift
 #                                                against a TARGETS dict, escaping, log lines never
-#                                                shown, flows-map end to end; offline)
+#                                                shown, flows.py end to end; offline)
 #   control-room scripts/app/test-control-room.py (the control room, D100, its Agents tab,
 #                                                D96, and Models tab, D101: Home tiles, the Launchd tab's flags, every tab
 #                                                behind the token and Host check with the nav, live
@@ -108,9 +108,10 @@
 #                                                never opened, token file, CSP, escaping, inputs
 #                                                unchanged, the real ps format; and the one rule
 #                                                for a job's state, scripts/app/status.py, D123)
-#   app         scripts/test-maintenance-app.py (the control room's Maintenance tab on a free
-#                                                loopback port: token, Host check, day paths,
-#                                                escaping, CSP, the nav put into static pages)
+#   app         scripts/test-maintenance-app.py (the control room's Maintenance, Audit and Flows
+#                                                tabs on a free loopback port: token, Host check,
+#                                                day paths, escaping, CSP, both tabs drawn on
+#                                                request and no file served, the shared shell)
 #   notes       scripts/test-notes-app.py       (notes search on a free loopback port over a
 #                                                fixture folder: search, escaping, guards)
 #   mobile      scripts/test-mobile-vetting.sh  (the mobile-vetting skill's audit over two
@@ -213,7 +214,6 @@ bin/maintenance
 bin/dir-dupes
 bin/notify-local
 bin/maintenance-status
-bin/flows
 bin/control-room
 bin/notes-app
 bin/mem-report
@@ -254,6 +254,7 @@ archive/mail-report             retired (D60), kept for reference, never run
 archive/test-mail-report.py     retired with it
 archive/agents-app              retired (D123), replaced by control-room open, never run
 archive/maintenance-app         retired with it
+archive/flows                   retired (D125), replaced by control-room open flows, never run
 "
 
 # Test scripts that ./test.sh does not run, with the command that does. Not hermetic:
@@ -274,7 +275,6 @@ GIT_MIN="2.54"
 # bin/pwd-gen has no extension; ruff lints a file it is given by name.
 PYTHON_FILES="
 bin/pwd-gen
-scripts/audit-dashboard.py
 scripts/claude-md-check.py
 scripts/test-claude-md-check.py
 scripts/claude-config-check.py
@@ -291,20 +291,23 @@ scripts/ci-status.py
 scripts/test-ci-status.py
 scripts/daily-report.py
 scripts/test-daily-report.py
-scripts/flows-map.py
 scripts/test-flows-map.py
-scripts/flows-views.py
 scripts/test-flows-views.py
-scripts/flows-dags.py
 scripts/test-flows-dags.py
-scripts/app/agents.py
-scripts/app/control-room.py
+scripts/app/kit.py
 scripts/app/status.py
+scripts/app/dashboard.py
+scripts/app/daily.py
+scripts/app/flows.py
+scripts/app/flows_views.py
+scripts/app/flows_dags.py
+scripts/app/agents.py
 scripts/app/models.py
+scripts/app/memwatch.py
+scripts/app/memory_page.py
+scripts/app/web.py
+scripts/app/control-room.py
 scripts/app/test-control-room.py
-scripts/maintenance-app.py
-scripts/memory-page.py
-scripts/memwatch.py
 scripts/test-memwatch.py
 scripts/test-maintenance-app.py
 scripts/notes-app.py

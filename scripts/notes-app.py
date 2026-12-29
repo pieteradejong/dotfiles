@@ -23,8 +23,8 @@ whose title holds more of the terms ranks first, then the more recently modified
 re-read when it changes: a folder's listing, or a JSONL file's inode, mtime or size (checked on
 each request).
 
-Local and read-only by construction (docs/policy/secure-development.md), reusing maintenance-app's
-handler (D71): 127.0.0.1 only, a per-run token (URL once, then an HttpOnly SameSite=Strict cookie
+Local and read-only by construction (docs/policy/secure-development.md), on the control room's
+handler (scripts/app/kit.py, D71): 127.0.0.1 only, a per-run token (URL once, then an HttpOnly SameSite=Strict cookie
 named `na`), a Host-header allowlist, CSP default-src 'none' (form-action 'self' for the search
 box), GET/HEAD only, and nothing is written. A note is addressed by a 12-hex id (sha1 of its source
 and its path or export id) looked up in the in-memory index, so a request path never becomes a
@@ -42,7 +42,6 @@ Exit:   0 on Ctrl-C · 2 usage error, port taken, or no source found
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import os
 import re
@@ -52,7 +51,7 @@ import sys
 import threading
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import quote
 
 REPO = Path(__file__).resolve().parent.parent
 MAX_BYTES = 2 * 1024 * 1024
@@ -65,17 +64,13 @@ CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-actio
        "frame-ancestors 'none'; base-uri 'none'")
 
 
-def _load(name, file):
-    spec = importlib.util.spec_from_file_location(name, REPO / "scripts" / file)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+sys.path.insert(0, str(REPO / "scripts" / "app"))  # the control room's kit: the handler, the token, the base CSS
+import dashboard  # after the path line above
+import kit
 
+esc = kit.esc
 
-MA = _load("maintenance_app", "maintenance-app.py")
-esc = MA.esc
-
-CSS = MA.CSS + """
+CSS = dashboard.CSS + """
 form.q{display:flex;gap:8px;margin:0 0 14px}form.q input[type=search]{flex:1;font-size:16px;padding:6px 10px;
 border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
 form.q button{padding:6px 14px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
@@ -361,63 +356,26 @@ def note_page(x, q, src=None):
 
 # --- server -----------------------------------------------------------------------------------
 
-class NotesApp(MA.App):
-    """maintenance-app's handler (send, authorised, HEAD, quiet logging) with notes routes."""
+class NotesApp(kit.App):
+    """The control room's handler (the guards, HEAD, quiet logging) with the notes routes."""
+    server_version = "notes-app"
 
-    def do_GET(self):
-        url = urlsplit(self.path)
-        query = parse_qs(url.query)
-        if not self.authorised(query):
-            return self.send(403, "forbidden\n", "text/plain; charset=utf-8")
-        cfg, path = self.server.cfg, url.path
-        if "t" in query:
-            cookie = f"{cfg['cookie']}={cfg['token']}; HttpOnly; SameSite=Strict; Path=/"
-            return self.send(303, "", extra=(("Location", path or "/"), ("Set-Cookie", cookie)))
-        idx, q = cfg["index"], (query.get("q") or [""])[0][:300]
+    def route(self, path, query):
+        idx, q = self.server.cfg["index"], (query.get("q") or [""])[0][:300]
         sv = (query.get("src") or [""])[0]
         src = int(sv) if sv.isdigit() and int(sv) < len(idx.sources) else None
-        try:
-            idx.refresh()
-            if path == "/":
-                return self.send(200, home(idx, q, src))
-            if path == "/api/search":
-                terms = parse_query(q)
-                body = [{"id": x["id"], "title": x["title"], "source": x["label"], "modified": when(x["mtime"]),
-                         "snippet": snippet(x, terms)} for x in idx.search(terms, src=src)]
-                return self.send(200, json.dumps(body), "application/json")
-            m = re.fullmatch(r"/n/([^/]+)", path)
-            if m and ID_RE.match(m.group(1)) and m.group(1) in idx.notes:
-                return self.send(200, note_page(idx.notes[m.group(1)], q, src))
-        except (OSError, ValueError, KeyError) as e:
-            return self.send(500, f"error: {esc(type(e).__name__)}\n", "text/plain; charset=utf-8")
-        return self.send(404, "not found\n", "text/plain; charset=utf-8")
-
-
-TOKEN_MIN = 32  # secrets.token_urlsafe(24) is 32 characters
-
-
-def load_token(path):
-    """The always-on token (D81): read from `path`, or created there once at mode 600 (folder 700).
-    Refused if group- or world-accessible or too short; the error says why. Returns (token, error)."""
-    path = path.expanduser()
-    if not path.exists():
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        token = secrets.token_urlsafe(24)
-        try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:  # another start won the race; read theirs
-            return load_token(path)
-        with os.fdopen(fd, "w") as f:
-            f.write(token + "\n")
-        return token, None
-    if path.is_symlink() or not path.is_file():
-        return None, f"{path} is not a regular file"
-    if path.stat().st_mode & 0o077:
-        return None, f"{path} is readable by others (mode {path.stat().st_mode & 0o777:o}); chmod 600 it"
-    token = path.read_text(encoding="utf-8").strip()
-    if len(token) < TOKEN_MIN or not re.fullmatch(r"[A-Za-z0-9_-]+", token):
-        return None, f"{path} does not hold a token; delete it and a new one is made"
-    return token, None
+        idx.refresh()
+        if path == "/":
+            return self.send(200, home(idx, q, src))
+        if path == "/api/search":
+            terms = parse_query(q)
+            body = [{"id": x["id"], "title": x["title"], "source": x["label"], "modified": when(x["mtime"]),
+                     "snippet": snippet(x, terms)} for x in idx.search(terms, src=src)]
+            return self.send(200, json.dumps(body), "application/json")
+        m = re.fullmatch(r"/n/([^/]+)", path)
+        if m and ID_RE.match(m.group(1)) and m.group(1) in idx.notes:
+            return self.send(200, note_page(idx.notes[m.group(1)], q, src))
+        return None
 
 
 def main(argv):
@@ -438,7 +396,7 @@ def main(argv):
         return 0 if e.code == 0 else 2
     token = None
     if args.token_file:
-        token, err = load_token(args.token_file)
+        token, err = kit.load_token(args.token_file)
         if err:
             print(f"notes-app: {err}", file=sys.stderr)
             return 2
@@ -465,7 +423,7 @@ def main(argv):
     if all(src.error for src in idx.sources):
         return 2
     try:
-        srv = MA.LocalServer(("127.0.0.1", args.port), NotesApp)
+        srv = kit.LocalServer(("127.0.0.1", args.port), NotesApp)
     except OSError as e:
         print(f"notes-app: cannot listen on 127.0.0.1:{args.port} ({e.strerror}); leave out --port", file=sys.stderr)
         return 2

@@ -7,7 +7,7 @@
 #                                       through the GitHub API
 #   scripts/github-security-sweep.sh    GitHub settings sweep (stub gh, no network)
 #   scripts/security-audit.sh           the weekly audit (--quick, stub gh)
-#   scripts/audit-dashboard.py          the local HTML dashboard over the audit output
+#   scripts/app/dashboard.py            the control room's Audit tab over the audit output
 #   scripts/audit/50-gate.sh            dotaudit's gate module
 #   scripts/sync-dotfiles.sh            the sanitizers that keep personal values
 #                                       out of this PUBLIC repo on the way in
@@ -472,7 +472,7 @@ grep -q 'must never be compared' "$report" 2>/dev/null && fail "the baseline's o
   || pass "the baseline's own delta list is not compared"
 grep -q 'FAIL (.* new, 1 resolved)' "$OUT" && pass "terminal summary carries the new/resolved counts" || fail "terminal summary lacks new/resolved"
 [ "$rc" = 1 ] && pass "exits 1 when there is a FAIL" || fail "exit $rc, expected 1"
-[ -s "$A/out/dashboard.html" ] && grep -q '^Dashboard: ' "$OUT" && pass "audit run regenerates the dashboard" || fail "no dashboard after the audit run"
+[ ! -e "$A/out/dashboard.html" ] && ! grep -qi 'dashboard' "$OUT" && pass "the audit run writes no dashboard file: the control room draws it (D125)" || fail "the audit run still writes or mentions a dashboard"
 grep -q 'FAIL\*\* outside any repo.*github-recovery-codes.txt' "$report" 2>/dev/null && pass "loose credential file outside any repo is a FAIL" || fail "loose file outside repo not reported"
 grep -q 'WARN\*\* untracked and NOT ignored.*projects/app/deploy.key' "$report" 2>/dev/null && pass "untracked, unignored key inside a repo is a WARN" || fail "untracked key not reported"
 grep -q '\.env\.example' "$report" 2>/dev/null && fail ".env.example was reported" || pass ".env.example is not reported"
@@ -619,9 +619,9 @@ printf 'not json' > "$G/bad.json"
 gitleaks_ack_split "$G/bad.json" "$G/ack.tsv" owner/demo >/dev/null && fail "unreadable report should return 1" || pass "unreadable report returns 1 (audit falls back to counting every hit)"
 
 # ================================================================================
-header "audit-dashboard.py (fixture reports)"
+header "app/dashboard.py, the Audit tab (fixture reports)"
 DB="$T/dash"; mkdir -p "$DB/reports" "$DB/home"
-DASH="$DOTFILES_DIR/scripts/audit-dashboard.py"
+DASH="$DOTFILES_DIR/scripts/app/dashboard.py"
 for d in 2026-01-04:2:1 2026-01-11:3:0; do
   day="${d%%:*}"; rest="${d#*:}"; nf="${rest%%:*}"; nw="${rest#*:}"
   {
@@ -658,11 +658,15 @@ After:  100M
 PROBLEM: steps missing from the run: Library caches <x>
 Self-check: 1 problem(s)
 EOF
-dash() { HOME="$DB/home" python3 "$DASH" --reports "$DB/reports" --cleanup-log "$DB/cleanup.log" "$@" > "$OUT" 2>&1; }
-dash; rc=$?; H="$DB/reports/dashboard.html"
-[ "$rc" = 0 ] && [ -s "$H" ] && pass "writes dashboard.html next to the reports" || fail "exit $rc, no dashboard"
-perm="$(stat -f %Lp "$H" 2>/dev/null || stat -c %a "$H" 2>/dev/null)"
-[ "$perm" = 600 ] && pass "dashboard is mode 600" || fail "dashboard mode $perm"
+H="$DB/page.html"
+dash() { HOME="$DB/home" python3 "$DASH" --reports "$DB/reports" --cleanup-log "$DB/cleanup.log" "$@" > "$H" 2> "$OUT"; }
+find "$DB/reports" "$DB/home" | sort > "$DB/before"
+dash --stdout; rc=$?
+[ "$rc" = 0 ] && grep -q '^<!doctype html>' "$H" && pass "--stdout prints the page" || fail "exit $rc: $(cat "$OUT")"
+find "$DB/reports" "$DB/home" | sort | cmp -s - "$DB/before" \
+  && pass "nothing is written: no dashboard.html beside the reports (D125)" || fail "a file appeared: $(find "$DB/reports" "$DB/home" | sort | diff - "$DB/before")"
+grep -q '<title>Weekly maintenance · Control room</title>' "$H" && [ "$(grep -o '<nav class="hub"' "$H" | wc -l | tr -d ' ')" = 1 ] \
+  && grep -q '<a href="/dashboard" aria-current=page>' "$H" && pass "the page is in the control room's shell, the Audit tab marked" || fail "shell or nav missing"
 grep -q '<div class="tl">Audit FAIL</div><div class="tv">3</div><div class="ts"><span class="dup">+1</span>' "$H" \
   && pass "audit tile shows latest FAIL count and week-over-week delta" || fail "audit tile wrong"
 grep -q '<div class="tl">dotaudit FAIL</div><div class="tv">3</div><div class="ts"><span class="dup">+2</span>' "$H" \
@@ -680,15 +684,15 @@ grep -q '<b>Weekly audit FAILs</b> <span class="cnt">1</span>' "$H" \
   && pass "top-level audit FAILs are listed, the dotaudit summary line is not" || fail "audit FAILs wrong"
 grep -q '<script>alert' "$H" && fail "finding text is not HTML-escaped" || pass "finding text is HTML-escaped"
 grep -qE '(src|href)="?(https?:)?//' "$H" && fail "page references an external resource" || pass "page loads nothing from outside"
-grep -q "Content-Security-Policy\" content=\"default-src 'none'" "$H" && pass "CSP blocks network loads" || fail "CSP missing"
 mkdir -p "$DB/empty"
-HOME="$DB/home" python3 "$DASH" --reports "$DB/empty" --cleanup-log "$DB/missing.log" > "$OUT" 2>&1; rc=$?
-[ "$rc" = 0 ] && grep -q 'No security-audit reports yet' "$DB/empty/dashboard.html" && pass "empty reports directory renders, with empty states" || fail "empty dir exit $rc"
-HOME="$DB/home" python3 "$DASH" --reports "$DB/nope" > "$OUT" 2>&1; rc=$?
+HOME="$DB/home" python3 "$DASH" --stdout --reports "$DB/empty" --cleanup-log "$DB/missing.log" > "$H" 2> "$OUT"; rc=$?
+[ "$rc" = 0 ] && grep -q 'No security-audit reports yet' "$H" && [ -z "$(find "$DB/empty" -mindepth 1)" ] && pass "empty reports directory renders, with empty states" || fail "empty dir exit $rc"
+HOME="$DB/home" python3 "$DASH" --stdout --reports "$DB/nope" > "$H" 2> "$OUT"; rc=$?
 [ "$rc" = 2 ] && pass "missing reports directory exits 2" || fail "missing dir exit $rc"
-git init -q "$DB/repo"
-dash --out "$DB/repo/dashboard.html"; rc=$?
-[ "$rc" = 3 ] && [ ! -e "$DB/repo/dashboard.html" ] && pass "refuses to write the dashboard into a git repo" || fail "dashboard into git repo exit $rc"
+dash; rc=$?
+[ "$rc" = 2 ] && [ ! -s "$H" ] && pass "without --stdout it is a usage error and prints nothing" || fail "no flag exit $rc"
+dash --stdout --out "$DB/x.html"; rc=$?
+[ "$rc" = 2 ] && [ ! -e "$DB/x.html" ] && pass "the option that wrote a file is gone (--out exits 2)" || fail "--out exit $rc"
 
 # ================================================================================
 header "dotaudit gate module (50-gate.sh)"

@@ -89,7 +89,7 @@ Every run is recorded, by hand or by launchd, so the history can be read later:
 | `~/Library/Logs/git-mirror/launchd.out` | the scheduled job's own output, appended | debugging a launchd run |
 | Daily report (`scripts/daily-report.py`) | `gitmirror` row: `N/N in sync · … · canary ok`. It flags anything to act on when a run failed, the canary failed, or the run is overdue. Counts only, never repo names. | the morning report, the control room |
 | Session-start status line (`bin/maintenance-status`) | `⚠ gitmirror: last run failed (exit N)` | every new Claude session |
-| Flows page (`bin/flows`) | the job, its schedule, last report and status | the overview of all backups |
+| Flows tab (`control-room open flows`) | the job, its schedule, last report and status | the overview of all backups |
 
 ## Reading a result
 

@@ -1,15 +1,17 @@
-"""flows-views.py — the Scripts graph and the Run history views of the flows page (D95).
+"""flows_views.py — the Scripts graph and the Run history views of the flows page (D95).
 
-A module, not a command: scripts/flows-map.py loads it with importlib and adds two tabs.
+A module, not a command: flows.py imports it and adds two views.
 
 Scripts graph — which trigger starts which script, which script calls which, and what each one
 writes. Read from:
   - the flows catalog: each flow's trigger, script, destinations and log;
   - <repo>/claude/settings.json: Claude Code hooks are triggers too;
   - the scripts themselves, read as text: a reference to another known script is an edge. Python is
-    parsed (docstrings, print() and help=/description= strings don't count); in shell, comment lines
-    and echo/printf/message-function lines don't count. Only executable files are scripts, so a
-    sourced library is not a node;
+    parsed (docstrings, print() and help=/description= strings don't count), and an `import x`
+    of a module x.py beside the script, or in a folder the script puts on sys.path, is an edge
+    too; in shell, comment lines and echo/printf/message-function lines don't count. Only
+    executable files are scripts, so a sourced library is not a node; the modules of the control
+    room (scripts/app/*.py, imported by name, D125) are nodes without the executable bit;
   - <repo>/test.sh: the suite that tests each script (`run_suite NAME … test-<script>`);
   - <repo>/docs/design-decisions.md: the D-numbers whose text names the script.
 
@@ -138,6 +140,9 @@ def known_scripts(repo, extra):
                 continue
             if is_exec_file(p):
                 found.add(os.path.realpath(p))
+    for p in glob.glob(str(repo / "scripts" / "app" / "*.py")):  # modules: imported, not executed
+        if not os.path.basename(p).startswith(("test-", ".")) and os.path.isfile(p):
+            found.add(os.path.realpath(p))
     for p in extra:
         if p and is_exec_file(p):
             found.add(os.path.realpath(p))
@@ -215,6 +220,21 @@ def _sh_code(line):
     return line
 
 
+def _py_imports(text):
+    """The top-level module names a Python script imports: `import a, b as c`, `from a import x`."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return set()
+    out = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            out.update(a.name.split(".")[0] for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            out.add(node.module.split(".")[0])
+    return out
+
+
 def _distinctive(name):
     return "." in name or "-" in name or "_" in name
 
@@ -249,14 +269,23 @@ def references(path, universe, repo=None):
     for k in universe:
         if k != path and os.path.basename(k) != _stem(path):
             by_name.setdefault(os.path.basename(k), []).append(k)
+    out = set()
     if _is_python(path, text):
         chunks = _py_strings(text)
         exact = set(chunks)
+        # `import daily` is a call of daily.py when that file sits beside the script, or in a
+        # folder of the same repo whose name the script holds as a string (its sys.path line).
+        mods = {m + ".py" for m in _py_imports(text)}
+        for k in universe:
+            folder = os.path.dirname(k)
+            if k != path and os.path.basename(k) in mods and (
+                    folder == os.path.dirname(path)
+                    or (root and path.startswith(root) and k.startswith(root) and os.path.basename(folder) in exact)):
+                out.add(k)
     else:
         chunks = _sh_lines(text)
         exact = set()
     hay = "\n".join(chunks)
-    out = set()
     for name, paths in by_name.items():
         same_tree = [k for k in paths if root and path.startswith(root) and k.startswith(root)]
         hit = any(_ref_re(k).search(hay) for k in paths)

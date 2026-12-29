@@ -7,6 +7,14 @@ History before this file: `git log`.
 ## [Unreleased]
 
 ### Changed
+- The control room is the only place the maintenance output is drawn (D125). Its **Audit** tab (new in the nav, `control-room open dashboard`) and its **Flows** tab are drawn on each request from the reports, the catalog and live job state; before, both were HTML files written by other jobs and served with the nav spliced in. The Flows page is kept for a minute between draws.
+- `scripts/security-audit.sh` no longer writes `~/dev/audit-reports/dashboard.html`, and `scripts/daily-report.py` no longer runs a flows generator after a report or reads `FLOWS_MAP` (D125). Files of those names left on disk are stale and served by nothing.
+- The reporting scripts are one set of modules under `scripts/app/`, imported by name in one direction (D125): `scripts/audit-dashboard.py` → `app/dashboard.py`, `scripts/flows-map.py` → `app/flows.py`, `flows-views.py` → `app/flows_views.py`, `flows-dags.py` → `app/flows_dags.py`, `maintenance-app.py` → `app/web.py`, `memory-page.py` → `app/memory_page.py`, `memwatch.py` → `app/memwatch.py`, and the daily report's code → `app/daily.py`. `scripts/daily-report.py`, `scripts/notes-app.py`, `scripts/app/control-room.py`, `scripts/app/status.py` and `bin/memwatch` keep their paths and options.
+- `app/flows.py` and `app/dashboard.py` only print: `--stdout` (and `--json` for flows). `--out`, `--open` and `FLOWS_OUT` are gone, and running either with no option is a usage error (exit 2).
+- The Scripts graph counts `import x` of a module beside a script, or in a folder the script puts on `sys.path`, as an edge, and shows the control room's modules as nodes (D125).
+
+### Removed
+- `bin/flows` (now `archive/flows`): it regenerated and opened `flows.html`. Use `control-room open flows` (D125).
 - `scripts/daily-report.py` (D123): a failing job with a known issue that has not expired gets the status `known` and its note, keeps its run result in the table, and is left out of *to act on*. `gitmirror` is the first: known until 2027-01-31.
 - One rule for a launchd job's state (D123, new `scripts/app/status.py`): running, ok, found something, known issue, failed. The control room, `bin/maintenance-status` and `scripts/daily-report.py` all use it, so their counts agree. `maintenance-status` no longer calls a job failed when its exit code is one the catalog accepts for it (`latestdeps` exit 1); it falls back to the old exit-code rule when the file cannot run.
 - Control room (D123): a job that should always run and has no process is 🔴 failed, also when its last exit was 0. A new 🟡 *known issue* state shows a failing job whose catalog check has a `known_issue` with a date that has not passed. The Launchd tab shows the next step as a command to copy, and `/api/summary` gains `"jobs"` and the `known` and `found` counts.

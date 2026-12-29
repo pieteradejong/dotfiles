@@ -1,76 +1,61 @@
 #!/usr/bin/env python3
-"""flows-map.py — one local HTML page that shows every backup and maintenance flow and its status.
+"""flows.py — the Flows tab of the control room (D125): every backup and maintenance flow and its status.
 
 Reads, never changes: a catalog of flows (private/registers/flows.json: sources, destinations,
 trigger, script, log and the checks that give each flow its status), the backup state files
 (~/docs/.backup/state/<target>.json), `launchctl list`, `tmutil latestbackup`, and the
-modification times and last lines of the logs and reports the catalog names. Writes one file:
-
-  <out>/flows.html   self-contained (inline SVG, CSS, JS; no external URL), mode 600, dir 700
+modification times and last lines of the logs and reports the catalog names. Writes nothing: the
+control room (scripts/app/control-room.py) draws the page at /flows on request, from live state,
+and keeps a draw for a minute.
 
 Views: Needs attention · Flow map (sources → jobs → destinations, coloured by status) · Scripts graph
 (triggers → scripts → calls → outputs) and Run history (every run of the last FLOWS_DAYS days against the
-schedule), both from scripts/flows-views.py (D95) · DAGs (each backup job as an Airflow-style
-DAG: tasks, trigger rules, latest-run states and a grid of recent runs; scripts/flows-dags.py, D114) · Schedule
+schedule), both from flows_views.py (D95) · DAGs (each backup job as an Airflow-style
+DAG: tasks, trigger rules, latest-run states and a grid of recent runs; flows_dags.py, D114) · Schedule
 (24 h timeline and week) · Coverage (data × copies, with an off-site verdict per row) ·
 Maintenance (one card per job). Status per flow: ok · failing · stale (no run within twice its
 interval) · never run · not installed · manual · one-time · unknown; the worst check wins.
 
-What it never does: print a log line (a log can hold file names, the D70 rule daily-report.py
-follows); send anything off the Mac; write inside a git repo.
+What it never does: print a log line (a log can hold file names, the D70 rule the daily report
+follows); send anything off the Mac; write a file.
 
-daily-report.py runs it after each report, so the page is at most a day old; `bin/flows`
-regenerates it and opens it.
-
-Usage:  scripts/flows-map.py               write the page
-        scripts/flows-map.py --open        write it and open it in the browser
-        scripts/flows-map.py --stdout      print the HTML; write nothing
-        scripts/flows-map.py --json        print the evaluated flows; write nothing
-        options: --out DIR  --catalog FILE  -h
-Exit:   0 written · 2 catalog unreadable or bad usage · 3 refused (output directory inside a git repo)
-Env:    FLOWS_REPO (the repo whose scripts the graph reads) · FLOWS_DAYS (14) · DAILY_OUT · FLOWS_CATALOG · FLOWS_OUT (<DEV_ROOT>/audit-reports/flows) · DEV_ROOT · BACKUP_STATE_DIR
-        (~/docs/.backup/state) · LAUNCHCTL · TMUTIL (tmutil) · NOW (ISO, for tests)
+Usage:  scripts/app/flows.py --stdout      print the HTML (tests, a look without the server)
+        scripts/app/flows.py --json        print the evaluated flows
+        options: --catalog FILE  -h
+Exit:   0 printed · 2 catalog unreadable or bad usage
+Env:    FLOWS_REPO (the repo whose scripts the graph reads) · FLOWS_DAYS (14) · DAILY_OUT · FLOWS_CATALOG ·
+        DEV_ROOT · BACKUP_STATE_DIR (~/docs/.backup/state) · LAUNCHCTL · TMUTIL (tmutil) · NOW (ISO, for tests)
 """
 
 import argparse
 import glob
 import html
-import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parent.parent
+import daily as DR  # launchctl_list, now
+import flows_dags as G  # the DAGs tab: each backup job as an Airflow-style DAG (D114)
+import flows_views as V  # the Scripts graph and Run history views (D95)
+import kit
+
+REPO = Path(__file__).resolve().parents[2]
 
 
-def _load_daily():
-    """daily-report.py's helpers (launchctl_list, write_private, inside_git_repo, now), reused."""
-    spec = importlib.util.spec_from_file_location("daily_report", REPO / "scripts" / "daily-report.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-DR = _load_daily()
-_vspec = importlib.util.spec_from_file_location("flows_views", REPO / "scripts" / "flows-views.py")
-V = importlib.util.module_from_spec(_vspec)
-_vspec.loader.exec_module(V)  # the Scripts graph and Run history views (D95)
-_gspec = importlib.util.spec_from_file_location("flows_dags", REPO / "scripts" / "flows-dags.py")
-G = importlib.util.module_from_spec(_gspec)
-_gspec.loader.exec_module(G)  # the DAGs tab: each backup job as an Airflow-style DAG (D114)
 HOME = Path.home()
 DEV_ROOT = Path(os.environ.get("DEV_ROOT") or HOME / "dev")
 CATALOG = Path(os.environ.get("FLOWS_CATALOG") or REPO / "private" / "registers" / "flows.json")
-OUT = Path(os.environ.get("FLOWS_OUT") or DEV_ROOT / "audit-reports" / "flows")
 BACKUP_STATE = Path(os.environ.get("BACKUP_STATE_DIR") or HOME / "docs" / ".backup" / "state")
 TMUTIL = os.environ.get("TMUTIL", "tmutil")
 SCRIPTS_REPO = Path(os.environ.get("FLOWS_REPO") or REPO)  # whose bin/, scripts/, test.sh the graph reads
 RUN_DAYS = int(os.environ.get("FLOWS_DAYS") or 14)
 TAIL_BYTES = 65536
+PAGE_TTL = 60  # seconds a drawn page is kept
 
 # Worst first. "ok" is best; the informational statuses sit between.
 RANK = {"failing": 7, "stale": 6, "never run": 5, "not installed": 4, "unknown": 3,
@@ -620,13 +605,9 @@ def render_html(d):
     backups = "".join(card(f) for f in sorted((f for f in flows if f["kind"] == "backup"),
                                               key=lambda f: -RANK.get(f["status"], 3)))
     data = json.dumps({k: d[k] for k in ("flows", "sources", "destinations")}).replace("<", "\\u003c")
-    return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>Backup &amp; maintenance flows</title><style>{CSS}{V.CSS}{G.CSS}</style></head>
-<body><main>
+    body = f"""<main>
 <h1>Backup &amp; maintenance flows</h1>
-<p class="muted">Generated {E(d["generated"])} by <code>scripts/flows-map.py</code> from <code>private/registers/flows.json</code> and live job state. Local file; nothing here leaves the Mac.</p>
+<p class="muted">As of {E(d["generated"])}, from <code>private/registers/flows.json</code> and live job state. Local page; nothing here leaves the Mac.</p>
 <div class="summary">{summary}</div>
 {attn}
 <nav class="tabs" role="tablist">
@@ -654,18 +635,35 @@ def render_html(d):
 </main>
 <script type="application/json" id="flows-data">{data}</script>
 <script type="application/json" id="graph-data">{V.data_json(d["graph"])}</script>
-<script>{JS}{V.JS}</script>
-</body></html>
 """
+    return kit.shell("Flows", "flows", body, CSS + V.CSS + G.CSS, JS + V.JS)
+
+
+_cache = {"t": 0.0, "key": None, "page": None}
+
+
+def page(catalog_path=None, ttl=PAGE_TTL):
+    """The Flows tab of the control room (D125), drawn from the catalog and live job state. A draw
+    reads every script and log the catalog names, so the last one is kept for `ttl` seconds."""
+    path = Path(catalog_path or CATALOG)
+    if _cache["page"] and _cache["key"] == str(path) and time.monotonic() - _cache["t"] < ttl:
+        return _cache["page"]
+    try:
+        catalog = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        return kit.shell("Flows", "flows", '<main><h1>Backup &amp; maintenance flows</h1><p class="muted">'
+                         f"The flows catalog cannot be read ({E(type(e).__name__)}): "
+                         "<code>private/registers/flows.json</code>.</p></main>", CSS)
+    _cache.update(t=time.monotonic(), key=str(path), page=render_html(collect(catalog, Ctx(DR.now()))))
+    return _cache["page"]
 
 
 def main(argv):
-    p = argparse.ArgumentParser(description="Draw every backup and maintenance flow as one local HTML page.")
-    p.add_argument("--out", type=Path, default=OUT)
+    p = argparse.ArgumentParser(description="Print the control room's Flows page, or its data; write nothing.")
     p.add_argument("--catalog", type=Path, default=CATALOG)
-    p.add_argument("--stdout", action="store_true", help="print the HTML; write nothing")
-    p.add_argument("--json", action="store_true", help="print the evaluated flows; write nothing")
-    p.add_argument("--open", action="store_true", help="open the page after writing it")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--stdout", action="store_true", help="print the HTML")
+    g.add_argument("--json", action="store_true", help="print the evaluated flows")
     try:
         args = p.parse_args(argv)
     except SystemExit as e:
@@ -673,25 +671,10 @@ def main(argv):
     try:
         catalog = json.loads(args.catalog.read_text())
     except (OSError, ValueError) as e:
-        print(f"flows-map: catalog unreadable: {args.catalog}: {e}", file=sys.stderr)
+        print(f"flows: catalog unreadable: {args.catalog}: {e}", file=sys.stderr)
         return 2
     data = collect(catalog, Ctx(DR.now()))
-    if args.json:
-        print(json.dumps(data, indent=2))
-        return 0
-    page = render_html(data)
-    if args.stdout:
-        print(page, end="")
-        return 0
-    if DR.inside_git_repo(args.out):
-        print(f"flows-map: refusing to write inside a git repo: {args.out}", file=sys.stderr)
-        return 3
-    path = args.out / "flows.html"
-    DR.write_private(path, page)
-    n = len(data["attention"])
-    print(f"Flows map: {path} ({len(data['flows'])} flows, {n} need attention)")
-    if args.open:
-        subprocess.run(["open", str(path)], check=False)
+    print(json.dumps(data, indent=2) if args.json else render_html(data), end="\n" if args.json else "")
     return 0
 
 

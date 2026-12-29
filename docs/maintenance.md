@@ -21,16 +21,16 @@ Replaces the old `weekly-cleanup.md` and `mac-maintenance.md`.
 | [Cloud canary](#cloud-canary) | `scripts/cloud-canary.sh` | Mondays 12:00 (installed 2026-12-24) | `scripts/cloud-canary.sh` | `--dry-run` uploads nothing; otherwise overwrites one tiny probe file per remote, never deletes | `~/dev/audit-reports/cloud-canary/cloud-canary-YYYY-MM-DD.{md,tsv}` · `~/Library/Logs/cloud-canary/launchd.out` · [notification and status line](#reports) | `./test.sh cloudcanary` | `macos/com.pieterdejong.cloudcanary.plist` | D118 |
 | [GitLab backup mirror](#gitlab-backup-mirror) | `bin/git-mirror` | Sundays 11:00 (installed 2026-12-12) | `git-mirror --list`, `git-mirror --check` | `--list` and `--check` change nothing; otherwise creates private GitLab projects and pushes heads and tags | `~/Library/Logs/git-mirror/runs.log` (one line per run) · `~/dev/audit-reports/git-mirror/git-mirror-YYYY-MM-DD-HHMM.md` · `~/Library/Logs/git-mirror/launchd.out` | `./test.sh gitmirror` | `macos/com.pieterdejong.gitmirror.plist` | D112 |
 | [Daily report](#daily-report-and-web-app) | `scripts/daily-report.py` | daily 07:00 | `scripts/daily-report.py --stdout` | `--stdout`/`--json` write nothing | `~/dev/audit-reports/daily/daily-YYYY-MM-DD.{md,json}` · [notification and status line](#reports) · Drive via the nightly `dev` backup | `./test.sh daily`, `ruff` | `macos/com.pieterdejong.dailyreport.plist` | D70 |
-| [Control room: Maintenance tab](#daily-report-and-web-app) | `scripts/maintenance-app.py` (a module of the control room) | always on, in the control room | `control-room open maintenance` | read-only always; `127.0.0.1:8750`, token in `~/.config/control-room/token` (600) | the control room's Maintenance tab; `/flows` serves the flows page | `./test.sh app`, `ruff` | — | D71, D95, D100 |
-| [Flows page](#flows-page) | `bin/flows` → `scripts/flows-map.py` (+ `scripts/flows-views.py`) | after each daily report, and on demand | `flows` | `--stdout`/`--json` write nothing | `~/dev/audit-reports/flows/flows.html` | `./test.sh flows`, `./test.sh views`, `ruff` | — (run by the daily report) | D89, D95 |
+| [Control room: Maintenance tab](#daily-report-and-web-app) | `scripts/app/web.py` (a module of the control room) | always on, in the control room | `control-room open maintenance` | read-only always; `127.0.0.1:8750`, token in `~/.config/control-room/token` (600) | the control room's Maintenance tab | `./test.sh app`, `ruff` | — | D71, D95, D100, D125 |
+| [Flows tab](#flows-page) | `scripts/app/flows.py` (+ `flows_views.py`, `flows_dags.py`), modules of the control room | drawn on request, kept for a minute | `control-room open flows` | read-only always; writes no file | the control room's Flows tab | `./test.sh flows`, `./test.sh views`, `./test.sh dags`, `ruff` | — | D89, D95, D114, D125 |
 | [Control room](#control-room) | `bin/control-room` → `scripts/app/control-room.py` (with `scripts/app/agents.py`); launchd `com.pieterdejong.controlroom` | always on (`KeepAlive`), or on demand | `control-room` | read-only always; `127.0.0.1:8750`, token in `~/.config/control-room/token` (600) | browser bookmark (`--print-url`) | `./test.sh control-room`, `ruff` | `~/Library/Logs/control-room/launchd.out` | D96, D100 |
 | [Notes search](#notes-search) | `bin/notes-app` → `scripts/notes-app.py`; launchd `com.pieterdejong.notesapp` | always on (`KeepAlive`), or on demand | `notes-app` | read-only always; `127.0.0.1:8749`, token in `~/.config/notes-app/token` (600) | browser bookmark (`--print-url`) | `./test.sh notes`, `ruff` | `~/Library/Logs/notes-app/launchd.out` | D73, D81 |
-| [Dashboard](#dashboard) | `scripts/audit-dashboard.py` | after each audit | `scripts/audit-dashboard.py` | reads reports, writes one HTML file | `~/dev/audit-reports/dashboard.html` | `./test.sh tools`, `ruff` | — | D28 |
+| [Audit tab](#dashboard) | `scripts/app/dashboard.py`, a module of the control room | drawn on request | `control-room open dashboard` | read-only always; writes no file | the control room's Audit tab | `./test.sh tools`, `./test.sh app`, `ruff` | — | D28, D125 |
 | [Disk cleanup](#weekly-disk-cleanup) | `bin/weekly-disk-cleanup.sh` | Sundays 09:00 | `weekly-disk-cleanup.sh` | `--dry-run` | `~/dev/audit-reports/weekly-cleanup/weekly-cleanup-YYYY-MM-DD-HHMMSS.md` · `~/.weekly-disk-cleanup.log` · [notification and status line](#reports) | `./test.sh bin` (static + `--dry-run`, never a real run) | `macos/com.pieterdejong.weeklycleanup.plist` | D18, D20, D27, D60, D86 |
 | [Mac maintenance](#mac-maintenance-manual) | `scripts/mac-maintenance.sh` | by hand | `scripts/mac-maintenance.sh` | `--dry-run` | `~/dev/audit-reports/mac-maintenance/mac-maintenance-YYYY-MM-DD-HHMMSS.md` · `~/maintenance-YYYYMMDD.log` · [notification](#reports) | `./test.sh maint` (real run on a fake HOME, notifier and LLM unloader stubbed) · `./test.sh llmidle` | — | D29, D60, D86, D91 |
 | [X follower review](#weekly-x-follower-review) | `projects/twittertools/scripts/weekly_followers.sh` (outside this repo) | Mondays 09:00 · **not installed yet** | `scripts/weekly_followers.sh --no-mail` | none: every run is a paid API read (~$1.30) | `twittertools/logs/follower_watch.log` (no longer mailed: `mail-report` is retired, D60) | twittertools `./test.sh followers` (fake API, stub mail); plist: `./test.sh bin` | `macos/com.pieterdejong.twitterfollowers.plist` | D53 |
 | [Memory history](#memory-history-memwatch) | `bin/memwatch` | every 10 minutes | `memwatch --sample` · `maintenance --trend` | `--apps` and `--trend` only read; `--sample` adds one line to its own log | `~/Library/Logs/memwatch/memwatch-YYYY-MM.jsonl` · the control room's Memory page · a notification while pressure lasts | `./test.sh memwatch`, `ruff` | `macos/com.pieterdejong.memwatch.plist` | D120 |
-| [Reports](#reports) | `bin/notify-local`, `bin/maintenance-status`, the dashboard | end of each run above; every session start | `maintenance-status` | read-only | Notification Center · session start · `dashboard.html` | `./test.sh bin`, `./test.sh tools` | — | D60 |
+| [Reports](#reports) | `bin/notify-local`, `bin/maintenance-status`, the dashboard | end of each run above; every session start | `maintenance-status` | read-only | Notification Center · session start · the control room's Audit tab | `./test.sh bin`, `./test.sh tools` | — | D60 |
 | [Docs backup](#daily-docs-backup) | `~/docs/.backup/backup_docs.py` (outside this repo; targets `~/docs`, `~/dev`, `~/media/convos`) | daily 03:00 | `python3 ~/docs/.backup/backup_docs.py --execute` | without `--execute` | `~/docs/.backup/logs/` | — | `macos/com.pieterdejong.docsbackup.plist` | [policy/backups.md](policy/backups.md) |
 | [Media backup](#media-backup-to-s3-manual) | `bin/media-backup` (wrapper; logic in the private media repo) | by hand | `media-backup --execute` | dry run by default; `--offline` | `~/.cache/media-video-backup/upload-<ts>.log` | `./test.sh bin` (stub media repo, nothing uploaded) | — | D46 |
 | [Remote Control](#remote-control-server-rcdev) | `bin/rcdev`, `bin/rc-projects` | always on (at login) | `rcdev status` | `RCDEV_DRY_RUN` | `~/Library/Logs/claude-remote-control/` | `./test.sh bin` | `macos/com.pieterdejong.rcdev*.plist` | D18 |
@@ -301,22 +301,23 @@ deleted at any time; the next run re-creates it.
 
 ### Dashboard
 
-Each audit run ends by calling [`scripts/audit-dashboard.py`](../scripts/audit-dashboard.py),
-which rebuilds `~/dev/audit-reports/dashboard.html` (mode 600) from what is already on disk: every
+The control room's **Audit** tab ([`scripts/app/dashboard.py`](../scripts/app/dashboard.py)) is drawn
+on each request from what is already on disk: every
 `security-audit-*.md`, every dotaudit `findings-*.tsv`, and `~/.weekly-disk-cleanup.log`. Four
 views: the FAIL/WARN trend (plus one sparkline per dotaudit check), a repo × check heatmap whose
 cells open their findings, space reclaimed per cleanup run, and an action list of FAILs grouped by
 the fix they need, with ticks kept in the browser's local storage.
 
 ```zsh
-open ~/dev/audit-reports/dashboard.html
-~/dev/dotfiles/scripts/audit-dashboard.py     # rebuild now, without re-running the audit
+control-room open dashboard
+~/dev/dotfiles/scripts/app/dashboard.py --stdout > /dev/null   # draw it without the server; writes nothing
 ```
 
 The page is self-contained: inline SVG, no external scripts or fonts, and a
 Content-Security-Policy that blocks network loads. It holds the same detail as the reports, so
-the same rules apply: never inside a git repo, never published. A failure to draw it prints a
-WARN and never changes the audit's exit code. Why a local file and not a hosted page:
+it is never published. No file is written: the audit no longer regenerates anything, and a
+`dashboard.html` left in `~/dev/audit-reports/` from before 2026-12-29 is stale and served by
+nothing (D125). Why local and not a hosted page:
 [D28](design-decisions.md#d28--the-maintenance-dashboard-is-a-local-file-built-from-the-reports--2026-10-07).
 
 Forks and upstream clones appear in it like any other repo; their findings are not to be fixed
@@ -326,11 +327,12 @@ there (the do-not-touch register).
 
 ## Flows page
 
-[`scripts/flows-map.py`](../scripts/flows-map.py) draws every backup and maintenance flow on one
-local page, `~/dev/audit-reports/flows/flows.html` (mode 600, no external URL; D89). It has these views:
+[`scripts/app/flows.py`](../scripts/app/flows.py) draws every backup and maintenance flow as the control
+room's **Flows** tab (no external URL; D89). The page is drawn on request from the catalog and live
+job state and kept for a minute; no `flows.html` is written (D125). It has these views:
 
 - a flow map: data, then job, then where the copy lands, coloured by status;
-- a **Scripts graph** (D95, `scripts/flows-views.py`): trigger (launchd label, Claude Code hook, by
+- a **Scripts graph** (D95, `scripts/app/flows_views.py`): trigger (launchd label, Claude Code hook, by
   hand) → script → the scripts it calls, imports or runs → what it writes. Tap a box to trace
   everything upstream and downstream of it, with its path, its `./test.sh` suite and the D-numbers
   that name it. Edges are read from the scripts' code, not listed by hand;
@@ -345,9 +347,9 @@ local page, `~/dev/audit-reports/flows/flows.html` (mode 600, no external URL; D
 A *Needs attention* list sits on top. Which flows exist comes from the private catalog
 `private/registers/flows.json`. Update it when a flow is added, moved or retired, in the same session
 as the launchd register. Status comes from live state: backup state files, `launchctl list`,
-`tmutil latestbackup`, report times and log tails. Log lines themselves are never shown. The daily
-report regenerates the page after each run. `flows` regenerates it and opens it now, and
-the control room serves it at `/flows`. `#graph`, `#runs` (and the other tab names) open a tab directly.
+`tmutil latestbackup`, report times and log tails. Log lines themselves are never shown.
+`control-room open flows` opens it; `scripts/app/flows.py --json` prints the evaluated flows.
+`#graph`, `#runs` (and the other view names) open a view directly.
 
 Where the run history comes from, per flow in the catalog:
 
@@ -364,8 +366,10 @@ Where the run history comes from, per flow in the catalog:
 
 The page names only the flow; file names and log lines never appear on it. The scripts graph
 counts a reference only in code: Python docstrings, `print()` and `help=` text and shell comments,
-`echo`/`printf` lines and heredoc bodies don't count. A one-word script (`bin/flows`, `tools/notes`)
-counts only with its folder, and a script never points back at its own wrapper.
+`echo`/`printf` lines and heredoc bodies don't count. A one-word script (`bin/llm`, `tools/notes`)
+counts only with its folder, and a script never points back at its own wrapper. An `import x` of a
+module beside the script, or in a folder it puts on `sys.path`, is an edge too, so the control
+room's modules (`scripts/app/*.py`) are in the graph (D125).
 
 ## Daily report and web app
 
@@ -400,14 +404,14 @@ nightly `dev` target of the docs backup, which already syncs `~/dev/audit-report
 control-room open maintenance                     # the control room's Maintenance tab, opened in the browser
 ```
 
-The control room's Maintenance tab ([below](#control-room); `scripts/maintenance-app.py`) serves the reports:
+The control room's Maintenance tab ([below](#control-room); `scripts/app/web.py`) serves the reports:
 - today's tiles and Needs action;
 - a jobs × 30 days grid;
 - the backup targets: a table of the latest day and a targets × 30 days grid (D72);
 - trends of administrative work and activity;
 - each day's report;
 - *today so far*, collected live and written nowhere;
-- the weekly dashboard.
+- memory per app.
 
 It is read-only. Why it is built this way: [D70](design-decisions.md#d70--a-daily-markdown-report-of-what-the-jobs-did-and-what-work-was-done-local-backed-up-by-the-nightly-dev-sync--2026-11-14),
 [D71](design-decisions.md#d71--maintenance-app-a-local-web-app-over-the-daily-reports-stdlib-only--2026-11-14),
@@ -1122,7 +1126,7 @@ Nothing leaves the Mac. The maintenance jobs report in three local places
      before the first prompt of every new terminal; `--quiet` keeps a clean state silent there
      ([D62](design-decisions.md#d62--warnings-name-each-finding-in-red-in-every-new-terminal-secret-files-are-scanned-live--2026-11-10)).
      What each line means and how to clear it: [warnings-runbook.md](warnings-runbook.md).
-3. **The dashboard** (`~/dev/audit-reports/dashboard.html`) has a *Self-check per run* table, with
+3. **The control room's Audit tab** (`control-room open dashboard`) has a *Self-check per run* table, with
    each cleanup run's verdict and `PROBLEM:` lines, and the last verdict on the *Last cleanup* tile.
 
 `bin/mail-report`, the Gmail sender these replaced, is in `archive/`. It was never configured on

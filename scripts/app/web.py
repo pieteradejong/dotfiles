@@ -1,6 +1,6 @@
-"""maintenance-app.py — the Maintenance tab of the control room (D71, D100): the shared request
-handler, the shared nav and the pages over the daily reports. A module, not a command: the server
-is scripts/app/control-room.py, and notes-app reuses App (its own routes, its own port).
+"""web.py — the Maintenance, Audit and Flows tabs of the control room (D71, D100, D125): the pages
+over the daily reports and the routes for every page that is drawn from files. A module, not a
+command: the server is scripts/app/control-room.py; the guards and the shell are kit.py.
 
 Reads ~/dev/audit-reports/daily/daily-*.json (written by scripts/daily-report.py) and serves:
 
@@ -9,59 +9,42 @@ Reads ~/dev/audit-reports/daily/daily-*.json (written by scripts/daily-report.py
                      administrative work and activity per day, the list of days
   /day/YYYY-MM-DD    one day's report, its markdown rendered (escape first, then a small subset)
   /day/YYYY-MM-DD.md that day's markdown, as text
-  /live              "today so far": daily-report.py's collector run in memory; writes nothing
+  /live              "today so far": the daily report's collector run in memory; writes nothing
   /memory            memory per app now and over 7 days, from bin/memwatch's samples (D120,
-                     scripts/memory-page.py)
-  /dashboard         the weekly audit dashboard (dashboard.html beside the reports)
-  /flows             the flows page (flows/flows.html beside the reports): flow map, Scripts graph,
-                     Run history (D89, D95); the daily report rebuilds it every morning
+                     memory_page.py)
+  /dashboard         the Audit tab: the weekly audit and cleanup output (dashboard.py), drawn
+                     from the reports on each request
+  /flows             the Flows tab: flow map, Scripts graph, Run history, DAGs (flows.py; D89, D95),
+                     drawn from the catalog and live job state, kept for a minute
   /api/days, /api/day/YYYY-MM-DD   the same data as JSON
-  The two static pages get the control room's nav put in after <body>; the files are not changed.
 
-Local and read-only by construction (docs/policy/secure-development.md):
-  - the server binds 127.0.0.1 only; no POST, no handler writes anything;
-  - every request needs the token: given once in the URL that is opened, then an HttpOnly
-    SameSite=Strict cookie (named by cfg["cookie"]). A missing or wrong token is 403;
-  - a Host header other than 127.0.0.1:<port> or localhost:<port> is 403 (DNS rebinding);
+Read-only, like every page here (kit.py has the guards). On top of those:
   - a day is matched against ^\\d{4}-\\d{2}-\\d{2}$, so no path reaches outside the reports;
-  - all report text is HTML-escaped (commit subjects and TODO lines are untrusted text);
-  - CSP default-src 'none': the page loads nothing from anywhere, inline style and script only.
+  - all report text is HTML-escaped (commit subjects and TODO lines are untrusted text).
 """
 
-import hmac
-import importlib.util
 import json
 import os
 import re
-import socketserver
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
-REPO = Path(__file__).resolve().parent.parent
+import daily as DR
+import dashboard as DASH
+import flows as FLOWS
+import kit
+import memory_page as MEM
+import memwatch as MW
+from kit import esc, soft
+
 DEV_ROOT = Path(os.environ.get("DEV_ROOT") or Path.home() / "dev")
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 GRID_DAYS = 30
-CSP = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; "
-       "form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
 STATUS_CLASS = {"ok": "s-ok", "running": "s-ok", "idle": "s-idle", "not due": "s-idle",
                 "pending": "s-pend", "failed": "s-bad", "missing": "s-bad",
                 "stale": "s-bad", "manual": "s-idle", "once": "s-idle", "dry run": "s-pend",
                 "known": "s-pend"}
 
-
-def load(name, file):
-    spec = importlib.util.spec_from_file_location(name, REPO / "scripts" / file)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-DASH = load("audit_dashboard", "audit-dashboard.py")
-esc = DASH.esc
-MW = load("memwatch", "memwatch.py")
-MEM = load("memory_page", "memory-page.py")
 
 CSS = DASH.CSS + """
 .grid-wrap{overflow:auto;border:1px solid var(--line);border-radius:6px}
@@ -86,38 +69,6 @@ document.querySelectorAll('.act input[data-k]').forEach(function(b){var k=b.data
   b.parentNode.classList.toggle('done',b.checked);try{localStorage.setItem(KEY,JSON.stringify(done));}catch(e){}});});
 })();
 """
-
-
-# --- the control room's nav, shared by every tab (D100) ----------------------------------------
-
-TABS = (("home", "/", "🏠 Home"), ("agents", "/agents", "🤖 Agents"), ("launchd", "/launchd", "🕒 Launchd"),
-        ("models", "/models", "🧠 Models"),
-        ("maintenance", "/maintenance", "🧰 Maintenance"), ("flows", "/flows", "🔀 Flows"))
-NAV_CSS = """
-nav.hub{position:static;display:flex;gap:4px;overflow-x:auto;-webkit-overflow-scrolling:touch;padding:4px 10px;
- background:#1c1c1a;border:0;margin:0;scrollbar-width:none}
-nav.hub::-webkit-scrollbar{display:none}
-nav.hub a{flex:0 0 auto;display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:8px;
- color:#ecece8;text-decoration:none;font:600 15px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;white-space:nowrap}
-nav.hub a:hover{background:#3a3a36;text-decoration:none}
-nav.hub a[aria-current=page]{background:#ecece8;color:#1c1c1a}
-nav.sub{position:static}
-"""
-
-
-def nav(active=""):
-    links = "".join(f'<a href="{href}"{" aria-current=page" if key == active else ""}>{text}</a>'
-                    for key, href, text in TABS)
-    return f'<nav class="hub" aria-label="Control room">{links}</nav>'
-
-
-def with_nav(data, active):
-    """A static page's bytes with the nav put in after <body ...>; unchanged when it has none."""
-    m = re.search(rb"<body[^>]*>", data, re.IGNORECASE)
-    if not m:
-        return data
-    add = f"<style>{NAV_CSS}</style>{nav(active)}".encode()
-    return data[:m.end()] + add + data[m.end():]
 
 
 # --- data -------------------------------------------------------------------------------------
@@ -146,11 +97,6 @@ def day_data(reports, day):
 
 
 # --- markdown (escape first, then a small subset) ---------------------------------------------
-
-def soft(escaped):
-    """Escaped text whose long tokens (labels, paths) may wrap after . / @, never mid-word."""
-    return re.sub(r"[^\s<>]{20,}", lambda m: re.sub(r"([./@])", r"\1<wbr>", m.group(0)), escaped)
-
 
 def inline(s):
     s = soft(esc(s))
@@ -211,11 +157,8 @@ def render_markdown(text):
 
 def page(title, body):
     sub = ('<nav class="sub"><div><a href="/maintenance">Overview</a><a href="/live">Today so far</a>'
-           '<a href="/memory">Memory</a><a href="/dashboard">Weekly audit dashboard</a><a href="/flows">Flows, scripts &amp; runs</a></div></nav>')
-    return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-            f"<title>{esc(title)} · Control room</title><style>{CSS}{NAV_CSS}</style></head><body>{nav('maintenance')}"
-            f"<header><h1>{esc(title)}</h1></header>{sub}<main>{body}</main><script>{JS}</script></body></html>\n")
+           '<a href="/memory">Memory</a></div></nav>')
+    return kit.shell(title, "maintenance", f"<header><h1>{esc(title)}</h1></header>{sub}<main>{body}</main>", CSS, JS)
 
 
 def tiles(d):
@@ -325,94 +268,40 @@ def day_page(d, md_text, live=False):
     return page(title, f"{tiles(d)}<section>{raw}{render_markdown(md_text)}</section>")
 
 
-# --- server -----------------------------------------------------------------------------------
+# --- routes -----------------------------------------------------------------------------------
 
-class LocalServer(ThreadingHTTPServer):
-    """ThreadingHTTPServer without the reverse lookup of its own address. HTTPServer.server_bind
-    calls socket.getfqdn(host) on every start; for 127.0.0.1 that answer is never used here, and
-    on a machine with a slow resolver (a CI runner) it costs seconds per start (D123)."""
+class Pages(kit.App):
+    """The routes of every page drawn from files. self.server.cfg["reports"] is the daily reports folder."""
 
-    def server_bind(self):
-        socketserver.TCPServer.server_bind(self)
-        self.server_name, self.server_port = self.server_address[:2]
-
-
-class App(BaseHTTPRequestHandler):
-    server_version = "maintenance-app"
-    sys_version = ""
-
-    def log_message(self, fmt, *args):
-        if os.environ.get("MAINTENANCE_APP_LOG"):
-            super().log_message(fmt, *args)
-
-    def send(self, code, body, ctype="text/html; charset=utf-8", extra=()):
-        data = body.encode() if isinstance(body, str) else body
-        self.send_response(code)
-        for k, v in (("Content-Type", ctype), ("Content-Length", str(len(data))),
-                     ("Content-Security-Policy", self.server.cfg.get("csp", CSP)), ("X-Content-Type-Options", "nosniff"),
-                     ("Referrer-Policy", "no-referrer"), ("Cache-Control", "no-store"), *extra):
-            self.send_header(k, v)
-        self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(data)
-
-    def authorised(self, query):
-        cfg = self.server.cfg
-        if self.headers.get("Host", "") not in cfg["hosts"]:
-            return False
-        # The cookie name is per app: cookies ignore the port, so two apps on 127.0.0.1 would share "ma".
-        cookie = re.search(rf"(?:^|;\s*){cfg.get('cookie', 'ma')}=([A-Za-z0-9_\-]+)", self.headers.get("Cookie", ""))
-        given = (query.get("t") or [""])[0] or (cookie.group(1) if cookie else "")
-        return hmac.compare_digest(given.encode(), cfg["token"].encode())
-
-    def do_HEAD(self):
-        self.do_GET()
-
-    def do_GET(self):
-        url = urlsplit(self.path)
-        query = parse_qs(url.query)
-        if not self.authorised(query):
-            return self.send(403, "forbidden\n", "text/plain; charset=utf-8")
-        cfg, path = self.server.cfg, url.path
-        if "t" in query:  # take the token out of the address bar, keep it in a cookie
-            cookie = f"{cfg.get('cookie', 'ma')}={cfg['token']}; HttpOnly; SameSite=Strict; Path=/"
-            return self.send(303, "", extra=(("Location", path or "/"), ("Set-Cookie", cookie)))
-        reports = cfg["reports"]
-        try:
-            if path == "/maintenance":
-                return self.send(200, overview(reports))
-            if path == "/api/days":
-                body = [{"date": d["date"], "counts": d["counts"]} for d in days(reports)]
-                return self.send(200, json.dumps(body), "application/json")
-            m = re.fullmatch(r"/api/day/([^/]+)", path)
-            if m:
-                d = day_data(reports, m.group(1))
-                return self.send(200, json.dumps(d), "application/json") if d else self.send(404, "not found\n", "text/plain")
-            m = re.fullmatch(r"/day/([^/]+?)(\.md)?", path)
-            if m:
-                d = day_data(reports, m.group(1))
-                md = reports / f"daily-{m.group(1)}.md"
-                if not d or not md.is_file():
-                    return self.send(404, "not found\n", "text/plain; charset=utf-8")
-                if m.group(2):
-                    return self.send(200, md.read_text(errors="replace"), "text/plain; charset=utf-8")
-                return self.send(200, day_page(d, md.read_text(errors="replace")))
-            if path == "/live":
-                rep = cfg["report_mod"]
-                d, _ = rep.collect(None, rep.load_state())  # in memory: no file and no state written
-                return self.send(200, day_page(d, rep.render_md(d), live=True))
-            if path == "/memory":
-                return self.send(200, memory_page())
-            if path == "/dashboard":
-                f = reports.parent / "dashboard.html"
-                if not f.is_file():
-                    return self.send(404, "no dashboard.html yet (scripts/audit-dashboard.py)\n", "text/plain")
-                return self.send(200, with_nav(f.read_bytes(), "maintenance"))
-            if path == "/flows":  # the flows page: map, Scripts graph, Run history (D89, D95)
-                f = reports.parent / "flows" / "flows.html"
-                if not f.is_file():
-                    return self.send(404, "no flows.html yet (scripts/flows-map.py; bin/flows)\n", "text/plain")
-                return self.send(200, with_nav(f.read_bytes(), "flows"))
-        except (OSError, ValueError, KeyError) as e:
-            return self.send(500, f"error: {esc(type(e).__name__)}\n", "text/plain; charset=utf-8")
-        return self.send(404, "not found\n", "text/plain; charset=utf-8")
+    def route(self, path, query):
+        reports = self.server.cfg["reports"]
+        if path == "/maintenance":
+            return self.send(200, overview(reports))
+        if path == "/api/days":
+            body = [{"date": d["date"], "counts": d["counts"]} for d in days(reports)]
+            return self.send(200, json.dumps(body), "application/json")
+        m = re.fullmatch(r"/api/day/([^/]+)", path)
+        if m:
+            d = day_data(reports, m.group(1))
+            return self.send(200, json.dumps(d), "application/json") if d else self.send(404, "not found\n", "text/plain")
+        m = re.fullmatch(r"/day/([^/]+?)(\.md)?", path)
+        if m:
+            d = day_data(reports, m.group(1))
+            md = reports / f"daily-{m.group(1)}.md"
+            if not d or not md.is_file():
+                return self.send(404, "not found\n", "text/plain; charset=utf-8")
+            if m.group(2):
+                return self.send(200, md.read_text(errors="replace"), "text/plain; charset=utf-8")
+            return self.send(200, day_page(d, md.read_text(errors="replace")))
+        if path == "/live":
+            d, _ = DR.collect(None, DR.load_state())  # in memory: no file and no state written
+            return self.send(200, day_page(d, DR.render_md(d), live=True))
+        if path == "/memory":
+            return self.send(200, memory_page())
+        if path == "/dashboard":  # the Audit tab (D125)
+            if not reports.parent.is_dir():
+                return self.send(404, "no audit reports folder yet (scripts/security-audit.sh)\n", "text/plain")
+            return self.send(200, DASH.page(reports.parent, DR.CLEANUP_LOG))
+        if path == "/flows":  # the Flows tab: map, Scripts graph, Run history, DAGs (D89, D95, D125)
+            return self.send(200, FLOWS.page())
+        return None

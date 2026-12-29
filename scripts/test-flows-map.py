@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test-flows-map.py — tests for scripts/flows-map.py.
+"""test-flows-map.py — tests for scripts/app/flows.py, the control room's Flows tab (D89, D125).
 
 Hermetic: each case builds a fake HOME with an invented catalog, backup state files, logs, a
 stub `launchctl` and a stub `tmutil`, and points the script at them through its env vars. NOW is
@@ -11,7 +11,6 @@ Usage:  scripts/test-flows-map.py [--verbose]     Exit: 0 all passed, 1 otherwis
 import json
 import os
 import re
-import stat
 import subprocess
 import sys
 import tempfile
@@ -19,7 +18,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-SCRIPT = REPO / "scripts" / "flows-map.py"
+SCRIPT = REPO / "scripts" / "app" / "flows.py"
 NOW = "2026-11-22T12:00:00"
 
 CATALOG = {
@@ -95,7 +94,7 @@ class FlowsMapTest(unittest.TestCase):
         self.write_exec(self.home / "bin/tmutil", "#!/bin/sh\necho 'Failed to mount backup destination' >&2\nexit 1\n")
         (t / "catalog.json").write_text(json.dumps(CATALOG))
         self.env = dict(os.environ, HOME=str(self.home), DEV_ROOT=str(self.home / "dev"), NOW=NOW,
-                        FLOWS_CATALOG=str(t / "catalog.json"), FLOWS_OUT=str(self.home / "out/flows"),
+                        FLOWS_CATALOG=str(t / "catalog.json"),
                         BACKUP_STATE_DIR=str(st), LAUNCHCTL=str(self.home / "bin/launchctl"),
                         TMUTIL=str(self.home / "bin/tmutil"))
 
@@ -140,14 +139,17 @@ class FlowsMapTest(unittest.TestCase):
         self.assertEqual(cov["Pictures"]["verdict_status"], "none")
         self.assertEqual(cov["~/docs"]["verdict_status"], "thin")
 
-    def test_page_written_private_and_self_contained(self):
-        r = self.run_map()
+    def tree(self):
+        return sorted((str(p), p.stat().st_mtime_ns) for p in self.t.rglob("*") if "__pycache__" not in p.parts)
+
+    def test_page_is_self_contained_and_in_the_control_room_shell(self):
+        r = self.run_map("--stdout")
         self.assertEqual(r.returncode, 0, r.stderr)
-        page = self.home / "out/flows/flows.html"
-        self.assertEqual(stat.S_IMODE(page.stat().st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(page.parent.stat().st_mode), 0o700)
-        text = page.read_text()
+        text = r.stdout
         self.assertIsNone(re.search(r"https?://", text), "page must not load or link anything external")
+        self.assertIn("<title>Flows · Control room</title>", text)
+        self.assertIn('<a href="/flows" aria-current=page>', text)  # the shared nav, this tab marked (D125)
+        self.assertEqual(text.count('<nav class="hub"'), 1)
         for f in CATALOG["flows"]:
             self.assertIn(f'data-key="flow:{f["id"]}"' if f["kind"] == "backup" else "<h4>", text)
         for view in ('id="map"', 'id="when"', 'id="cov"', 'id="maint"', "Needs attention (6)"):
@@ -173,21 +175,21 @@ class FlowsMapTest(unittest.TestCase):
         self.assertNotIn("secret-file-name", text)
         self.assertIn("last mirror failed", text)
 
-    def test_dry_runs_write_nothing(self):
-        self.run_map("--stdout")
-        self.run_map("--json")
-        self.assertFalse((self.home / "out/flows").exists())
+    def test_nothing_is_written(self):
+        before = self.tree()  # no flows.html, no folder for one: the page exists only when asked for (D125)
+        self.assertEqual(self.run_map("--stdout").returncode, 0)
+        self.assertEqual(self.run_map("--json").returncode, 0)
+        self.assertEqual(self.tree(), before)
 
-    def test_refuses_inside_git_repo(self):
-        repo = self.t / "repo"
-        subprocess.run(["git", "init", "-q", str(repo)], check=True)
-        r = self.run_map("--out", str(repo / "flows"))
-        self.assertEqual(r.returncode, 3)
-        self.assertFalse((repo / "flows").exists())
+    def test_usage(self):
+        self.assertEqual(self.run_map().returncode, 2)  # it prints or does nothing: one of the two is asked for
+        self.assertEqual(self.run_map("--stdout", "--json").returncode, 2)
+        self.assertEqual(self.run_map("--out", str(self.t / "x")).returncode, 2)  # the option that wrote a file is gone
+        self.assertEqual(self.run_map("--help").returncode, 0)
 
     def test_bad_catalog_exit_2(self):
         (self.t / "catalog.json").write_text("{not json")
-        self.assertEqual(self.run_map().returncode, 2)
+        self.assertEqual(self.run_map("--stdout").returncode, 2)
 
 
 if __name__ == "__main__":

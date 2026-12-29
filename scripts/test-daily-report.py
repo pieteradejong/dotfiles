@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test-daily-report.py — tests for scripts/daily-report.py.
+"""test-daily-report.py — tests for scripts/daily-report.py (the code is scripts/app/daily.py).
 
 Hermetic: each case builds a fake HOME and ~/dev in a temp dir — a launchd register, a stub
 `launchctl`, job logs, real temp git repos (one own, one fork, one skip-listed) and a git wrapper
@@ -132,7 +132,7 @@ class DailyReport(unittest.TestCase):
                         AUDIT_LOG=str(t / "audit.log"), CLEANUP_LOG=str(t / "none.log"),
                         BACKUP_REPORT=str(t / "backup.md"), BACKUP_REGISTER=str(t / "backup-state.md"), RCDEV_LOG_DIR=str(t / "rc"),
                         CLAUDE_PROJECTS=str(self.home / ".claude/projects"), GIT=str(t / "bin/git"),
-                        NOTIFY_BIN=str(t / "bin/no-notify"), FLOWS_MAP="",
+                        NOTIFY_BIN=str(t / "bin/no-notify"),
                         FLOWS_CATALOG=str(t / "no-catalog.json"))
 
     def tearDown(self):
@@ -412,12 +412,17 @@ class DailyReport(unittest.TestCase):
         self.assertIn(r.returncode, (0, 1), r.stderr)
         self.assertIn("com.pieterdejong.badxml", [j["label"] for j in data["launchd"]])
 
-    def test_flows_map_runs_after_report_and_its_failure_is_ignored(self):
+    def test_no_page_is_generated_after_the_report(self):
+        """The Flows tab is drawn by the control room on request (D125): the report starts no generator,
+        even one it is pointed at, and writes its two files only."""
         stub = self.t / "bin/flows-stub.py"
-        stub.write_text("import sys\nprint('Flows map: stub')\nsys.exit(4)\n")
+        stub.write_text(f"open({str(self.t / 'ran')!r}, 'w').close()\n")
         r = self.run_report("--no-notify", env=dict(self.env, FLOWS_MAP=str(stub)))
-        self.assertEqual(r.returncode, 1, r.stderr)  # same exit as without the hook
-        self.assertIn("flows-map exit 4", r.stderr)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertFalse((self.t / "ran").exists())
+        out = self.dev / "audit-reports"
+        self.assertEqual(sorted(p.suffix for p in (out / "daily").iterdir()), [".json", ".md"])
+        self.assertEqual([p.name for p in out.iterdir()], ["daily"])
 
     def test_backup_targets_from_register(self):
         _, md, data = self.report()

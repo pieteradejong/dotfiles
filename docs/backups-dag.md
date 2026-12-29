@@ -1,8 +1,8 @@
 # Backups as Airflow-style DAGs
 
 The backup jobs on this Mac are drawn as [Apache Airflow](https://airflow.apache.org/)-style DAGs
-on the flows page's **DAGs** tab (`bin/flows`, then the DAGs tab; rebuilt by the 07:00 daily
-report). This is a picture and nothing more. launchd is still the scheduler, each job still runs
+in the **DAGs** view of the control room's Flows tab (`control-room open flows`, then DAGs; drawn
+on request). This is a picture and nothing more. launchd is still the scheduler, each job still runs
 its own script, and nothing on the page starts or retries a task. Why it is built this way, and why
 there is no real Airflow yet: [design-decisions.md D114](design-decisions.md).
 
@@ -11,9 +11,9 @@ there is no real Airflow yet: [design-decisions.md D114](design-decisions.md).
 | What | Where | Public? |
 |---|---|---|
 | The DAG definitions: tasks, upstream edges, trigger rules, pools, datasets | `private/registers/flows.json`, its `dags` section | No: it names targets, destinations and paths |
-| The code that reads job results and draws the graphs | `scripts/flows-dags.py`, loaded by `scripts/flows-map.py` | Yes, and it holds no private data |
+| The code that reads job results and draws the graphs | `scripts/app/flows_dags.py`, imported by `scripts/app/flows.py` | Yes, and it holds no private data |
 | Tests | `scripts/test-flows-dags.py` (`./test.sh dags`), invented fixtures only | Yes |
-| The page | `~/dev/audit-reports/flows/flows.html` (mode 600, no external URL) | No: local file |
+| The page | the control room's Flows tab, `127.0.0.1:8750/flows` (behind its token, no external URL; no file, D125) | No: local only |
 
 ## Airflow terms, mapped to this Mac
 

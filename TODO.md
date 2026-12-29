@@ -199,6 +199,7 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
 
 ## Needs Pieter
 
+- [ ] D125, 2026-12-29: two stale pages are left in `~/dev/audit-reports/`: `dashboard.html` and `flows/flows.html`. Nothing writes or serves them any more. Move them to the Trash, or say to leave them; a delete needs your OK.
 - [ ] D79, 2026-11-17: approve creating the private canary repo: `gh repo create pieteradejong/template-ci-canary --private --description "Generated: curated template CI runs (dotfiles D79)"`, with a README saying it is generated and the GitHub baseline (`github-security-sweep.sh --check`). Then run `scripts/template-canary.sh --only ts-web/minimal-mvp`, check the run in `gh run list -R pieteradejong/template-ci-canary`, then run all 7. Record the result in D79's `Verified:`. A red template there is fixed in `~/dev/templates`, with its own changelog line.
 - [ ] D79, 2026-11-17: decide whether the weekly audit runs the template canary unattended (each run pushes 7 `canary/*` branches to the private repo). If yes, make it a section 12 behind the existing `--templates`-style flag and record the standing OK in D79. Until then it runs by hand after a template change.
 - [ ] D79, 2026-11-17: this session's work is uncommitted on branch `daily-report`: the gate, dotaudit, `ci-status.py`, `template-canary.sh`, audit section 11, daily report, `test.sh` suites, docs. Commit and push through `ship` once Pieter OKs it (public repo). After the push, check that this repo's CI goes green with `actionlint` in the brew install.
@@ -292,6 +293,8 @@ Planned additions, each with its reference doc. Nothing here is built yet. Sourc
 
 ## Tooling
 
+- [ ] D125, 2026-12-29: the control room still has three stylesheets with three sets of colour names: `app/dashboard.py` (Audit, Maintenance, notes), `app/agents.py` (Home, Agents, Launchd, Models) and `app/flows.py` (Flows). The page shell and the nav are shared; the colours and the chip, card and table styles are not. Merging them changes how pages look, so it is its own session, with the `mobile-vetting` audit and a look at every tab.
+- [ ] 2026-12-29, from the survey of `scripts/` that led to D125; proposed, not agreed: (1) one `scripts/lib/` bash file for the colour variables and `pass`/`fail`/`header`, which 16 to 18 scripts each define for themselves; (2) build the tool table of `scripts/README.md` from the script headers, which are already the documentation; (3) split `scripts/test-bin.sh` (2,100 lines) and `scripts/test-security-tools.sh` (1,000 lines) by the tool they test.
 - [ ] 2026-11-25 (D94): work through the `unused-deps` WARNs one repo at a time with the
       `deps-vet` skill, removing only what Pieter approves. Not a sweep: each repo is touched when
       it is next worked on, and gets its `unused-deps` `test.sh` step then.

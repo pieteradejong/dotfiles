@@ -2077,9 +2077,9 @@ OPEN="$CR_T/open" CONTROL_ROOM_TOKEN="$CR_T/cfg/token" "$BIN_DIR/control-room" o
   || fail "control-room open nosuchtab (rc=$rc)"
 OPEN="$CR_T/open" CONTROL_ROOM_TOKEN="$CR_T/cfg/token" "$BIN_DIR/control-room" open agents launchd > "$OUT" 2>&1; rc=$?
 [ "$rc" = 2 ] && [ ! -e "$CR_T/opened" ] && pass "control-room open takes at most one tab" || fail "control-room open with two tabs (rc=$rc)"
-for name in agents-app maintenance-app; do
+for name in agents-app maintenance-app flows; do
   [ ! -e "$BIN_DIR/$name" ] && [ -f "$(dirname "$BIN_DIR")/archive/$name" ] \
-    && pass "the $name shim is archived, not on PATH (D123)" || fail "$name should be in archive/ only"
+    && pass "$name is archived, not on PATH (D123, D125)" || fail "$name should be in archive/ only"
 done
 [ "$(stat -f %Lp "$CR_T/cfg/token")" = 600 ] && pass "the token file control-room open makes is mode 600" || fail "token file mode"
 "$BIN_DIR/control-room" --help > "$OUT" 2>&1 && grep -q "Launchd" "$OUT" && grep -q "Models" "$OUT" \

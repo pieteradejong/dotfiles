@@ -47,7 +47,8 @@ scripts/
   lib/                  helpers shared by several scripts   (not yet needed)
   test-<name>.<ext>     the test for <name>
   test/                 integration tests that are not tied to one script
-  app/                  the control room (D100) and its modules, with its test beside it
+  app/                  the control room (D100): its one command, control-room.py, and the modules it
+                        imports by name (underscore names, D125), with its test beside it
 ```
 
 ## What is here
@@ -61,16 +62,16 @@ scripts/
 | [`github-security-sweep.sh`](github-security-sweep.sh) | bash | GitHub-side protection on every owned repo: secret scanning, Dependabot alerts, CodeQL default setup, private vulnerability reporting, token default, `baseline-main` ruleset (D106) | dry run · `--check` · `--apply` · `--only` · `--pushed-since` | `test-security-tools.sh` |
 | [`containers-doctor.sh`](containers-doctor.sh) | bash | check that containers run the way [`docs/containers.md`](../docs/containers.md) says | read-only | `test-containers-doctor.sh` |
 | [`security-audit.sh`](security-audit.sh) | bash | **composer**: the weekly audit — calls the gate, `dev-audit.sh`, `github-security-sweep.sh`, `template-versions.py --summary`, `model-versions.py --summary`, `hf-models.sh --summary`, `latest-deps.py --summary`, `ci-status.py --summary`, then adds its own checks | read-only | `test-security-tools.sh` |
-| [`audit-dashboard.py`](audit-dashboard.py) | python | render one local HTML dashboard from the audit reports, findings TSVs and the cleanup log; `security-audit.sh` calls it last | writes only `audit-reports/dashboard.html` | `test-security-tools.sh` |
-| [`flows-map.py`](flows-map.py) (`flows`) | python | one local HTML page of every backup and maintenance flow (D89): flow map, Scripts graph and Run history (D95, from `flows-views.py`), 24 h timeline and week, coverage matrix with off-site verdicts, maintenance cards, *Needs attention*; flows from the private catalog `private/registers/flows.json`, status from live state; `daily-report.py` regenerates it after each report | read-only toward the jobs; writes `~/dev/audit-reports/flows/flows.html` (mode 600) · `--stdout` · `--json` · `--open` | `test-flows-map.py` |
-| [`app/control-room.py`](app/control-room.py) (`control-room`) | python | one local app for agents, launchd and maintenance (D100): Home, Agents, Launchd, Models (D101), Maintenance and Flows tabs on `127.0.0.1:8750`, read-only, behind a token; always on as launchd `com.pieterdejong.controlroom` |
+| [`app/control-room.py`](app/control-room.py) (`control-room`) | python | the one visual surface (D100, D125): Home, Agents, Launchd, Models (D101), Maintenance, Audit and Flows tabs on `127.0.0.1:8750`, every page drawn on request, read-only, behind a token; always on as launchd `com.pieterdejong.controlroom` | read-only; writes no file | `app/test-control-room.py`, `test-maintenance-app.py` |
+| [`app/`](app/) modules | python modules | what the control room imports by name, one way only (D125): `kit.py` (page shell, nav, server guards, token) ← `status.py` (the one rule for a job's state, D123; also a command) ← `dashboard.py` (Audit tab, the SVG charts) ← `daily.py` (the daily report's code) ← `flows.py` + `flows_views.py` + `flows_dags.py` (Flows tab: map, Scripts graph, Run history, DAGs; D89, D95, D114) ← `agents.py` (D96) · `models.py` (D101) · `memwatch.py` + `memory_page.py` (D120) ← `web.py` (the routes of every page drawn from files) | read-only; `flows.py` and `dashboard.py` take `--stdout` to print a page | `test-flows-map.py`, `test-flows-views.py`, `test-flows-dags.py`, `test-memwatch.py`, `test-security-tools.sh` |
+| [`daily-report.py`](daily-report.py) | python | the command launchd runs at 07:00: one markdown and one JSON report a day of what the jobs did and what work was done (D70); the code is `app/daily.py` | writes its two report files and its state · `--stdout` · `--json` | `test-daily-report.py` |
+| [`notes-app.py`](notes-app.py) (`notes-app`) | python | local full-text search over plain-text notes and note exports on `127.0.0.1:8749` (D73, D81); its own app on the control room's handler (`app/kit.py`) | read-only | `test-notes-app.py` |
 | [`app/models.py`](app/models.py) | python module | the control room's Models tab (D101): Ollama's loaded and installed models (GET `/api/version`, `/api/tags`, `/api/ps` on loopback only) against `config/llm/lineup`, the Hugging Face cache by `lstat` (no file read), free disk; never loads, unloads or downloads |
 | [`app/agents.py`](app/agents.py) | python module | the control room's Agents tab (D96): live Claude Code sessions (busy, waiting for you, idle; by pid and start time), our and third-party launch agents with their purpose; never opens `.key` files, sockets or transcripts |
-| [`flows-views.py`](flows-views.py) | python module | the Scripts graph and Run history tabs of the flows page (D95), loaded by `flows-map.py`; not a command | reads only: scripts as text, `claude/settings.json`, `test.sh`, `design-decisions.md`, run logs, daily reports; writes nothing | `test-flows-views.py` |
 | [`sync-dotfiles.sh`](sync-dotfiles.sh) (`dotfiles`) | bash | copy configs between `~` and this repo (`backup`, `restore`, `status`, `extensions`, `push`) | mutating, `--dry-run` | partly, `test-security-tools.sh` (sanitizers) |
 | [`llm-unload-idle.sh`](llm-unload-idle.sh) | bash | unload every Ollama model held in memory unless a client is connected to the Ollama port; then a request may be in flight and all stay loaded (D91); `mac-maintenance.sh` runs it | mutating, `--dry-run`, `--force` | `test-llm-unload-idle.sh` |
 | [`mac-maintenance.sh`](mac-maintenance.sh) | bash | idle Ollama models unloaded (`llm-unload-idle.sh`), then uptime, memory (`bin/mem-report`), disk with the largest home folders, and last-weekly-cleanup report; moves each `~/Library/Caches/*` entry no app holds open (except pip, pip-tools, Homebrew) into one dated Trash folder; logs the run, saves it as a markdown report in `~/dev/audit-reports/mac-maintenance/` (`bin/write-report`, D86) and shows a notification (`bin/notify-local`) | mutating, `--dry-run`, `--no-notify` | `test-mac-maintenance.sh` |
-| [`memwatch.py`](memwatch.py) (`memwatch`) | python | memory per app with compressed memory included, a sample every 10 minutes, the alert rule and `--trend` (D120); [`memory-page.py`](memory-page.py) draws the control room's `/memory` page from the samples | appends to its own log only |
+| [`app/memwatch.py`](app/memwatch.py) (`memwatch`) | python | memory per app with compressed memory included, a sample every 10 minutes, the alert rule and `--trend` (D120); `app/memory_page.py` draws the control room's `/memory` page from the samples | appends to its own log only | `test-memwatch.py` |
 | [`dothelp.sh`](dothelp.sh) (`dothelp`) | bash | print a hand-written cheat sheet of the `dot*` commands | read-only | none |
 | [`template-versions.py`](template-versions.py) | python | every pin in the ten curated templates against the latest stable release, with holds (`templates/VERSION_HOLDS.tsv`); `security-audit.sh` runs it check-only; `--apply` bumps, runs the template's `init.sh` + `test.sh --ci`, restores on failure | read-only · `--summary` · `--out` · `--apply [--dry-run]` | `test-template-versions.py` |
 | [`latest-deps.py`](latest-deps.py) | python | every own project's `./test.sh` as pinned and on latest stable, in a throwaway clone (D76); then the Expo phase: every Expo app on latest Expo, tested in a clone and written into a clean checkout, uncommitted, when it passes there too (D78); weekly launch agent; counts each clone's known vulnerabilities offline, as pinned and bumped (D92); `security-audit.sh` section 10 and the daily report read its newest reports | read-only toward the projects except the Expo apply step · `--dry-run` · `--summary` · `--apply NAME` · `--no-expo` · `--expo-only` | `test-latest-deps.py` |
@@ -91,7 +92,7 @@ Scheduling and output locations: [`docs/maintenance.md`](../docs/maintenance.md)
 |---|---|---|
 | `test-dev-audit.sh` | `dev-audit.sh` + `audit/` against fixture repos | yes (`dotaudit`) |
 | `test-security-gate.sh` | [`security/gate.sh`](../security/gate.sh) | yes (`gate`) |
-| `test-security-tools.sh` | sweep, weekly audit, dashboard, gate module, Claude guard hook, sync sanitizers | yes (`tools`) |
+| `test-security-tools.sh` | sweep, weekly audit, the Audit tab (`app/dashboard.py`), gate module, Claude guard hook, sync sanitizers | yes (`tools`) |
 | `test-containers-doctor.sh` | `containers-doctor.sh` in a stubbed sandbox | yes (`containers`) |
 | `test-bin.sh` | [`bin/`](../bin/) | yes (`bin`) |
 | `test-logs.sh` | decision log + changelog coverage end to end: `security/lib/logs.sh`, [`bin/whatsup`](../bin/whatsup), the `SessionStart` and `Stop` hooks, the gate's log rules (through real commits in a sandbox), the two dotaudit ids, registration and docs | yes (`logs`) |
@@ -102,8 +103,8 @@ Scheduling and output locations: [`docs/maintenance.md`](../docs/maintenance.md)
 | `test-latest-deps.py` | `latest-deps.py` over fixture git repos, a file:// PyPI and npm, and a stub `npm` (offline): scope and skips, every verdict, the real checkout untouched, `--summary`, `--apply`, the Expo phase (applied, reverted, broken, dirty, holds, range pins, owners and args registers), clone-delete retries and crash isolation (including a real left-over writer), and offline vulnerability counts against a stub osv-scanner | yes (`latestdeps`) |
 | `test-ci-status.py` | `ci-status.py` against a stub `gh` and fixture JSON (offline): every status, newest-run-per-workflow, cancelled/in-progress/disabled/dynamic workflows, forks, archived and skip-list repos left out, API errors, `--summary` levels and date-free lines, `--out` mode 600 and refusal, read-only calls | yes (`cistatus`) |
 | `app/test-control-room.py` | `control-room.py` and `agents.py` over an invented sessions folder (a FIFO `.key` file that would hang any read), stub `ps` and `launchctl`, a fake register and catalog, and the real server on a loopback port: live vs ended vs recycled pids, UTC and local start times, statuses and sort, purposes, App/Apple split, token file, Host, CSP, escaping, wrapping, inputs unchanged, and the real `ps` format; plus Home's tiles against `/api/summary`, the Launchd tab's flags, and every tab behind the token with the nav (D100); the Models tab against a stub Ollama that records every request: GET only, loopback only, lineup flags both ways, HF sizes kept inside the cache (D101) |
-| `test-flows-views.py` | `flows-views.py` through `flows-map.py` over a fake repo and HOME, plus unit cases (offline): code-only edge detection and each false-positive guard, wrapper and one-word rules, BFS columns with a cycle, suites and D-numbers, runs from logs, outputs and daily reports, missed slots, `since`, UTC stamps, no file names or log lines on the page, every input byte-identical afterwards, and pinned edges in this repo's own scripts |
-| `test-flows-map.py` | `flows-map.py` over a fake HOME with an invented catalog, a stub `launchctl` and `tmutil` (offline): every status, coverage verdicts, mode 600, no external URL, escaping, log lines never shown, dry runs, git-repo refusal |
+| `test-flows-views.py` | `app/flows_views.py` through `app/flows.py` over a fake repo and HOME, plus unit cases (offline): code-only edge detection and each false-positive guard, wrapper and one-word rules, BFS columns with a cycle, suites and D-numbers, runs from logs, outputs and daily reports, missed slots, `since`, UTC stamps, no file names or log lines on the page, every input byte-identical afterwards, and pinned edges in this repo's own scripts |
+| `test-flows-map.py` | `app/flows.py` over a fake HOME with an invented catalog, a stub `launchctl` and `tmutil` (offline): every status, coverage verdicts, no external URL, the control room's shell, escaping, log lines never shown, nothing written | yes (`flows`) |
 | `test-template-canary.sh` | `template-canary.sh` through the **real** gate to a local stand-in remote with a stub `gh` (offline): what is copied and excluded, the trigger rewrite and its failures, gate blocks, orphan commits, only `canary/*` pushed, waiting, timeouts, PUBLIC or unreachable repo refused | yes (`canary`) |
 | `test-deploy-canary.sh` | `deploy-canary.sh` through the **real** gate to a local stand-in remote, with the real site source and stub `deploy`, `gh` and `curl` (offline): good/held/fix, every red and blocked path, dry run, PUBLIC or foreign clone refused, the lock | yes (`deploycanary`) |
 | `test-cloud-canary.sh` | `cloud-canary.sh` over the real `cloud-check` and a stub `rclone` whose cloud is a temp folder (offline): pass, each kind of failure, retries, blocked vs failed, dry run, report, a checker that says nothing | yes (`cloudcanary`) |
@@ -125,7 +126,24 @@ flowchart LR
     M --> L[audit/lib.sh]
     M --> P[security/patterns.sh]
     SA --> P
-    SA --> AD[audit-dashboard.py]
+    SA -. "reports it writes" .-> CR
+    DR[daily-report.py, 07:00] -. "reports it writes" .-> CR[app/control-room.py]
+```
+
+The control room is the one place the output is looked at (D125). Its modules import each other
+by name, in one direction; an arrow reads "imports":
+
+```mermaid
+flowchart RL
+    CR[control-room.py] --> web[web.py] --> flows[flows.py] --> daily[daily.py] --> dash[dashboard.py] --> kit[kit.py]
+    CR --> agents[agents.py] --> daily
+    CR --> models[models.py]
+    daily --> status[status.py]
+    flows --> fv[flows_views.py]
+    flows --> fd[flows_dags.py]
+    web --> mem["memwatch.py · memory_page.py"]
+    DRC[../daily-report.py] --> daily
+    NA[../notes-app.py] --> kit
 ```
 
 `dev-audit.sh` is the model to copy: small modules with one question each, a shared lib, checks

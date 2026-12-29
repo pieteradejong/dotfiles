@@ -5117,3 +5117,41 @@ and the backend is "the simplest possible supabase project".
 **Verified:** NOT YET for this repo: no uploader, no hosted project, no app on the phone. In the app's repo, its first
 commit `84dccca`: `./test.sh --integration` passes, with the owner-only access tested against a local Supabase.
 
+## D125 — The control room is the only visual surface; its modules are imported by name · 2026-12-29
+
+**Problem.** The maintenance output was shown in three places built three ways: the control room (a server), and two HTML
+files written by other jobs, `dashboard.html` (after each audit) and `flows.html` (after each daily report). The control
+room served those two files with its nav spliced in after `<body>`, so a page could be a day or a week old without saying
+so. Behind them, nine Python files loaded each other through 11 `importlib.spec_from_file_location` calls, because a
+hyphenated file name cannot be imported. Two of those loads ran in both directions: the daily report ran the flows
+generator, which loaded the daily report; `status.py` loaded the daily report, which loaded `status.py`.
+
+**Decision.** Pieter chose, from three options: the control room becomes the only visual surface, and the reporting
+scripts become one set of modules under `scripts/app/`.
+- The Audit tab (`/dashboard`, new in the nav) and the Flows tab (`/flows`) are drawn on each request from the reports, the
+  catalog and live job state. A Flows draw reads every script and log the catalog names (about 1 s here), so it is kept for
+  60 seconds. Nothing writes `dashboard.html` or `flows.html` any more.
+- Modules have underscore names and import each other by name, in one direction:
+  `kit` ← `status` ← `dashboard` ← `daily` ← `flows` ← `agents` ← `web` ← `control-room.py`. `kit.py` holds what every page
+  shares: the page shell, the nav, the server guards and the token file. `launchctl_list` moved into `status.py`, which
+  ended the loop with the daily report.
+- The paths launchd runs stay: `scripts/daily-report.py` (now a 20-line entry over `app/daily.py`), `scripts/notes-app.py`
+  and `scripts/app/control-room.py`. No plist changed.
+- `bin/flows` is archived, as the two shims were in D123. `control-room open flows` opens the tab.
+- This replaces the "local file" half of D28. Its reason, a page that is never hosted, still holds: the page is local.
+
+**Rejected.**
+- *Keep the three surfaces and share only the page code.* Smaller, and the two files would still open with no server
+  running. It leaves three places to look and two pages that go stale, which is the thing being simplified.
+- *Leave the pages alone and start with the copied bash helpers.* Lower risk, but it does nothing for "visualize".
+- *A real package, `from app import kit`.* `control-room.py` sits inside the folder and is run as a script, so the package
+  root would have to be put on `sys.path` by every entry point and module names would be loaded twice if one forgot. Flat
+  modules on the script's own folder need one path line, in the two entry points outside it.
+- *Thin copies of `flows-map.py` and `audit-dashboard.py` at the old paths.* Nothing but tests and the two jobs called them.
+
+**Cost.** The Audit and Flows pages exist only while the control room runs; it is always on (`KeepAlive`), and
+`app/flows.py --stdout` and `app/dashboard.py --stdout` print a page without it. A `dashboard.html` and a `flows/flows.html`
+from before today are left in `~/dev/audit-reports/`, stale, until Pieter says to trash them. The three stylesheets are
+still three: the shell and nav are shared, the colours and component styles are not (`TODO.md`).
+
+**Verified:** 2026-12-29. `./test.sh` suite by suite, each exit 0: `ruff`, `coverage`, `shellcheck`, `app`, `control-room`, `flows`, `views`, `dags`, `memwatch`, `notes`, `tools`, `docs`, `entry`, `bin`, `daily`, `logs`, `seen`, `maint`, `gate` (19 of 19). A control room started on a free port answered 200 with one nav on `/`, `/agents`, `/launchd`, `/models`, `/maintenance`, `/live`, `/memory`, `/dashboard` and `/flows`, 403 without the token, and the tests show no file is written and a stale `dashboard.html` or `flows.html` is not served. `grep -c spec_from_file_location scripts/app/*.py` gives 0 outside the test. Mobile audit over the seven tabs on five devices and a throttled load: `0 FAIL · 0 WARN`, exit 0, after fixing a safe-area gap the shared shell introduced and four older phone faults of the Audit page. NOT YET: the whole `./test.sh` in one run (started before the last edits, still in `dotaudit` when this was written), the always-on control room restarted on the new code, and CI.

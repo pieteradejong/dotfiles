@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test-memwatch.py — tests for bin/memwatch, scripts/memwatch.py and scripts/memory-page.py (D120).
+"""test-memwatch.py — tests for bin/memwatch, scripts/app/memwatch.py and scripts/app/memory_page.py (D120).
 
 Stub top, ps, sysctl, vm_stat and notifier in a temp folder; no real samples, no notification.
 
@@ -41,13 +41,13 @@ PS = f"""   10 /Applications/Chrome.app/Contents/MacOS/Google Chrome
 
 
 def load(name, file):
-    spec = importlib.util.spec_from_file_location(name, REPO / "scripts" / file)
+    spec = importlib.util.spec_from_file_location(name, REPO / "scripts" / "app" / file)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-MW, PAGE = load("memwatch", "memwatch.py"), load("memory_page", "memory-page.py")
+MW, PAGE = load("memwatch", "memwatch.py"), load("memory_page", "memory_page.py")
 
 
 def smp(t, level=1, swap=1024, boot=1000, apps=None, **extra):

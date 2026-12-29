@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test-maintenance-app.py — tests for scripts/maintenance-app.py, the control room's Maintenance tab (D100).
+"""test-maintenance-app.py — tests for scripts/app/web.py: the control room's Maintenance, Audit and Flows tabs (D100, D125).
 
 Starts the real control-room server (scripts/app/control-room.py --port 0 --no-open) over
 fixture daily reports in a temp dir, then checks the maintenance pages and the guards: token,
@@ -22,7 +22,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "app" / "control-room.py"
-MODULE = REPO / "scripts" / "maintenance-app.py"
+APP = REPO / "scripts" / "app"
+sys.path.insert(0, str(APP))  # the modules import each other by name
 EVIL = "<script>alert(1)</script>"
 
 
@@ -61,12 +62,21 @@ class App(unittest.TestCase):
                 f"# Daily report — {d['date']}\n\n## Git work\n\n| Repo | Commits |\n|---|---|\n"
                 f"| `~/dev/x` | 1 |\n\n- `abc` {EVIL} and **bold**\n")
         (cls.reports.parent / "secret.txt").write_text("not served\n")
+        # What the Audit tab reads (invented), and files left by the generators it replaced (D125): never served.
+        (cls.reports.parent / "security-audit-2026-11-08.md").write_text(
+            "# Weekly security & privacy audit — 2026-11-08\n\n**1 FAIL · 0 WARN · 2 info** · generated 2026-11-08 10:00\n\n"
+            f"## 4. GitHub repos with no local clone\n\n- **FAIL** owner/thing: finding {EVIL}\n")
+        (cls.reports.parent / "dashboard.html").write_text("<!doctype html><title>stale dashboard file</title><body>")
         (cls.reports.parent / "flows").mkdir()
-        (cls.reports.parent / "flows" / "flows.html").write_text("<!doctype html><title>flows fixture</title><body class=x>"
-                                                                 '<section id="graph"></section><section id="runs"></section>')
-        (cls.reports.parent / "flows" / "other.html").write_text("not served either\n")
+        (cls.reports.parent / "flows" / "flows.html").write_text("<!doctype html><title>stale flows file</title><body>")
+        catalog = Path(cls.tmp.name) / "catalog.json"
+        catalog.write_text(json.dumps({
+            "sources": {"docs": "~/docs"}, "destinations": {"cloud": {"label": f"Cloud {EVIL}", "offsite": True}},
+            "flows": [{"id": "one", "name": "Docs to cloud", "kind": "backup", "sources": ["docs"], "dests": ["cloud"],
+                       "trigger": {"type": "manual"}, "script": "", "log": "", "checks": []}]}))
         cls.before = cls.digest()
-        env = dict(os.environ, DAILY_STATE_DIR=str(Path(cls.tmp.name) / "state"),
+        env = dict(os.environ, DAILY_STATE_DIR=str(Path(cls.tmp.name) / "state"), FLOWS_CATALOG=str(catalog),
+                   LAUNCHCTL="/usr/bin/true", TMUTIL="/usr/bin/false", CLEANUP_LOG=str(Path(cls.tmp.name) / "no-cleanup.log"),
                    DEV_ROOT=str(Path(cls.tmp.name)), HOME=str(Path(cls.tmp.name)))
         cls.proc = subprocess.Popen([sys.executable, str(SCRIPT), "--port", "0", "--no-open",
                                      "--reports", str(cls.reports)], env=env,
@@ -114,20 +124,42 @@ class App(unittest.TestCase):
         for s in ("Needs action", "Scheduled jobs", "Trends", "2026-11-14", "docsbackup", "<svg"):
             self.assertIn(s, body)
 
-    def test_flows_page_served_and_linked(self):
+    def test_flows_tab_is_drawn_from_the_catalog_not_from_a_file(self):
         r, body = self.get("/flows")
         self.assertEqual(r.status, 200)
-        self.assertIn("flows fixture", body)
+        self.assertIn("<title>Flows · Control room</title>", body)
+        self.assertIn("Docs to cloud", body)                  # the fixture catalog, read on the request
+        self.assertNotIn("stale flows file", body)            # flows.html on disk is not what is served (D125)
+        self.assertNotIn(EVIL, body.split('id="flows-data">', 1)[0])
+        for view in ('id="map"', 'id="graph"', 'id="runs"', 'id="dags"', 'id="cov"'):
+            self.assertIn(view, body)
         self.assertIn("default-src 'none'", r.getheader("Content-Security-Policy") or "")
         _, home = self.get("/maintenance")
         self.assertIn('href="/flows"', home)
-        self.assertIn('<nav class="hub" aria-label="Control room">', body)  # the nav is put in after <body>
+        self.assertEqual(body.count('<nav class="hub" aria-label="Control room">'), 1)
         self.assertIn('<a href="/flows" aria-current=page>', body)
         self.assertIn('<a href="/maintenance" aria-current=page>', home)
         self.assertEqual(self.get("/")[0].status, 200)                    # / is the control room's Home
-        for bad in ("/flows/other.html", "/flows/../secret.txt", "/flows/", "/flows.html"):
+        for bad in ("/flows/flows.html", "/flows/../secret.txt", "/flows/", "/flows.html", "/dashboard.html"):
             self.assertEqual(self.get(bad)[0].status, 404, bad)
         self.assertEqual(self.get("/flows", token=False)[0].status, 403)
+
+    def test_audit_tab_is_drawn_from_the_reports_not_from_a_file(self):
+        r, body = self.get("/dashboard")
+        self.assertEqual(r.status, 200)
+        self.assertIn("<title>Weekly maintenance · Control room</title>", body)
+        self.assertIn('<div class="tl">Audit FAIL</div><div class="tv">1</div>', body)  # the fixture report
+        self.assertNotIn("stale dashboard file", body)
+        self.assertNotIn(EVIL, body)
+        self.assertEqual(body.count('<nav class="hub" aria-label="Control room">'), 1)
+        self.assertIn('<a href="/dashboard" aria-current=page>', body)
+        self.assertEqual(self.get("/dashboard", token=False)[0].status, 403)
+
+    def test_flows_tab_without_a_catalog_says_so(self):
+        import flows
+        page = flows.page(Path(self.tmp.name) / "no-such-catalog.json")
+        self.assertIn("The flows catalog cannot be read (FileNotFoundError)", page)
+        self.assertIn('<a href="/flows" aria-current=page>', page)
 
     def test_backups_section(self):
         _, body = self.get("/maintenance")
@@ -144,26 +176,29 @@ class App(unittest.TestCase):
     def test_report_without_backups_key(self):
         """Reports written before D72 have no "backups": the overview still renders."""
         old = {k: v for k, v in day("2026-11-01", "ok", 0).items() if k != "backups"}
-        app = __import__("importlib.util").util
-        spec = app.spec_from_file_location("ma", MODULE)
-        mod = app.module_from_spec(spec)
-        spec.loader.exec_module(mod)
+        import web as mod
         self.assertIn("None recorded yet", mod.job_grid([old], "backups"))
         self.assertIn("No backup targets", mod.backup_table(old))
 
-    def test_with_nav(self):
-        util = __import__("importlib.util").util
-        spec = util.spec_from_file_location("ma_nav", MODULE)
-        mod = util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        self.assertEqual(mod.with_nav(b"<p>no body tag</p>", "flows"), b"<p>no body tag</p>")
-        out = mod.with_nav(b"<html><BODY id=a><p>x</p><body>", "flows").decode()
-        self.assertTrue(out.startswith("<html><BODY id=a><style>"))
-        self.assertEqual(out.count('<nav class="hub"'), 1)              # only after the first <body>
-        self.assertIn('<a href="/flows" aria-current=page>', mod.nav("flows"))
-        self.assertNotIn("aria-current", mod.nav(""))
-        self.assertEqual([h for _k, h, _t in mod.TABS], ["/", "/agents", "/launchd", "/models", "/maintenance", "/flows"])
-        self.assertEqual(mod.nav("").count("<a "), 6)
+    def test_the_shell_and_the_nav(self):
+        import kit
+        self.assertIn('<a href="/flows" aria-current=page>', kit.nav("flows"))
+        self.assertNotIn("aria-current", kit.nav(""))
+        self.assertEqual([h for _k, h, _t in kit.TABS],
+                         ["/", "/agents", "/launchd", "/models", "/maintenance", "/dashboard", "/flows"])
+        self.assertEqual(kit.nav("").count("<a "), 7)
+        page = kit.shell(f"T {EVIL}", "audit", "<main>b</main>", "p{color:red}", "var x=1;")
+        self.assertTrue(page.startswith("<!doctype html>"))
+        self.assertIn("<title>T &lt;script&gt;alert(1)&lt;/script&gt; · Control room</title>", page)
+        self.assertEqual(page.count('<nav class="hub"'), 1)
+        self.assertIn('<a href="/dashboard" aria-current=page>', page)
+        self.assertIn("<main>b</main><script>var x=1;</script></body>", page)
+        self.assertNotIn("http", page)                                   # nothing loaded from anywhere
+        self.assertNotIn("<nav", kit.shell("T", "", "b", with_nav=False, app="Notes"))
+        # every module of the app is imported by name: no loader by file path is left (D125)
+        for f in sorted(APP.glob("*.py")):
+            if not f.name.startswith("test-"):
+                self.assertNotIn("spec_from_file_location", f.read_text(), f.name)
 
     def test_day_page_and_raw(self):
         r, body = self.get("/day/2026-11-14")

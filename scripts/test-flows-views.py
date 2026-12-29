@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""test-flows-views.py — tests for scripts/flows-views.py, the Scripts graph and Run history (D95).
+"""test-flows-views.py — tests for scripts/app/flows_views.py, the Scripts graph and Run history (D95).
 
 Hermetic: each case builds a fake repo (bin/, scripts/, claude/, test.sh, design-decisions.md),
-a fake HOME with invented logs, daily reports and a catalog, and runs scripts/flows-map.py over
+a fake HOME with invented logs, daily reports and a catalog, and runs scripts/app/flows.py over
 them through its env vars, or calls the module's functions directly. NOW is fixed to Sunday
 2026-11-22 12:00. Every fixture name is invented. One case reads the real repo's scripts (code
 only, never the private catalog or job state) to pin the edges that must and must not appear.
@@ -22,13 +22,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-MAP = REPO / "scripts" / "flows-map.py"
+MAP = REPO / "scripts" / "app" / "flows.py"
 NOW = "2026-11-22T12:00:00"
 NOW_DT = datetime(2026, 11, 22, 12, 0, 0)
 
 
 def load_views():
-    spec = importlib.util.spec_from_file_location("flows_views_t", REPO / "scripts" / "flows-views.py")
+    spec = importlib.util.spec_from_file_location("flows_views_t", REPO / "scripts" / "app" / "flows_views.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -188,7 +188,7 @@ class Base(unittest.TestCase):
                 {"label": "com.example.thrice", "last_run": f"{day} 03:31:00", "last_exit": 0}])
         self.fx.touch("bin/launchctl", "#!/bin/sh\nprintf 'PID\\tStatus\\tLabel\\n-\\t1\\tcom.example.clean\\n'\n").chmod(0o755)
         self.env = dict(os.environ, HOME=str(h), DEV_ROOT=str(h / "dev"), NOW=NOW, FLOWS_REPO=str(self.fx.repo),
-                        FLOWS_CATALOG=str(self.fx.root / "catalog.json"), FLOWS_OUT=str(self.fx.root / "out" / "flows"),
+                        FLOWS_CATALOG=str(self.fx.root / "catalog.json"),
                         BACKUP_STATE_DIR=str(h / "state"), LAUNCHCTL=str(h / "bin/launchctl"), TMUTIL="/usr/bin/false",
                         DAILY_OUT=str(h / "reports" / "daily"), FLOWS_DAYS="3")
 
@@ -403,13 +403,9 @@ class RunsTest(Base):
 
     def test_nothing_under_the_inputs_changes(self):
         before = tree_state(self.fx.root)
-        self.assertEqual(self.run_map().returncode, 0)
-        self.run_map("--json")
-        self.run_map("--stdout")
-        after = tree_state(self.fx.root)
-        out = str(self.fx.root / "out")
-        self.assertEqual({k: v for k, v in after.items() if not k.startswith(out)}, before)
-        self.assertEqual(sorted(os.listdir(out + "/flows")), ["flows.html"])
+        self.assertEqual(self.run_map("--json").returncode, 0)
+        self.assertEqual(self.run_map("--stdout").returncode, 0)
+        self.assertEqual(tree_state(self.fx.root), before)  # and no page file beside them (D125)
 
 
 class UnitTest(unittest.TestCase):
@@ -463,7 +459,7 @@ class UnitTest(unittest.TestCase):
         self.assertEqual([V.dur(x) for x in (None, 30, 300, 9000)], ["—", "30 s", "5 min", "2.5 h"])
 
     def test_module_writes_nothing(self):
-        src = (REPO / "scripts" / "flows-views.py").read_text()
+        src = (REPO / "scripts" / "app" / "flows_views.py").read_text()
         for bad in ("write_text(", "write_bytes(", '"w"', "'w'", '"a"', "os.remove", "unlink(", "rename(",
                     "shutil", "os.utime", "chmod("):
             self.assertNotIn(bad, src, bad)
@@ -480,20 +476,29 @@ class RealRepoTest(unittest.TestCase):
     """Reads this repo's own scripts (code only): edges that must exist and false ones that must not."""
 
     def test_known_edges(self):
-        roots = {str(REPO / "scripts" / n) for n in ("daily-report.py", "security-audit.sh", "maintenance-app.py",
-                                                     "flows-map.py")}
+        names = ("daily-report.py", "security-audit.sh", "notes-app.py", "app/daily.py", "app/flows.py",
+                 "app/web.py", "app/control-room.py", "app/kit.py", "app/status.py")
+        roots = {os.path.realpath(REPO / "scripts" / n) for n in names}
         universe = V.known_scripts(REPO, roots)
         refs = {r: {os.path.basename(x) for x in V.references(r, universe, REPO)} for r in sorted(roots)}
         def b(n):
-            return refs[str(REPO / "scripts" / n)]
-        self.assertIn("flows-map.py", b("daily-report.py"))
-        self.assertIn("notify-local", b("daily-report.py"))
+            return refs[os.path.realpath(REPO / "scripts" / n)]
+        self.assertTrue(roots <= universe)  # the control room's modules are nodes without the executable bit
+        self.assertNotIn("test-control-room.py", {os.path.basename(x) for x in universe})
+        # an import is an edge (D125): beside the script, or in the folder it puts on sys.path
+        self.assertEqual(b("daily-report.py"), {"daily.py"})
+        self.assertLessEqual({"kit.py", "dashboard.py"}, b("notes-app.py"))
+        self.assertLessEqual({"status.py", "dashboard.py", "notify-local"}, b("app/daily.py"))
+        self.assertLessEqual({"daily.py", "flows_views.py", "flows_dags.py", "kit.py"}, b("app/flows.py"))
+        self.assertLessEqual({"agents.py", "models.py", "web.py", "kit.py"}, b("app/control-room.py"))
+        # and imports run one way: nothing the daily report needs imports it back
+        self.assertEqual(b("app/kit.py"), set())
+        self.assertEqual(b("app/status.py"), set())
+        self.assertNotIn("flows.py", b("app/daily.py"))
+        self.assertNotIn("control-room.py", b("app/web.py"))
         self.assertIn("dev-audit.sh", b("security-audit.sh"))
         self.assertIn("gate.sh", b("security-audit.sh"))
-        self.assertIn("daily-report.py", b("flows-map.py"))
-        self.assertNotIn("maintenance-app", b("maintenance-app.py"))
-        self.assertNotIn("rcdev", b("daily-report.py"))
-        self.assertNotIn("flows", b("flows-map.py"))
+        self.assertNotIn("rcdev", b("app/daily.py"))
         render = str(REPO / "scripts" / "audit" / "render-report.sh")
         if os.path.exists(render):
             self.assertNotIn("dev-audit.sh", {os.path.basename(x) for x in V.references(render, universe, REPO)})

@@ -10,14 +10,18 @@ bookmark. notes-app stays its own app. Tabs, each with the same nav:
                  flags), then every flagged plist, then the rest on request
   /models        local models: what is in memory now, what Ollama has installed against the lineup,
                  the Hugging Face cache, disk free (scripts/app/models.py, D101), refreshed every 10 s
-  /maintenance, /memory, /day/YYYY-MM-DD[.md], /live, /dashboard, /flows
-                 the maintenance pages (scripts/maintenance-app.py)
+  /maintenance, /memory, /day/YYYY-MM-DD[.md], /live
+                 the Maintenance tab: the pages over the daily reports (web.py)
+  /dashboard     the Audit tab: the weekly audit and cleanup output (dashboard.py)
+  /flows         the Flows tab: flow map, Scripts graph, Run history, DAGs (flows.py)
+                 Both are drawn on request; no dashboard.html or flows.html is written (D125)
   /api/agents, /api/models, /api/summary, /api/days, /api/day/YYYY-MM-DD   the same data as JSON
                  (/api/summary's "jobs": every job of ours that is failed, known or found, with
                  the reason and the next step from the one rule, scripts/app/status.py, D123)
 
-Read-only and local by construction (docs/policy/secure-development.md), on maintenance-app's
-handler: 127.0.0.1 only, a token (per run, or kept in a mode-600 file with --token-file for an
+Every module here is imported by name; this file is the only command, and imports run one way
+(kit.py has the order). Read-only and local by construction (docs/policy/secure-development.md),
+on kit.py's handler: 127.0.0.1 only, a token (per run, or kept in a mode-600 file with --token-file for an
 always-on bookmark, D81's rules) given once in the URL and then a cookie "cr", a Host allowlist,
 CSP default-src 'none' (connect-src 'self' for the refresh), no POST, no handler writes.
 
@@ -30,7 +34,6 @@ Exit:   0 · 2 usage error, bad token file, or the port is taken
 """
 import argparse
 import html
-import importlib.util
 import json
 import re
 import secrets
@@ -38,22 +41,13 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
-HERE = Path(__file__).resolve().parent
+import agents as A  # the agent collectors and the Agents tab
+import daily as DR
+import kit
+import models as M  # the local models (Models tab)
+import web as MA  # the pages drawn from files: Maintenance, Audit, Flows
 
-
-def _load(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-A = _load("cr_agents", HERE / "agents.py")  # the agent collectors and the Agents tab
-M = _load("cr_models", HERE / "models.py")  # the local models (Models tab)
-MA, DR = A.MA, A.DR                          # maintenance pages and handler; the daily report
-NA = MA.load("notes_app", "notes-app.py")    # load_token (D81)
 E = html.escape
 CSP = A.CSP
 TAB_PATHS = {"/", "/agents", "/launchd", "/models", "/maintenance", "/memory", "/live", "/dashboard", "/flows"}
@@ -76,7 +70,7 @@ def inventory():
     """Every launchd plist with its flags (the daily report's inventory, D78), cached briefly."""
     if _inventory["rows"] is None or time.monotonic() - _inventory["t"] > INVENTORY_TTL:
         registered = {r["label"] for r in register_rows()}
-        _inventory["rows"] = DR.launchd_inventory(DR.launchctl_list(""), registered, None)
+        _inventory["rows"] = DR.launchd_inventory(A.S.launchctl_list(""), registered, None)
         _inventory["t"] = time.monotonic()
     return _inventory["rows"]
 
@@ -195,13 +189,7 @@ details summary{min-height:44px;display:flex;align-items:center;cursor:pointer;f
 
 
 def shell(title, active, body, refresh=0):
-    meta = f'<meta http-equiv="refresh" content="{int(refresh)}">' if refresh else ""
-    return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">{meta}
-<title>{E(title)} · Control room</title><style>{CSS}{MA.NAV_CSS}</style></head><body>{MA.nav(active)}<main>
-{body}
-</main></body></html>
-"""
+    return kit.shell(title, active, f"<main>\n{body}\n</main>", CSS, refresh=refresh)
 
 
 def count(n, word):
@@ -348,41 +336,31 @@ def launchd_page(rows, inv):
 
 # --- server -----------------------------------------------------------------------------------
 
-class ControlRoom(MA.App):
-    """maintenance-app's handler (send, authorised, HEAD, quiet logging, the maintenance routes)
-    with the control room's own routes in front."""
+class ControlRoom(MA.Pages):
+    """kit's handler (the guards, HEAD, quiet logging) and web's routes, with the live tabs in front."""
     server_version = "control-room"
+    errors = (OSError, ValueError, KeyError, TypeError, AttributeError)
 
-    def do_GET(self):
-        url = urlsplit(self.path)
-        query = parse_qs(url.query)
-        if not self.authorised(query):
-            return self.send(403, "forbidden\n", "text/plain; charset=utf-8")
-        cfg, path = self.server.cfg, url.path
-        if "t" in query:  # take the token out of the address bar, keep it in a cookie
-            cookie = f"{cfg['cookie']}={cfg['token']}; HttpOnly; SameSite=Strict; Path=/"
-            return self.send(303, "", extra=(("Location", path or "/"), ("Set-Cookie", cookie)))
-        try:
-            if path in ("/", "/api/summary"):
-                agents = A.collect()
-                s = summary(agents, inventory(), latest_day(cfg["reports"]), audit(), M.collect(A.now()))
-                if path == "/":
-                    return self.send(200, home(s))
-                return self.send(200, json.dumps(s), "application/json")
-            if path == "/agents":
-                return self.send(200, A.page(A.collect(), MA.nav("agents")))
-            if path == "/api/agents":
-                return self.send(200, json.dumps(A.collect()), "application/json")
-            if path == "/models":
-                return self.send(200, models_page(M.collect(A.now())))
-            if path == "/api/models":
-                return self.send(200, json.dumps(M.collect(A.now())), "application/json")
-            if path == "/launchd":
-                inv = inventory()
-                return self.send(200, launchd_page(launchd_rows(A.collect(), inv, latest_day(cfg["reports"])), inv))
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-            return self.send(500, f"error: {E(type(e).__name__)}\n", "text/plain; charset=utf-8")
-        return super().do_GET()
+    def route(self, path, query):
+        cfg = self.server.cfg
+        if path in ("/", "/api/summary"):
+            agents = A.collect()
+            s = summary(agents, inventory(), latest_day(cfg["reports"]), audit(), M.collect(A.now()))
+            if path == "/":
+                return self.send(200, home(s))
+            return self.send(200, json.dumps(s), "application/json")
+        if path == "/agents":
+            return self.send(200, A.page(A.collect()))
+        if path == "/api/agents":
+            return self.send(200, json.dumps(A.collect()), "application/json")
+        if path == "/models":
+            return self.send(200, models_page(M.collect(A.now())))
+        if path == "/api/models":
+            return self.send(200, json.dumps(M.collect(A.now())), "application/json")
+        if path == "/launchd":
+            inv = inventory()
+            return self.send(200, launchd_page(launchd_rows(A.collect(), inv, latest_day(cfg["reports"])), inv))
+        return super().route(path, query)
 
 
 def main(argv):
@@ -404,7 +382,7 @@ def main(argv):
         return 0
     token = None
     if args.token_file:
-        token, err = NA.load_token(args.token_file)
+        token, err = kit.load_token(args.token_file)
         if err:
             print(f"control-room: {err}", file=sys.stderr)
             return 2
@@ -419,14 +397,14 @@ def main(argv):
         print(f"http://127.0.0.1:{args.port}{tab or args.print_url}?t={token}")
         return 0
     try:
-        srv = MA.LocalServer(("127.0.0.1", args.port), ControlRoom)
+        srv = kit.LocalServer(("127.0.0.1", args.port), ControlRoom)
     except OSError as e:
         print(f"control-room: cannot listen on 127.0.0.1:{args.port} ({e.strerror}); leave out --port", file=sys.stderr)
         return 2
     port = srv.server_address[1]
     stable = token is not None
     token = token or secrets.token_urlsafe(24)
-    srv.cfg = {"token": token, "cookie": "cr", "csp": CSP, "reports": args.reports, "report_mod": DR,
+    srv.cfg = {"token": token, "cookie": "cr", "csp": CSP, "reports": args.reports,
                "hosts": {f"127.0.0.1:{port}", f"localhost:{port}"}}
     url = f"http://127.0.0.1:{port}/?t={token}"
     shown = f"http://127.0.0.1:{port}/ (token in {args.token_file})" if stable else url

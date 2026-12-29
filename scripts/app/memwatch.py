@@ -35,7 +35,7 @@ import time
 from pathlib import Path
 
 DIR = Path(os.environ.get("MEMWATCH_DIR") or Path.home() / "Library/Logs/memwatch")
-NOTIFY = os.environ.get("NOTIFY_BIN") or str(Path(__file__).resolve().parent.parent / "bin" / "notify-local")
+NOTIFY = os.environ.get("NOTIFY_BIN") or str(Path(__file__).resolve().parents[2] / "bin" / "notify-local")
 TOP_APPS = 15
 BAD_LEVEL = 2             # warn
 BAD_RUN = 3               # samples in a row

@@ -133,7 +133,7 @@ OLLAMA = {
 
 
 class QuickServer(ThreadingHTTPServer):
-    """No reverse lookup of 127.0.0.1 at start: slow on a CI runner (maintenance-app.LocalServer, D123)."""
+    """No reverse lookup of 127.0.0.1 at start: slow on a CI runner (kit.LocalServer, D123)."""
 
     def server_bind(self):
         socketserver.TCPServer.server_bind(self)
@@ -566,11 +566,11 @@ class ServerTest(ServerBase):
 
     def test_server_start_does_no_hostname_lookup(self):
         """HTTPServer.server_bind calls socket.getfqdn; LocalServer must not (seconds per start on a CI runner)."""
-        src = (REPO / "scripts" / "maintenance-app.py").read_text()
+        src = (REPO / "scripts" / "app" / "kit.py").read_text()
         self.assertIn("class LocalServer(ThreadingHTTPServer)", src)
         for f in ("scripts/app/control-room.py", "scripts/notes-app.py"):
             text = (REPO / f).read_text()
-            self.assertIn("MA.LocalServer((", text, f)
+            self.assertIn("kit.LocalServer((", text, f)
             self.assertNotIn("ThreadingHTTPServer(", text, f)
 
     def test_binds_loopback_only(self):
@@ -588,8 +588,8 @@ class ServerTest(ServerBase):
 
 
     def test_every_tab_needs_the_token_and_has_the_nav(self):
-        for path in ("/", "/agents", "/launchd", "/models", "/maintenance", "/memory", "/live", "/day/2026-11-22",
-                     "/day/2026-11-22.md", "/api/summary", "/api/agents", "/api/models", "/api/days"):
+        for path in ("/", "/agents", "/launchd", "/models", "/maintenance", "/memory", "/live", "/dashboard", "/flows",
+                     "/day/2026-11-22", "/day/2026-11-22.md", "/api/summary", "/api/agents", "/api/models", "/api/days"):
             self.assertEqual(self.get(path, token=False)[0].status, 403, path)
             self.assertEqual(self.get(path, host="evil.example:80")[0].status, 403, path)
             r, body = self.get(path)
@@ -597,7 +597,7 @@ class ServerTest(ServerBase):
             if r.getheader("Content-Type").startswith("text/html"):
                 self.assertIn('<nav class="hub" aria-label="Control room">', body, path)
                 self.assertEqual(body.count(" aria-current=page>"), 1, path)
-        self.assertEqual(self.get("/flows")[0].status, 404)  # no flows page in the fixture: a plain 404
+        self.assertEqual(self.get("/flows.html")[0].status, 404)  # the tabs are drawn on request, never a file (D125)
         self.assertEqual(self.get("/day/../../etc/passwd")[0].status, 404)
 
     def test_home_tiles_match_the_summary(self):

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""test-flows-dags.py — tests for scripts/flows-dags.py, the flows page's DAGs tab (D114).
+"""test-flows-dags.py — tests for scripts/app/flows_dags.py, the Flows tab's DAGs view (D114).
 
 Hermetic: a fake HOME with invented result files (a backup report, a messages daily log, a run log,
 an upload log, a Python file with a TARGETS dict) and an invented catalog. Module functions are
-called directly; one case runs scripts/flows-map.py end to end over the fake HOME. Every name in
+called directly; one case runs scripts/app/flows.py end to end over the fake HOME. Every name in
 the fixtures is invented; nothing reads the private catalog or this Mac's job state.
 
 Usage:  scripts/test-flows-dags.py [--verbose]     Exit: 0 all passed, 1 otherwise.
@@ -20,11 +20,11 @@ from datetime import datetime
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-MAP = REPO / "scripts" / "flows-map.py"
+MAP = REPO / "scripts" / "app" / "flows.py"
 
 
 def load():
-    spec = importlib.util.spec_from_file_location("flows_dags_t", REPO / "scripts" / "flows-dags.py")
+    spec = importlib.util.spec_from_file_location("flows_dags_t", REPO / "scripts" / "app" / "flows_dags.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -297,7 +297,7 @@ class Page(Base):
         cat = Path(self.tmp.name) / "catalog.json"
         cat.write_text(json.dumps(self.catalog()))
         env = dict(os.environ, HOME=str(self.home), DEV_ROOT=str(self.home / "dev"), NOW="2026-11-22T12:00:00",
-                   FLOWS_CATALOG=str(cat), FLOWS_OUT=str(Path(self.tmp.name) / "out"), TMUTIL="/usr/bin/false",
+                   FLOWS_CATALOG=str(cat), TMUTIL="/usr/bin/false",
                    LAUNCHCTL="/usr/bin/true", BACKUP_STATE_DIR=str(self.home / "state"), FLOWS_REPO=str(REPO),
                    DAILY_OUT=str(self.home / "daily"))
         r = subprocess.run([sys.executable, str(MAP), "--stdout"], check=False, env=env, capture_output=True, text=True, timeout=60)

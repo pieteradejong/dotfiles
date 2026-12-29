@@ -1,6 +1,6 @@
-"""flows-dags.py — the flows page's DAGs tab: every backup job drawn as an Airflow-style DAG (D114).
+"""flows_dags.py — the flows page's DAGs view: every backup job drawn as an Airflow-style DAG (D114).
 
-Loaded by flows-map.py, the way flows-views.py is. It reads the `dags` section of the private flows
+Imported by flows.py, the way flows_views.py is. It reads the `dags` section of the private flows
 catalog (private/registers/flows.json) and each job's own result files, and returns one evaluated
 DAG per job: tasks, their upstream edges, trigger rules, pools and connections, and the state of
 every task in the latest run and in the last runs (Graph view and Grid view, as in Airflow).

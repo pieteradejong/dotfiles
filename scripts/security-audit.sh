@@ -45,7 +45,7 @@
 #   --history    force dotaudit's full-history scan
 #   --no-notify  no macOS notification
 #
-# READ-ONLY toward every repo. Writes only its reports and dashboard.html
+# READ-ONLY toward every repo. Writes only its reports
 # (~/dev/audit-reports/, never inside a git repo) and the mirror cache
 # (~/.cache/security-audit/).
 
@@ -491,8 +491,8 @@ fi
 chmod 600 "$REPORT" 2>/dev/null
 printf '%s\t%d FAIL\t%d WARN\t%d new\t%d resolved\t%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$N_FAIL" "$N_WARN" "$N_NEW" "$N_RESOLVED" "$REPORT" >> "$LOG_DIR/security-audit.log"
 printf 'security audit: %d FAIL (%d new, %d resolved), %d WARN\nReport: %s\n' "$N_FAIL" "$N_NEW" "$N_RESOLVED" "$N_WARN" "$REPORT"
-# The dashboard is a view over the reports: a failure to draw it never changes the audit's verdict.
-python3 "$SCRIPT_DIR/audit-dashboard.py" --reports "$OUT_DIR" 2>&1 || echo "WARN: dashboard not regenerated"
+# The control room's Audit tab draws these reports on request (scripts/app/dashboard.py, D125):
+# nothing is regenerated here.
 
 if [ "$NOTIFY" = 1 ] && command -v osascript >/dev/null 2>&1; then
   osascript -e "display notification \"$N_FAIL FAIL ($N_NEW new, $N_RESOLVED resolved), $N_WARN WARN — report in ~/dev/audit-reports\" with title \"Weekly security audit\"" >/dev/null 2>&1

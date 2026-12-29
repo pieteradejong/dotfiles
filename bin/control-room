@@ -12,8 +12,9 @@
 #
 # Tabs: Home (what needs you), Agents (Claude sessions and launch agents, refreshed every 5 s),
 # Launchd (our agents, flagged plists), Models (what is in memory, Ollama's installed models
-# against the lineup, the Hugging Face cache), Maintenance (daily reports, today so far, the
-# weekly audit dashboard) and Flows. On 127.0.0.1 only, behind a token, read-only.
+# against the lineup, the Hugging Face cache), Maintenance (daily reports, today so far, memory),
+# Audit (the weekly audit and cleanup output; `open dashboard`) and Flows. Every page is drawn on
+# request; none is a file (D125). On 127.0.0.1 only, behind a token, read-only.
 # Always on as launchd com.pieterdejong.controlroom on port 8750; open it with `control-room open`.
 # The server is scripts/app/control-room.py; its --help lists the pages and guards.
 set -euo pipefail

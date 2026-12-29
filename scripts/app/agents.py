@@ -19,13 +19,16 @@ Env:    CLAUDE_SESSIONS_DIR (~/.claude/sessions) · PS (ps) · LAUNCHCTL · LAUN
 
 import glob
 import html
-import importlib.util
 import json
 import os
 import re
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
+
+import daily as DR  # AGENTS_DIR, REGISTER, now
+import kit
+import status as S  # the one rule for a job's state (D123), and launchctl_list
 
 REPO = Path(__file__).resolve().parents[2]  # scripts/app/agents-app.py → the repo root
 HOME = Path.home()
@@ -47,17 +50,6 @@ LABEL = {"waiting": "waiting for you", "failed": "failed", "busy": "busy", "runn
          "not loaded": "installed, not loaded", "known": "known issue"}
 KINDS = ["Claude session", "Our agent", "Third-party agent", "App", "Apple"]
 
-
-def _load(name, file):
-    spec = importlib.util.spec_from_file_location(name, REPO / "scripts" / file)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-MA = _load("maintenance_app", "maintenance-app.py")  # the request handler, its guards and the nav
-DR = MA.load("daily_report", "daily-report.py")       # launchctl_list, AGENTS_DIR, REGISTER, now
-S = _load("cr_status", "app/status.py")               # the one rule for a job's state (D123)
 
 E = html.escape
 
@@ -213,7 +205,7 @@ def label_words(label):
 
 
 def launch_agents(procs, reg, cat):
-    lc = DR.launchctl_list("")
+    lc = S.launchctl_list("")
     rows = []
     seen = set()
     for label, (pid, code) in sorted((lc or {}).items()):
@@ -403,7 +395,7 @@ render();setInterval(tick,5000);setInterval(render,1000);
 """
 
 
-def page(d, nav=""):
+def page(d):
     ref = datetime.fromisoformat(d["generated"])
     counts = " ".join(f'<span class="cnt">{chip(s)} <b>{n}</b></span>' for s, n in sorted(d["counts"].items(), key=lambda kv: RANK.get(kv[0], 9)))
     shown = [a for a in d["agents"] if a["kind"] not in ("App", "Apple")]
@@ -417,9 +409,7 @@ def page(d, nav=""):
     notes = "".join(f"<li>{E(n)}</li>" for n in d["notes"])
     data = json.dumps(d).replace("<", "\\u003c")
     js = JS.replace("%EMOJI%", json.dumps(EMOJI)).replace("%LABEL%", json.dumps(LABEL))
-    return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Agents · Control room</title><style>{CSS}{MA.NAV_CSS}</style></head><body>{nav}<main>
+    body = f"""<main>
 <h1>Agents running now</h1>
 <p class="muted"><span id="fresh">as of {E(d["generated"].replace("T", " "))}</span> · local, read-only (D96, D100)</p>
 <div class="counts" id="counts">{counts}</div>
@@ -428,6 +418,5 @@ def page(d, nav=""):
 <ul class="notes muted">{notes}</ul>
 </main>
 <script type="application/json" id="data">{data}</script>
-<script>{js}</script>
-</body></html>
 """
+    return kit.shell("Agents", "agents", body, CSS, js)

@@ -14,7 +14,7 @@ and
 | Claude Code | session start in `~/dev` (`claude/hooks/session-start.sh`, after `whatsup --brief`) | the same lines, without colour, so Claude reads them too |
 | `whatsup` | full view at the workspace root | the same lines under *Maintenance* |
 | By hand | `maintenance-status` | the same lines, always including the status line |
-| Dashboard | `~/dev/audit-reports/dashboard.html`, rebuilt after each audit | history and per-run detail |
+| Audit tab | `control-room open dashboard`, drawn from the reports on request | history and per-run detail |
 | Report | `~/dev/audit-reports/security-audit-<date>.md`, mode 600 | every finding with its section |
 
 Nothing is mailed or sent off the Mac (D60).

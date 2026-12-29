@@ -1,6 +1,6 @@
-"""memory-page.py — the Maintenance tab's Memory page (D120), drawn from memwatch's samples.
+"""memory_page.py — the Maintenance tab's Memory page (D120), drawn from memwatch's samples.
 
-A module, not a command: scripts/maintenance-app.py loads it and serves it at /memory. Three
+A module, not a command: web.py serves it at /memory. Three
 charts: memory per app now (resident and compressed), swap and compressed memory over 7 days with
 restarts marked, and memory by app over the same days. Read-only: it never takes a sample itself.
 

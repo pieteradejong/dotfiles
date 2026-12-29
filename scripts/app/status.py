@@ -27,15 +27,16 @@ Exit:   0 · 2 usage error · 3 launchctl could not be run
 Read-only: reads the catalog and `launchctl list`. Standard library only.
 """
 import argparse
-import importlib.util
 import json
 import os
+import subprocess
 import sys
 from datetime import date, datetime
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 PREFIX = "com.pieterdejong."
+LAUNCHCTL = os.environ.get("LAUNCHCTL", "launchctl")
 # Jobs with no catalog check of their own. dailyreport exits 1 when there is something to act on (D70).
 BUILTIN = {PREFIX + "dailyreport": {"found": {1}}}
 STATES = ("running", "ok", "found", "known", "failed")
@@ -119,17 +120,30 @@ def verdict(label, pid, code, rule=None, day=None):
     return {"state": "failed", "why": why, "next": f"read its log, then run it again: {kick}"}
 
 
-def _daily_report():
-    spec = importlib.util.spec_from_file_location("daily_report", REPO / "scripts" / "daily-report.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+def launchctl_list(prefix=PREFIX):
+    """label -> (pid or None, last exit int or None) for labels starting with prefix ("" = all);
+    None when launchctl can't be run."""
+    try:
+        r = subprocess.run([LAUNCHCTL, "list"], capture_output=True, text=True, timeout=20, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    out = {}
+    for line in r.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3 and parts[2].startswith(prefix) and parts[2] != "Label":
+            pid = None if parts[0] == "-" else parts[0]
+            try:
+                code = int(parts[1])
+            except ValueError:
+                code = None
+            out[parts[2]] = (pid, code)
+    return out
 
 
 def rows(lc=None, cat=None, day=None):
     """One row per job of ours that launchd has loaded; None when launchctl can't be run."""
     if lc is None:
-        lc = _daily_report().launchctl_list(PREFIX)
+        lc = launchctl_list(PREFIX)
     if lc is None:
         return None
     cat = catalog() if cat is None else cat

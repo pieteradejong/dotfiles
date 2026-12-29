@@ -1,35 +1,36 @@
 #!/usr/bin/env python3
-"""audit-dashboard.py — one local HTML page over the weekly maintenance output.
+"""dashboard.py — the Audit tab of the control room (D125): the weekly maintenance output as a page.
 
-Reads what the weekly jobs already write and renders a self-contained dashboard:
-audit trend, findings breakdown (repo x check), disk cleanup, and an action list.
-No network: charts are inline SVG, the page loads nothing from outside.
+Reads what the weekly jobs already write and draws: audit trend, findings breakdown (repo x
+check), disk cleanup, and an action list. No network: charts are inline SVG. The control room
+(scripts/app/control-room.py) draws it at /dashboard from the files on each request; nothing is
+written, so there is no dashboard.html to go stale or to land in a git repo.
 
   security-audit-YYYY-MM-DD.md   scripts/security-audit.sh   trend, top-level FAILs
   findings-YYYY-MM-DD.tsv        scripts/dev-audit.sh        breakdown, per-check trend
   ~/.weekly-disk-cleanup.log     bin/weekly-disk-cleanup.sh  space reclaimed and Self-check per run
 
-Usage: audit-dashboard.py [--reports DIR] [--cleanup-log FILE] [--out FILE]
+Usage: dashboard.py --stdout [--reports DIR] [--cleanup-log FILE]     print the page (tests, a look)
   --reports      directory holding the reports (default: $DEV_ROOT/audit-reports)
   --cleanup-log  disk cleanup log (default: ~/.weekly-disk-cleanup.log)
-  --out          output file (default: <reports>/dashboard.html), written mode 600
 
-Exit: 0 written, 2 usage error, 3 refused (output would land inside a git repo).
-The page holds the same detail as the reports, so it never goes inside a git repo
-and is never published (docs/policy/ai-and-external-services.md).
+Exit: 0 printed, 2 usage error or no reports directory.
+The page holds the same detail as the reports, so it is never published
+(docs/policy/ai-and-external-services.md). Also the home of the SVG charts (line_chart,
+sparkline, stacked_bars) and of the base stylesheet the Maintenance and notes pages build on.
 """
 
 import argparse
-import html
 import json
 import os
 import re
-import subprocess
 import sys
-import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
+
+import kit
+from kit import esc, soft
 
 DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 FULL_FINDINGS_RE = re.compile(r"findings-\d{4}-\d{2}-\d{2}\.tsv")
@@ -156,10 +157,6 @@ def parse_cleanup_log(path):
 
 
 # --- rendering helpers ----------------------------------------------------------------------------
-
-def esc(s):
-    return html.escape(str(s), quote=True)
-
 
 def human(n):
     for unit in ("B", "K", "M", "G", "T"):
@@ -436,7 +433,7 @@ def actions_section(actions):
                      f'<span class="cnt">{len(items)}</span></summary><p class="hint">{esc(hint)}</p><ul>')
         for key, label, detail in sorted(items, key=lambda i: i[1].lower()):
             parts.append(f'<li><label><input type="checkbox" data-key="{esc(key)}"> '
-                         f'<b>{esc(label)}</b> <span class="dt">{esc(detail)}</span></label></li>')
+                         f'<b>{soft(esc(label))}</b> <span class="dt">{soft(esc(detail))}</span></label></li>')
         parts.append("</ul></details>")
     parts.append("</section>")
     return "".join(parts)
@@ -496,6 +493,11 @@ table.plain th{text-align:left;font-weight:500}table.plain td{text-align:right}
 .dt{color:var(--mut)}li.done{opacity:.45;text-decoration:line-through}body.hide-done li.done{display:none}
 .toggle{float:right;font-size:12px;color:var(--mut)}
 @media (max-width:600px){.bar{grid-template-columns:100px 1fr 56px}}
+#repo-filter{font-size:16px;min-height:44px}
+.group li label{display:block;position:relative;min-height:44px;padding:10px 0 10px 34px;overflow-wrap:break-word;cursor:pointer}
+.group li input{position:absolute;left:0;top:10px;width:24px;height:24px;margin:0}
+.toggle input{width:24px;height:24px;margin:0}
+.toggle{float:none;display:flex;align-items:center;gap:8px;min-height:44px;justify-content:flex-end}
 """
 
 JS = """
@@ -538,15 +540,28 @@ JS = """
 """
 
 
-def render(reports, findings, cleanup, generated):
+def load(reports_dir, cleanup_log):
+    """(reports, findings, cleanup) read from the audit reports folder and the cleanup log."""
+    reports = [parse_report(f) for f in sorted(reports_dir.glob("security-audit-*.md"), key=file_date)]
+    # Full runs only: a partial run (`--only C`) writes findings-DATE-C.tsv, and counting it
+    # would show one category as that day's whole audit (D98).
+    full = [f for f in reports_dir.glob("findings-*.tsv") if FULL_FINDINGS_RE.fullmatch(f.name)]
+    findings = [(file_date(f), parse_findings(f)) for f in sorted(full, key=file_date)]
+    return reports, findings, parse_cleanup_log(cleanup_log)
+
+
+def page(reports_dir, cleanup_log, generated=None):
+    """The Audit tab of the control room (D125), drawn from the files on each request."""
+    reports, findings, cleanup = load(reports_dir, cleanup_log)
+    generated = generated or datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
     actions = build_actions(reports, findings)
     n_actions = sum(len(items) for _, _, items in actions)
     body = [
         "<header><h1>Weekly maintenance</h1>",
-        (f'<div class="mut">Generated {esc(generated)} by <code>dotfiles/scripts/audit-dashboard.py</code> · '
+        (f'<div class="mut">As of {esc(generated)} · '
          f"{len(reports)} audit reports · {len(findings)} dotaudit runs · {len(cleanup)} cleanup runs · "
          "local only, do not publish</div></header>"),
-        ('<nav><div><a href="#trend">Trend</a><a href="#breakdown">Breakdown</a>'
+        ('<nav class="sub"><div><a href="#trend">Trend</a><a href="#breakdown">Breakdown</a>'
          '<a href="#disk">Disk</a><a href="#actions">Actions</a></div></nav><main>'),
         tiles(reports, findings, cleanup, n_actions),
         trend_section(reports, findings),
@@ -555,32 +570,17 @@ def render(reports, findings, cleanup, generated):
         actions_section(actions),
         "</main>",
     ]
-    return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-            "<meta name=\"referrer\" content=\"no-referrer\">"
-            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
-            "style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:\">"
-            f"<title>Weekly maintenance</title><style>{CSS}</style></head><body>"
-            + "".join(body) + f"<script>{JS}</script></body></html>\n")
+    return kit.shell("Weekly maintenance", "audit", "".join(body), CSS, JS)
 
 
 # --- main -----------------------------------------------------------------------------------------
 
-def inside_git_repo(directory):
-    try:
-        r = subprocess.run(["git", "--no-optional-locks", "-C", str(directory), "rev-parse", "--git-dir"],
-                           capture_output=True, check=False)
-    except FileNotFoundError:
-        return False
-    return r.returncode == 0
-
-
 def main(argv):
     dev_root = Path(os.environ.get("DEV_ROOT") or Path.home() / "dev")
-    p = argparse.ArgumentParser(add_help=True, description="Render the weekly maintenance dashboard.")
+    p = argparse.ArgumentParser(add_help=True, description="Print the control room's Audit page; write nothing.")
     p.add_argument("--reports", type=Path, default=dev_root / "audit-reports")
     p.add_argument("--cleanup-log", type=Path, default=Path.home() / ".weekly-disk-cleanup.log")
-    p.add_argument("--out", type=Path)
+    p.add_argument("--stdout", action="store_true", required=True, help="print the HTML")
     try:
         args = p.parse_args(argv)
     except SystemExit as e:
@@ -588,29 +588,7 @@ def main(argv):
     if not args.reports.is_dir():
         print(f"no reports directory: {args.reports}", file=sys.stderr)
         return 2
-    out = args.out or args.reports / "dashboard.html"
-    if inside_git_repo(out.parent):
-        print(f"refusing to write the dashboard into a git repo: {out.parent}", file=sys.stderr)
-        return 3
-
-    reports = [parse_report(f) for f in sorted(args.reports.glob("security-audit-*.md"), key=file_date)]
-    # Full runs only: a partial run (`--only C`) writes findings-DATE-C.tsv, and counting it
-    # would show one category as that day's whole audit (D98).
-    full = [f for f in args.reports.glob("findings-*.tsv") if FULL_FINDINGS_RE.fullmatch(f.name)]
-    findings = [(file_date(f), parse_findings(f)) for f in sorted(full, key=file_date)]
-    cleanup = parse_cleanup_log(args.cleanup_log)
-    page = render(reports, findings, cleanup, datetime.now().astimezone().strftime("%Y-%m-%d %H:%M"))
-
-    fd, tmp = tempfile.mkstemp(dir=out.parent, prefix=".dashboard.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(page)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, out)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-    print(f"Dashboard: {out}")
+    print(page(args.reports, args.cleanup_log), end="")
     return 0
 
 

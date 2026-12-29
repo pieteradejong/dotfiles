@@ -4,6 +4,30 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-29 — One visual surface: the control room draws every page (D125)
+
+**Asked:** say what is in `scripts/`, with two goals: simplify and visualize. Then: one decision to make. Pieter chose the
+control room as the only visual surface, with the reporting scripts as one importable set of modules.
+
+**Done:** eight files moved into `scripts/app/` under importable names; a new `kit.py` holds the page shell, the nav, the
+server guards and the token file. The 11 loads by file path are gone and imports run one way. The Audit and Flows tabs are
+drawn on request; the audit and the daily report no longer write `dashboard.html` or `flows.html`. `bin/flows` is archived.
+The Scripts graph reads imports as edges. The Audit page got phone-sized controls and wrapping, found by the mobile audit.
+
+**Checked:** 19 `./test.sh` suites, each exit 0; every tab 200 on a throwaway server; mobile audit `0 FAIL · 0 WARN`:
+
+| Device | Pages | FAIL | WARN |
+|---|---|---|---|
+| iphone-se, iphone-se-landscape, iphone-17-pro, pixel-7, ipad-mini, pixel-7-throttled | `/`, `/agents`, `/launchd`, `/models`, `/maintenance`, `/dashboard`, `/flows` | 0 | 0 |
+
+**Not verified:** the whole `./test.sh` in one run, and CI (monthly or by hand, D121).
+
+**Open (TODO.md):** the two stale pages in `~/dev/audit-reports/` wait for Pieter; the three stylesheets are still three;
+three more proposals from the survey are listed as proposed, not agreed.
+
+**Records:** D125 · CHANGELOG `[Unreleased]` (5 Changed, 1 Removed) · TODO (3 lines) · `scripts/README.md`,
+`docs/maintenance.md`, `docs/backups-dag.md`, `docs/warnings-runbook.md`, `bin/README.md`, `archive/README.md`.
+
 ## 2026-12-26 — Command center, step one: one rule for a job's state (D123)
 
 **Asked:** centralize the monitoring of AI agents, launchd and other jobs, and system performance; plan first. Then: yes to
