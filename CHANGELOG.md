@@ -32,6 +32,7 @@ History before this file: `git log`.
 - `scripts/template-versions.py` reads manifests in a template's `backend/` and `frontend/` subfolders as well as its root (local-app's layout): the check shows them as `backend/requirements.txt` and so on, and `--apply` runs `npm install` in the right folder and snapshots and restores the subfolder manifests. The root `.nvmrc` still bounds `@types/node` found in a subfolder. 2 new cases in `scripts/test-template-versions.py`.
 
 ### Added
+- Control room, Launchd tab (D126): a timeline above the table, one row per agent. Seven squares for the last 7 daily reports (ok, failed, known, not due, no report), a strip with the runs due in the next 24 hours, and the next run in words (`tomorrow 03:00`, `always on`, `every 10 min`). A job failing several reports in a row is marked `failing N days` and sorted to the top.
 - `control-room open [TAB]` (D123): opens the always-on control room in the browser, at Home or at one tab (`agents`, `launchd`, `models`, `maintenance`, `memory`, `live`, `dashboard`, `flows`), and prints no token.
 - `scripts/app/status.py --json` and `--lines` (D123): every launchd job of ours with its state, reason and next step; `--lines` lists only the failed and known ones.
 - `claude/CLAUDE.md` (copied to `~/.claude/CLAUDE.md`) § Commercial app design: every commercial web, mobile or tablet app design carries a specific goal, visual and functional, to minimize friction from browsing to purchase or connection (D122).

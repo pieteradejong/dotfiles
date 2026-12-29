@@ -18,6 +18,7 @@ import http.client
 import importlib.util
 import json
 import os
+import plistlib
 import re
 import socket
 import socketserver
@@ -28,6 +29,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -648,6 +650,11 @@ class ServerTest(ServerBase):
             self.assertIn(text, body)
         self.assertNotIn("retired", body)                       # Installed: no is not expected on disk
         self.assertNotIn(EVIL, body)
+        # the timeline (D126): the fixture's one report is dated today, so the newest square is the failure
+        self.assertIn("Last 7 days and next 24 hours", body)
+        self.assertIn('<div class="tl-name">broken<span class="streak">failing 1 day</span></div>', body)
+        self.assertIn('title="2026-11-22: failed — gdrive FAIL, dev OK">✗</i>', body)
+        self.assertEqual(body.count('<nav'), 1)
 
     def test_print_url_per_tab(self):
         tf = self.t / "cfg" / "token"
@@ -656,6 +663,86 @@ class ServerTest(ServerBase):
         r = self.run_app("--port", "8750", "--token-file", str(tf), "--print-url", "https://evil.example/")
         self.assertEqual(r.returncode, 2)
         self.assertEqual(r.stdout, "")
+
+
+class TimelineTest(unittest.TestCase):
+    """timeline.py's pure parts: the schedule read from a plist, the runs ahead, the history and the streak."""
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(HERE))
+        import timeline  # after the path line above
+        cls.t = timeline
+
+    def test_schedule_kinds(self):
+        s = self.t.schedule
+        self.assertEqual(s({"KeepAlive": True, "StartInterval": 60})["kind"], "always")
+        self.assertEqual(s({"KeepAlive": {"SuccessfulExit": False}})["kind"], "always")
+        self.assertEqual(s({"StartCalendarInterval": {"Hour": 3, "Minute": 0}}), {"kind": "calendar", "at": [{"Hour": 3, "Minute": 0}]})
+        self.assertEqual(len(s({"StartCalendarInterval": [{"Hour": 3}, {"Hour": 12}, "junk"]})["at"]), 2)
+        self.assertEqual(s({"StartInterval": 600}), {"kind": "interval", "seconds": 600})
+        self.assertEqual(s({"WatchPaths": ["/x"]})["kind"], "watch")
+        self.assertEqual(s({"RunAtLoad": True})["kind"], "login")
+        self.assertEqual(s({})["kind"], "unknown")
+        self.assertEqual(s({"StartCalendarInterval": {"Hour": "3"}})["kind"], "unknown")   # not a number: no schedule
+
+    def test_runs_ahead(self):
+        T = self.t
+        now = datetime(2026, 12, 29, 13, 0)                     # a Tuesday
+        day = timedelta(hours=24)
+        three = T.schedule({"StartCalendarInterval": [{"Hour": 3, "Minute": 30}, {"Hour": 12, "Minute": 30}, {"Hour": 18, "Minute": 30}]})
+        self.assertEqual([f"{x:%d %H:%M}" for x in T.runs_between(three, now, now + day)], ["29 18:30", "30 03:30", "30 12:30"])
+        sunday = T.schedule({"StartCalendarInterval": {"Weekday": 0, "Hour": 10, "Minute": 0}})
+        self.assertEqual(list(T.runs_between(sunday, now, now + day)), [])
+        self.assertEqual(T.next_run(sunday, now), datetime(2027, 1, 3, 10, 0))
+        self.assertEqual(T.next_run(T.schedule({"StartCalendarInterval": {"Weekday": 7, "Hour": 10, "Minute": 0}}), now),
+                         datetime(2027, 1, 3, 10, 0))             # 7 is Sunday too
+        first = T.schedule({"StartCalendarInterval": {"Day": 1, "Hour": 12, "Minute": 0}})
+        self.assertEqual(T.next_run(first, now), datetime(2027, 1, 1, 12, 0))
+        hourly = T.schedule({"StartCalendarInterval": {"Minute": 15}})   # no Hour: every hour
+        self.assertEqual(len(list(T.runs_between(hourly, now, now + day))), 24)
+        at_now = T.schedule({"StartCalendarInterval": {"Hour": 13, "Minute": 0}})
+        self.assertEqual(T.next_run(at_now, now), datetime(2026, 12, 30, 13, 0))   # a run at this minute is not "next"
+        self.assertIsNone(T.next_run({"kind": "interval", "seconds": 600}, now))
+
+    def test_history_and_streak(self):
+        T = self.t
+        def day(date, status):
+            return {"date": date, "jobs": [{"label": "a", "status": status, "result": "r"}]}
+        days = [day("2026-12-20", "failed"), day("2026-12-25", "ok"), day("2026-12-26", "failed"),
+                {"date": "2026-12-27", "jobs": []}, day("2026-12-29", "missing"), "junk", {"date": 5}]
+        h = T.history(days, "a", date(2026, 12, 29))
+        self.assertEqual([x["date"] for x in h], [f"2026-12-{d}" for d in range(23, 30)])
+        self.assertEqual([x["status"] for x in h], [None, None, "ok", "failed", None, None, "missing"])
+        self.assertEqual(T.streak(h), 2)                         # days with no report are skipped, not counted
+        self.assertEqual(T.streak(T.history(days, "other", date(2026, 12, 29))), 0)
+        self.assertEqual(T.streak([{"status": "failed"}, {"status": "known"}]), 0)
+
+    def test_rows_order_words_and_escaping(self):
+        T = self.t
+        now = datetime(2026, 12, 29, 13, 0)
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "com.x.cal.plist").write_bytes(plistlib.dumps({"StartCalendarInterval": {"Hour": 3, "Minute": 0}}))
+            (d / "com.x.on.plist").write_bytes(plistlib.dumps({"KeepAlive": True}))
+            (d / "com.x.iv.plist").write_bytes(plistlib.dumps({"StartInterval": 600}))
+            (d / "com.x.bad.plist").write_text("<plist/>")
+            src = [{"label": f"com.x.{n}", "name": n, "status": st} for n, st in
+                   (("on", "running"), ("iv", "scheduled"), ("bad", "scheduled"), ("gone", "not loaded"), ("cal", "failed"))]
+            src.append({"label": "com.x.evil", "name": EVIL, "status": "scheduled"})
+            days = [{"date": "2026-12-29", "jobs": [{"label": "com.x.cal", "status": "failed", "result": EVIL}]}]
+            rows = T.rows(src, days, d, now)
+        self.assertEqual([r["name"] for r in rows][:2], ["cal", "on"])   # the failing streak first, then the given order
+        words = {r["name"]: T.when(r, now) for r in rows}
+        self.assertEqual(words["cal"], "tomorrow 03:00")
+        self.assertEqual(words["on"], "always on")
+        self.assertEqual(words["iv"], "every 10 min")
+        self.assertEqual((words["bad"], words["gone"]), ("no schedule found", "no schedule found"))
+        html_text = T.render(rows, now)
+        self.assertNotIn(EVIL, html_text)
+        self.assertIn('aria-label="1 run in the next 24 hours: 03:00"', html_text)
+        self.assertIn('class="on"', html_text)
+        self.assertIn('class="band"', html_text)
+        self.assertEqual(T.render([], now), "")
 
 
 class ModelsTest(ServerBase):

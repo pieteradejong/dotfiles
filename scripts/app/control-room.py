@@ -6,8 +6,10 @@ bookmark. notes-app stays its own app. Tabs, each with the same nav:
 
   /              Home: four tiles (agents, launchd, models, maintenance) and one "needs you" list
   /agents        every agent running now and what it is for (scripts/app/agents.py), refreshed every 5 s
-  /launchd       our launch agents in one table (state, schedule, last run and result, register
-                 flags), then every flagged plist, then the rest on request
+  /launchd       a timeline per agent (the last 7 days from the daily reports, the runs due in the
+                 next 24 hours from its plist; timeline.py, D126), then our launch agents in one
+                 table (state, schedule, last run and result, register flags), then every flagged
+                 plist, then the rest on request
   /models        local models: what is in memory now, what Ollama has installed against the lineup,
                  the Hugging Face cache, disk free (scripts/app/models.py, D101), refreshed every 10 s
   /maintenance, /memory, /day/YYYY-MM-DD[.md], /live
@@ -46,6 +48,7 @@ import agents as A  # the agent collectors and the Agents tab
 import daily as DR
 import kit
 import models as M  # the local models (Models tab)
+import timeline as TL  # the Launchd tab's timeline (D126)
 import web as MA  # the pages drawn from files: Maintenance, Audit, Flows
 
 E = html.escape
@@ -164,7 +167,7 @@ def summary(agents, inv, day, aud, models=None):
 
 # --- pages ------------------------------------------------------------------------------------
 
-CSS = A.CSS + """
+CSS = A.CSS + TL.CSS + """
 .tiles3{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:12px 0}
 a.tile{display:block;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;color:var(--ink);text-decoration:none}
 a.tile:hover{border-color:var(--ink)}
@@ -303,7 +306,7 @@ def models_page(d):
     return shell("Models", "models", body, refresh=10)
 
 
-def launchd_page(rows, inv):
+def launchd_page(rows, inv, timeline=""):
     def tr(r):
         det = "; ".join(r["detail"])
         flags = "".join(f'<span class="flag">⚠ {E(f)}</span>' for f in r["flags"])
@@ -325,6 +328,7 @@ def launchd_page(rows, inv):
     phead = "<tr><th>Label</th><th>State</th><th>Last exit</th><th>Program</th><th>Flags · where</th></tr>"
     body = (f'<h1>Launchd</h1><p class="muted">{len(rows)} of our agents · {len(inv)} plists on this Mac, '
             f'{len(flagged)} flagged · register: private/registers/launchd.md (D69)</p>'
+            f'{timeline}<h2 class="sec">Now, per agent</h2>'
             f'<div class="tbl"><table class="ld">{head}{"".join(tr(r) for r in rows)}</table></div>'
             f'<h2 class="sec">Flagged plists ({len(flagged)})</h2>'
             + (f'<div class="tbl"><table class="ld">{phead}{plist_rows(flagged)}</table></div>' if flagged
@@ -359,7 +363,10 @@ class ControlRoom(MA.Pages):
             return self.send(200, json.dumps(M.collect(A.now())), "application/json")
         if path == "/launchd":
             inv = inventory()
-            return self.send(200, launchd_page(launchd_rows(A.collect(), inv, latest_day(cfg["reports"])), inv))
+            rows = launchd_rows(A.collect(), inv, latest_day(cfg["reports"]))
+            now = A.now().replace(tzinfo=None)
+            tl = TL.render(TL.rows(rows, MA.days(cfg["reports"]), DR.AGENTS_DIR, now), now)
+            return self.send(200, launchd_page(rows, inv, tl))
         return super().route(path, query)
 
 

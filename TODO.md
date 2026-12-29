@@ -294,6 +294,8 @@ Planned additions, each with its reference doc. Nothing here is built yet. Sourc
 
 ## Tooling
 
+- [ ] 2026-12-29, D126: `daily.stdout_path()` reads a plist with Python's parser, which refuses three of our plists that launchd accepts (a comment holding `--`: controlroom, notesapp, notesarchive), so the daily report finds no log path for them. `timeline.load_plist()` has the `plutil` fallback; use it there too.
+- [ ] 2026-12-29, D126: the Launchd timeline's past is one square per day because only 2 of 17 jobs write a time per run. If hour-level history is wanted, have each wrapper append `time exit` to one run log.
 - [ ] D125, 2026-12-29: the control room still has three stylesheets with three sets of colour names: `app/dashboard.py` (Audit, Maintenance, notes), `app/agents.py` (Home, Agents, Launchd, Models) and `app/flows.py` (Flows). The page shell and the nav are shared; the colours and the chip, card and table styles are not. Merging them changes how pages look, so it is its own session, with the `mobile-vetting` audit and a look at every tab.
 - [ ] 2026-12-29, from the survey of `scripts/` that led to D125; proposed, not agreed: (1) one `scripts/lib/` bash file for the colour variables and `pass`/`fail`/`header`, which 16 to 18 scripts each define for themselves; (2) build the tool table of `scripts/README.md` from the script headers, which are already the documentation; (3) split `scripts/test-bin.sh` (2,100 lines) and `scripts/test-security-tools.sh` (1,000 lines) by the tool they test.
 - [ ] 2026-11-25 (D94): work through the `unused-deps` WARNs one repo at a time with the

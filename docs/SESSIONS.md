@@ -4,6 +4,19 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-29 — Launchd tab: a timeline of the last 7 days and the next 24 hours (D126)
+
+**Asked:** "I only need one local system dashboard", then: keep the tabs, and suggest a useful way to visualize launchd.
+A one-page plan was drafted and dropped; the timeline was built.
+
+**Done:** `scripts/app/timeline.py` and its section on the Launchd tab; 4 new tests.
+
+**Checked:** 44 tests OK; 7 suites exit 0; mobile audit on `/launchd`, six device profiles: `0 FAIL · 0 WARN`, exit 0.
+
+**Not verified:** the whole `./test.sh` in one run.
+
+**Open (TODO.md):** the daily report's plist reader lacks the `plutil` fallback; hour-level history needs a run log.
+
 ## 2026-12-29 — One visual surface: the control room draws every page (D125)
 
 **Asked:** say what is in `scripts/`, with two goals: simplify and visualize. Then: one decision to make. Pieter chose the

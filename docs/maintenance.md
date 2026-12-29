@@ -429,7 +429,9 @@ app for agents, launchd, local models and maintenance. It is always on as launch
   loaded, and plists flagged; local models in memory, installed and lineup gaps; the latest daily report's to-act-on count and the newest audit), and
   one *Needs you* list from all three. `/api/summary` gives the same as JSON;
 - **Agents**: below;
-- **Launchd**: our agents, one row each with the live state, purpose, schedule from the register, and
+- **Launchd**: first a timeline per agent ([`scripts/app/timeline.py`](../scripts/app/timeline.py), D126): a square
+  per day for the last 7 daily reports, the runs due in the next 24 hours read from the agent's plist, and the
+  next run in words; the longest failing streak is on top. Then our agents, one row each with the live state, purpose, schedule from the register, and
   the latest daily report's last run and result, flagged when the register and the disk disagree.
   The state and the next step come from the one rule below (D123).
   Then every flagged plist (new, own but not in the register, program missing, disabled; D78), then

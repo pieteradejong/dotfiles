@@ -5155,3 +5155,37 @@ from before today are left in `~/dev/audit-reports/`, stale, until Pieter says t
 still three: the shell and nav are shared, the colours and component styles are not (`TODO.md`).
 
 **Verified:** 2026-12-29. `./test.sh` suite by suite, each exit 0: `ruff`, `coverage`, `shellcheck`, `app`, `control-room`, `flows`, `views`, `dags`, `memwatch`, `notes`, `tools`, `docs`, `entry`, `bin`, `daily`, `logs`, `seen`, `maint`, `gate` (19 of 19). A control room started on a free port answered 200 with one nav on `/`, `/agents`, `/launchd`, `/models`, `/maintenance`, `/live`, `/memory`, `/dashboard` and `/flows`, 403 without the token, and the tests show no file is written and a stale `dashboard.html` or `flows.html` is not served. `grep -c spec_from_file_location scripts/app/*.py` gives 0 outside the test. Mobile audit over the seven tabs on five devices and a throttled load: `0 FAIL · 0 WARN`, exit 0, after fixing a safe-area gap the shared shell introduced and four older phone faults of the Audit page. The whole `./test.sh` in one run (1613 s, started before the last edits): 37 suites passed; `scan` and `shellcheck` failed on the unfinished tree (no changelog line yet; one `ls` in a new test) and both exit 0 on the committed tree. After commit `1168faa`: the always-on control room, restarted with `launchctl kickstart -k`, answered 200 on `/`, `/dashboard`, `/flows` and `/maintenance` on port 8750, and the `ci` run on the push was green. NOT YET: the monthly `tests` workflow on GitHub (D121).
+
+## D126 — The Launchd tab draws a timeline: 7 days back from the daily reports, 24 hours ahead from the plists · 2026-12-29
+
+**Problem.** The Launchd tab was a table of text: each job's state now, its schedule as a sentence, its last result. It
+did not show how long a job had been failing, when each job runs next, or which jobs run close together. Pieter asked
+for a useful way to visualize launchd, after saying the seven tabs stay because they are different things (so the
+one-page plan drafted after D125 was dropped).
+
+**Decision.** A timeline above the table, one row per agent (`scripts/app/timeline.py`).
+- Past: one square per day for the last 7 days, from the daily reports, with a symbol as well as a colour.
+- Ahead: a 24-hour strip with a mark per run due, worked out from the job's own plist; an always-on job is a bar, a job
+  on a short interval is a band. Beside it the next run in words.
+- A job whose newest reports all say failed or missing is marked `failing N days`, and the longest streak is on top.
+- The table, the flagged plists and the rest stay below, unchanged. No tab was added or removed.
+
+**Rejected.**
+- *Hour-level history, as first sketched.* Only 2 of the 17 jobs write a time per run, so the data is not there. Adding a
+  run log to every wrapper is a change to 15 jobs for a finer grain nobody has asked for yet (`TODO.md`).
+- *Reuse the Maintenance tab's 30-day grid.* It has the past but no schedule, no streak and no order, and it mixes in the
+  day pages. The last 7 days are now drawn in two places; the grid stays the long view.
+- *Schedules from the register's "trigger" sentence.* The plist is what launchd runs; the sentence is prose and has
+  already drifted once.
+- *A chart library or script.* The strip is 20 lines of inline SVG and the page keeps its no-script-source policy.
+
+**Cost.** One square per day is coarse: a job that ran three times shows one result. A failing weekly job shows red
+every day until its next run, because the daily report repeats its last result. Three of our plists are refused by
+Python's parser and are read through `plutil`, one process each per page load (about 0.09 s for the whole tab here).
+
+**Verified:** 2026-12-29. `python3 scripts/app/test-control-room.py`: 44 tests OK (4 new for the schedule kinds, the
+runs ahead, the history and streak, and the order, words and escaping; the Launchd tab test pins the section).
+`./test.sh` suites `ruff`, `coverage`, `control-room`, `app`, `views`, `flows`, `docs`: each exit 0. A control room on a
+spare port drew all 17 agents from the real plists and 7 real reports (HTTP 200 in 0.09 s). Mobile audit on `/launchd`,
+five devices and a throttled load: `0 FAIL · 0 WARN`, exit 0, after widening the name column (one name split mid-word in
+landscape). NOT YET: the whole `./test.sh` in one run.
