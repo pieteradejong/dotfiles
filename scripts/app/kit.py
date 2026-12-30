@@ -48,7 +48,7 @@ def soft(escaped):
 TABS = (("home", "/", "🏠 Home"), ("agents", "/agents", "🤖 Agents"), ("launchd", "/launchd", "🕒 Launchd"),
         ("models", "/models", "🧠 Models"),
         ("maintenance", "/maintenance", "🧰 Maintenance"), ("audit", "/dashboard", "📊 Audit"),
-        ("flows", "/flows", "🔀 Flows"))
+        ("flows", "/flows", "🔀 Flows"), ("templates", "/templates", "🧩 Templates"))
 NAV_CSS = """
 nav.hub{position:static;display:flex;gap:4px;overflow-x:auto;-webkit-overflow-scrolling:touch;padding:4px 10px;
  background:#1c1c1a;border:0;margin:0;scrollbar-width:none}

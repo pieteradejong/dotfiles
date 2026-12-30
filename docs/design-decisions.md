@@ -5278,3 +5278,32 @@ a `launchctl` stub that reported a `sleep` as the docs backup job (no backup was
 and the page showed `Running now: docs backup (7 routes) · 53 s` with the 7 lines dashed (screenshot looked at). Mobile
 audit on `/flows`, five devices and a throttled load: `0 FAIL · 0 WARN`, exit 0. NOT YET: seen with a real job running
 (the next is the 03:00 docs backup), and the whole `./test.sh` in one run.
+
+## D130 — A Templates tab draws the existing version report; it checks nothing itself · 2026-12-30
+
+**Problem.** Pieter asked for a tab with the status of the software templates: when each was last updated and whether a
+newer stable version exists for any component. The check existed (`template-versions.py`, run by the Sunday audit), but
+its result was a markdown table in the audit reports folder that nothing showed.
+
+**Decision.** `scripts/app/templates.py` reads the newest `template-versions-DATE.tsv` and draws one row per template:
+last change, a verdict ("6 updates (1 major)"), the share of pins that are current, and counts per step; a tap opens the
+components that are behind or held, with the pinned and the latest stable version and the reason for a hold. The tab
+says how old the report is and marks one older than 8 days. Home gets a tile.
+- Last change is the template's last commit. All ten templates are their own git repos now; the newest file date is
+  kept as a fallback for a folder that is not, and is labelled as such.
+- The control room runs no check and bumps nothing; the page names the two commands.
+
+**Rejected.**
+- *Ask the registries when the tab opens.* About 215 lookups per page, network in a page that has none, and a second
+  copy of the hold and Expo rules that `template-versions.py` already owns.
+- *A section on the Maintenance tab.* Pieter asked for a tab, and the tabs are kept as separate things (D126).
+- *One stacked bar of the five classes.* Five colours for a count that is mostly "current"; one bar for the current
+  share plus labelled counts reads faster and does not rely on colour.
+
+**Cost.** The tab is as fresh as the last check. The nav has eight tabs and scrolls sideways on a phone.
+
+**Verified:** 2026-12-30. `python3 scripts/app/test-control-room.py`: 52 tests OK (3 new: the tab, API and Home tile from
+an invented report and invented folders, with bad rows dropped and nothing written; the commit date through a git stub;
+stale and missing reports). `python3 scripts/test-maintenance-app.py`: 20 OK. On the real report of 2026-12-27 the tab
+showed 10 templates, 215 pins, 166 current, 36 behind (3 major), 13 held. Mobile audit on `/templates`, five devices
+and a throttled load: `0 FAIL · 0 WARN`, exit 0; phone and tablet screenshots looked at. NOT YET: the whole `./test.sh`.

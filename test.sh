@@ -303,6 +303,7 @@ scripts/app/flows_views.py
 scripts/app/flows_dags.py
 scripts/app/agents.py
 scripts/app/models.py
+scripts/app/templates.py
 scripts/app/timeline.py
 scripts/app/usage.py
 scripts/app/memwatch.py

@@ -247,6 +247,28 @@ class Base(unittest.TestCase):
             + usage_line("r3", "2026-11-22T15:00:00.000Z", (9, 9, 9, 9), model="<synthetic>")
             + '{"type":"user","message":{"content":"PRIVATE-CONVERSATION-TEXT \\"usage\\""}}\nnot json "usage"\n')
         (proj / "s-101" / "subagents" / "agent-1.jsonl").write_text(usage_line("r9", "2026-11-22T16:00:00.000Z", (0, 500, 0, 0)))
+        tr = self.treports = self.inputs / "audit-reports"
+        tr.mkdir()
+        head = "template\tkind\tname\tpinned\ttarget\tclass\tnote\tfile\tsection\n"
+        (tr / "template-versions-2026-11-01.tsv").write_text(head + "old-one\tnpm\tgone\t1.0.0\t9.0.0\tmajor\t\tpackage.json\t\n")
+        (tr / "template-versions-2026-11-20.tsv").write_text(
+            head + "web/min\tnpm\treact\t19.0.0\t19.0.0\tcurrent\t\tpackage.json\tdependencies\n"
+            "web/min\tnpm\tvite\t7.0.0\t8.1.0\tmajor\t\tpackage.json\tdevDependencies\n"
+            "web/min\tnpm\ttypescript\t6.0.3\t6.0.3\theld\thold <6.1.0: peer range\tpackage.json\tdevDependencies\n"
+            f"web/min\tpypi\t{EVIL}\t1.0.0\t1.0.1\tpatch\t{EVIL}\trequirements.txt\t\n"
+            "api\tpypi\tfastapi\t0.130.0\t0.130.0\tcurrent\t\trequirements.txt\t\n"
+            "../../etc\tnpm\tx\t1\t2\tmajor\t\tpackage.json\t\n"          # not a template folder name: dropped
+            "api\tnpm\ty\t1\t2\tnonsense\t\tpackage.json\t\n")           # not a known class: dropped
+        (tr / "template-versions-notadate.tsv").write_text(head)
+        troot = self.troot = self.inputs / "templates"
+        (troot / "web" / "min" / "node_modules" / "x").mkdir(parents=True)
+        (troot / "api").mkdir()
+        (troot / "CLAUDE.md").write_text(f"| Stack | Dir | Variants | Description |\n|---|---|---|---|\n"
+                                         f"| Web | `templates/web/` | min | A `web` thing {EVIL} |\n| Api | `templates/api/` | single | An API |\n")
+        for f, day in ((troot / "web/min/package.json", 10), (troot / "web/min/node_modules/x/new.js", 22), (troot / "api/requirements.txt", 21)):
+            f.write_text("x")
+            ts = datetime(2026, 11, day, 9, 0).timestamp()
+            os.utime(f, (ts, ts))
         (self.inputs / "launchd.md").write_text(REGISTER)
         (self.inputs / "flows.json").write_text(json.dumps(CATALOG))
         (self.inputs / "system").mkdir()
@@ -271,6 +293,7 @@ class Base(unittest.TestCase):
         self.stub("ps", f"#!/bin/sh\ncat <<'EOF'\n{PS_OUT}EOF\n")
         self.stub("launchctl", f"#!/bin/sh\nprintf '{LAUNCHCTL_OUT}'\n")
         self.env = dict(os.environ, HOME=h, TZ="America/New_York", NOW="2026-11-22T12:00:00",
+                        TEMPLATE_REPORTS=str(tr), TEMPLATES_ROOT=str(troot),
                         CLAUDE_PROJECTS=str(self.inputs / "projects"), CLAUDE_SESSIONS_DIR=str(s), PS=str(t / "bin/ps"), LAUNCHCTL=str(t / "bin/launchctl"),
                         LAUNCH_AGENTS_DIR=str(ag), LAUNCHD_REGISTER=str(self.inputs / "launchd.md"),
                         FLOWS_CATALOG=str(self.inputs / "flows.json"), DEV_ROOT=str(self.home / "dev"),
@@ -612,7 +635,7 @@ class ServerTest(ServerBase):
 
 
     def test_every_tab_needs_the_token_and_has_the_nav(self):
-        for path in ("/", "/agents", "/launchd", "/models", "/maintenance", "/memory", "/live", "/dashboard", "/flows",
+        for path in ("/", "/agents", "/launchd", "/models", "/maintenance", "/memory", "/live", "/dashboard", "/flows", "/templates",
                      "/day/2026-11-22", "/day/2026-11-22.md", "/api/summary", "/api/agents", "/api/models", "/api/days"):
             self.assertEqual(self.get(path, token=False)[0].status, 403, path)
             self.assertEqual(self.get(path, host="evil.example:80")[0].status, 403, path)
@@ -725,6 +748,65 @@ class UsageTest(ServerBase):
         self.assertEqual(r.status, 200)
         self.assertIn("No session transcript changed in the last 7 days.", page)
         self.assertNotIn('class="use-jump"', page)
+
+
+class TemplatesTest(ServerBase):
+    """The Templates tab (D130): the newest version report and each template's last change; nothing is run."""
+
+    def test_tab_api_and_home_tile(self):
+        r, body = self.get("/api/templates")
+        self.assertEqual(r.status, 200)
+        d = json.loads(body)
+        self.assertEqual(d["report"], {"date": "2026-11-20", "age_days": 2, "stale": False, "file": "template-versions-2026-11-20.tsv"})
+        self.assertEqual([t["name"] for t in d["templates"]], ["web/min", "api"])        # the major first; the old report is not read
+        web, api = d["templates"]
+        self.assertEqual(web["counts"], {"current": 1, "patch": 1, "minor": 0, "major": 1, "held": 1})
+        self.assertEqual((web["behind"], web["pins"], api["behind"], api["rows"]), (2, 4, 0, []))
+        self.assertEqual([r["class"] for r in web["rows"]], ["major", "patch", "held"])
+        self.assertEqual(web["updated"], {"date": "2026-11-10", "source": "files", "days": 12})   # node_modules is not looked at
+        self.assertEqual(api["updated"], {"date": "2026-11-21", "source": "files", "days": 1})
+        self.assertEqual((d["behind"], d["major"], d["totals"]["pins"]), (1, 1, 5))
+        r, page = self.get("/templates")
+        self.assertEqual(r.status, 200)
+        for text in ("<title>Templates · Control room</title>", '<a href="/templates" aria-current=page>🧩 Templates</a>',
+                     "Versions checked 2026-11-20 (2 days ago)", "2 templates, 5 pins: 2 current, 2 behind (1 major), 1 held on purpose",
+                     "<b>🔴 2 updates (1 major)</b>", "<b>🟢 up to date</b>", "2026-11-10 · 12 days ago<small>newest file date (not a git repo)",
+                     "<td>7.0.0</td><td>8.1.0</td>", "hold &lt;6.1.0: peer range", "A web thing", "this page changes nothing"):
+            self.assertIn(text, page)
+        self.assertNotIn(EVIL, page)
+        self.assertNotIn("old-one", page)
+        _, home = self.get("/")
+        self.assertIn('<a class="tile" href="/templates"><h2>🧩 Templates</h2>', home)
+        self.assertIn("<b>1</b> of 2 behind", home)
+        self.assertEqual(tree(self.inputs), self.before)
+
+    def test_a_template_that_is_a_git_repo_gets_its_commit_date(self):
+        sys.path.insert(0, str(HERE))
+        import templates  # after the path line above
+        (self.troot / "api" / ".git").mkdir()
+        self.stub("git", "#!/bin/sh\necho 2026-11-05\n")           # stands in for git log: no repo is made
+        real = templates.DR.GIT
+        try:
+            templates.DR.GIT = str(self.t / "bin" / "git")
+            self.assertEqual(templates.last_updated(self.troot, "api"), {"date": "2026-11-05", "source": "git"})
+            self.stub("git", "#!/bin/sh\necho not a date\n")       # git gives nothing usable: the file date is used
+            self.assertEqual(templates.last_updated(self.troot, "api"), {"date": "2026-11-21", "source": "files"})
+        finally:
+            templates.DR.GIT = real
+        self.assertEqual(templates.last_updated(self.troot, "nope"), {"date": None, "source": None})
+
+    def test_stale_and_missing_reports(self):
+        sys.path.insert(0, str(HERE))
+        import templates  # after the path line above
+        d = templates.collect(datetime(2026, 12, 1, 9, 0), self.treports, self.troot)
+        self.assertEqual((d["report"]["age_days"], d["report"]["stale"]), (11, True))
+        self.assertIn("⚠ 11 days old", templates.body(d))
+        self.assertIn("⚠ 11 days old", templates.tile(d))
+        empty = templates.collect(datetime(2026, 12, 1, 9, 0), self.inputs / "none", self.troot)
+        self.assertEqual((empty["report"]["date"], empty["templates"]), (None, []))
+        self.assertIn("No version report yet", templates.body(empty))
+        self.assertIn("no version report yet", templates.tile(empty))
+        self.assertEqual([templates.ago(n) for n in (None, 0, 1, 9)], ["", "today", "yesterday", "9 days ago"])
 
 
 class UsageUnitTest(unittest.TestCase):

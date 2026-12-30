@@ -228,8 +228,8 @@ class App(unittest.TestCase):
         self.assertIn('<a href="/flows" aria-current=page>', kit.nav("flows"))
         self.assertNotIn("aria-current", kit.nav(""))
         self.assertEqual([h for _k, h, _t in kit.TABS],
-                         ["/", "/agents", "/launchd", "/models", "/maintenance", "/dashboard", "/flows"])
-        self.assertEqual(kit.nav("").count("<a "), 7)
+                         ["/", "/agents", "/launchd", "/models", "/maintenance", "/dashboard", "/flows", "/templates"])
+        self.assertEqual(kit.nav("").count("<a "), 8)
         page = kit.shell(f"T {EVIL}", "audit", "<main>b</main>", "p{color:red}", "var x=1;")
         self.assertTrue(page.startswith("<!doctype html>"))
         self.assertIn("<title>T &lt;script&gt;alert(1)&lt;/script&gt; · Control room</title>", page)

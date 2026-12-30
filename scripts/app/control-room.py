@@ -10,6 +10,8 @@ bookmark. notes-app stays its own app. Tabs, each with the same nav:
                  next 24 hours from its plist; timeline.py, D126), then our launch agents in one
                  table (state, schedule, last run and result, register flags), then every flagged
                  plist, then the rest on request
+  /templates     each curated template: when it last changed, and its pins against the latest stable
+                 releases from the newest template-versions report (templates.py, D130)
   /models        local models: what is in memory now, what Ollama has installed against the lineup,
                  the Hugging Face cache, disk free (scripts/app/models.py, D101), refreshed every 10 s
   /maintenance, /memory, /day/YYYY-MM-DD[.md], /live
@@ -48,12 +50,13 @@ import agents as A  # the agent collectors and the Agents tab
 import daily as DR
 import kit
 import models as M  # the local models (Models tab)
+import templates as TP  # the Templates tab (D130)
 import timeline as TL  # the Launchd tab's timeline (D126)
 import web as MA  # the pages drawn from files: Maintenance, Audit, Flows
 
 E = html.escape
 CSP = A.CSP
-TAB_PATHS = {"/", "/agents", "/launchd", "/models", "/maintenance", "/memory", "/live", "/dashboard", "/flows"}
+TAB_PATHS = {"/", "/agents", "/launchd", "/models", "/maintenance", "/memory", "/live", "/dashboard", "/flows", "/templates"}
 COOKIE_DAYS = 30  # the browser keeps the access cookie this long, so the plain address keeps working (D128)
 FORBIDDEN = ("\nThis browser has no access cookie for the control room (a new browser or profile, or the cookie expired).\n"
              "In a terminal on this Mac, run:\n\n    control-room open\n\n"
@@ -171,7 +174,7 @@ def summary(agents, inv, day, aud, models=None):
 
 # --- pages ------------------------------------------------------------------------------------
 
-CSS = A.CSS + TL.CSS + """
+CSS = A.CSS + TL.CSS + TP.CSS + """
 .tiles3{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:12px 0}
 a.tile{display:block;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;color:var(--ink);text-decoration:none}
 a.tile:hover{border-color:var(--ink)}
@@ -203,7 +206,7 @@ def count(n, word):
     return f"<span><b>{E(str(n))}</b> {E(word)}</span>"
 
 
-def home(s):
+def home(s, templates=None):
     ag, ld, mt = s["agents"], s["launchd"], s["maintenance"]
     aud = mt["audit"]
     m_big = (count(mt["to_act_on"], "to act on") + count(mt["jobs_bad"], "jobs failed or missing")
@@ -219,7 +222,8 @@ def home(s):
         + models_tile(s.get("models"))
         + f'<a class="tile" href="/maintenance"><h2>🧰 Maintenance</h2><div class="big">{m_big}</div>'
         f'<div class="sub">daily report {E(mt["date"] or "—")}'
-        + (f' · audit {E(aud["ran"])}: {E(aud["result"])}' if aud else "") + "</div></a>")
+        + (f' · audit {E(aud["ran"])}: {E(aud["result"])}' if aud else "") + "</div></a>"
+        + (TP.tile(templates) if templates else ""))
     needs = "".join(f'<li><a href="{E(n["tab"])}">{A.brk(n["text"])}</a></li>' for n in s["needs"])
     body = (f'<h1>Control room</h1><p class="muted">as of {E(s["generated"].replace("T", " "))} · local, read-only (D100)</p>'
             f'<div class="tiles3">{tiles}</div>'
@@ -355,7 +359,7 @@ class ControlRoom(MA.Pages):
             agents = A.collect()
             s = summary(agents, inventory(), latest_day(cfg["reports"]), audit(), M.collect(A.now()))
             if path == "/":
-                return self.send(200, home(s))
+                return self.send(200, home(s, TP.collect(A.now())))
             return self.send(200, json.dumps(s), "application/json")
         if path == "/agents":
             return self.send(200, A.page(A.collect()))
@@ -365,6 +369,10 @@ class ControlRoom(MA.Pages):
             return self.send(200, models_page(M.collect(A.now())))
         if path == "/api/models":
             return self.send(200, json.dumps(M.collect(A.now())), "application/json")
+        if path == "/templates":
+            return self.send(200, shell("Templates", "templates", TP.body(TP.collect(A.now()))))
+        if path == "/api/templates":
+            return self.send(200, json.dumps(TP.collect(A.now())), "application/json")
         if path == "/launchd":
             inv = inventory()
             rows = launchd_rows(A.collect(), inv, latest_day(cfg["reports"]))

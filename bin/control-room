@@ -7,7 +7,7 @@
 #        control-room --json
 #
 # control-room open [TAB] opens the always-on app in the browser: no TAB is Home, else one of
-# agents, launchd, models, maintenance, memory, live, dashboard, flows. It prints no token.
+# agents, launchd, models, maintenance, memory, live, dashboard, flows, templates. It prints no token.
 # Env for open: CONTROL_ROOM_PORT (8750) · CONTROL_ROOM_TOKEN (~/.config/control-room/token) · OPEN (open)
 #
 # Tabs: Home (what needs you), Agents (Claude sessions and launch agents, refreshed every 5 s),
