@@ -159,8 +159,16 @@ def summary(agents, inv, day, aud, models=None):
             needs.append({"tab": "/launchd", "text": f"🟡 {r['label']}: {', '.join(r['flags'])}"})
     for x in M.needs(models) if models else []:
         needs.append({"tab": "/models", "text": x})
+    failed = {a["name"] for a in ours if a["status"] == "failed"}
     for x in (day or {}).get("needs_action", []):
+        m = re.fullmatch(r"([\w.-]+): last run exited -?\d+", x)
+        if m and m.group(1) in failed:
+            continue  # the same failure is already listed from launchd, with its exit code: one line per job (D132)
         needs.append({"tab": "/maintenance", "text": f"🧰 {x}"})
+    for n in needs:  # the leading emoji was the state; it is now a field, drawn as a chip
+        mark, _, rest = n["text"].partition(" ")
+        n["level"] = LEVELS.get(mark, "warn")
+        n["text"] = rest if mark in LEVELS else n["text"]
     return {
         "generated": agents["generated"],
         "agents": {"waiting": sum(a["status"] == "waiting" for a in claude), "busy": sum(a["status"] == "busy" for a in claude),
@@ -181,17 +189,26 @@ def summary(agents, inv, day, aud, models=None):
     }
 
 
+LEVELS = {"🔴": "bad", "🟡": "warn", "🧰": "warn", "🟢": "ok", "🔵": "busy"}
+
 # --- pages ------------------------------------------------------------------------------------
 
 CSS = A.CSS + TL.CSS + TP.CSS + """
-.tiles3{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:12px 0}
-a.tile{display:block;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;color:var(--ink);text-decoration:none}
-a.tile:hover{border-color:var(--ink)}
-.tile h2{font-size:17px;margin:0 0 6px}.tile .big{font-size:15px;display:flex;flex-wrap:wrap;gap:6px 10px}
-.tile .sub{font-size:13px;color:var(--muted);margin-top:6px;overflow-wrap:break-word}
-ul.needs{list-style:none;padding:0;margin:0;display:grid;gap:6px}
-ul.needs a{display:block;min-height:44px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:10px;color:var(--ink);text-decoration:none;overflow-wrap:break-word}
-h2.sec{font-size:17px;margin:18px 0 8px}
+.tiles3{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin:16px 0 8px}
+a.tile{display:block;background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--ink);border-radius:2px;
+ padding:12px 14px 14px;color:var(--ink);text-decoration:none}
+a.tile:hover{border-color:var(--rule);border-top-color:var(--accent)}
+.tile h2{margin:0 0 10px}.tile .big{display:grid;gap:4px}
+.stat{display:flex;align-items:baseline;gap:9px;font-size:15px}.stat .num{font-size:24px;line-height:1.15;min-width:1.9em}
+.stat.zero{color:var(--muted)}.stat.zero .num{font-weight:400}
+.stat.s-bad{color:var(--bad)}.stat.s-warn{color:var(--warn)}.stat.s-ok{color:var(--ok)}.stat.s-busy{color:var(--busy)}
+.tile .sub{font-size:13px;color:var(--muted);margin-top:10px;padding-top:8px;border-top:1px solid var(--line);overflow-wrap:break-word}
+ul.needs{list-style:none;padding:0;margin:0;border-top:1px solid var(--line)}
+ul.needs a{display:grid;grid-template-columns:8.6em 1fr;gap:4px 12px;align-items:start;min-height:44px;padding:11px 2px;
+ border-bottom:1px solid var(--line);color:var(--ink);text-decoration:none;overflow-wrap:break-word}
+ul.needs a>span:last-child{min-width:0}ul.needs a:hover{background:var(--panel)}ul.needs .chip{justify-self:start;margin-top:1px}
+@media (max-width:520px){ul.needs a{grid-template-columns:1fr}}
+h2.sec{font-size:17px;margin:18px 0 8px}h2.lbl{font-size:12px}h2.lbl.sec{margin:26px 0 8px}
 .tbl{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
 table.ld{border-collapse:collapse;width:100%;font-size:14px}
 table.ld th,table.ld td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line)}
@@ -211,33 +228,39 @@ def shell(title, active, body, refresh=0):
     return kit.shell(title, active, f"<main>\n{body}\n</main>", CSS, refresh=refresh)
 
 
-def count(n, word):
-    return f"<span><b>{E(str(n))}</b> {E(word)}</span>"
+def count(n, word, level=None):
+    """One figure of a Home tile. A zero steps back; a figure that is not zero takes its state's colour
+    and symbol (never colour alone). `level` is ok, bad, warn or busy; None is a plain count."""
+    live = bool(n) and level in kit.SYMBOL
+    mark = f'<span aria-hidden="true">{kit.SYMBOL[level]}</span> ' if live else ""
+    cls = f"stat s-{level}" if live else "stat zero" if not n else "stat"
+    return f'<span class="{cls}"><b class="num">{E(str(n))}</b><span>{mark}{E(word)}</span></span>'
 
 
 def home(s, templates=None):
     ag, ld, mt = s["agents"], s["launchd"], s["maintenance"]
     aud = mt["audit"]
-    m_big = (count(mt["to_act_on"], "to act on") + count(mt["jobs_bad"], "jobs failed or missing")
-             + count(mt["backups_bad"], "backups not OK")) if mt["date"] else "<span>no daily report yet</span>"
+    m_big = (count(mt["to_act_on"], "to act on", "warn") + count(mt["jobs_bad"], "jobs failed or missing", "bad")
+             + count(mt["backups_bad"], "backups not OK", "bad")) if mt["date"] else '<span class="muted">no daily report yet</span>'
     tiles = (
-        f'<a class="tile" href="/agents"><h2>🤖 Agents</h2><div class="big">{count(ag["waiting"], "🟡 waiting for you")}'
-        f'{count(ag["busy"], "🔵 busy")}{count(ag["idle"], "⚪ idle")}</div>'
+        f'<a class="tile" href="/agents"><h2 class="lbl">{kit.tab_label("/agents")}</h2><div class="big">{count(ag["waiting"], "waiting for you", "warn")}'
+        f'{count(ag["busy"], "busy", "busy")}{count(ag["idle"], "idle")}</div>'
         f'<div class="sub">{ag["sessions"]} Claude sessions live</div></a>'
-        f'<a class="tile" href="/launchd"><h2>🕒 Launchd</h2><div class="big">{count(ld["running"], "🟢 running")}'
-        f'{count(ld["failed"], "🔴 failed")}{count(ld["known"], "🟡 known issue") if ld["known"] else ""}'
-        f'{count(ld["not_loaded"], "⚫ not loaded")}</div>'
+        f'<a class="tile" href="/launchd"><h2 class="lbl">{kit.tab_label("/launchd")}</h2><div class="big">{count(ld["failed"], "failed", "bad")}'
+        f'{count(ld["known"], "known issue", "warn") if ld["known"] else ""}'
+        f'{count(ld["running"], "running", "ok")}{count(ld["not_loaded"], "not loaded")}</div>'
         f'<div class="sub">{ld["ours"]} of ours · {ld["flagged"]} of {ld["plists"]} plists flagged</div></a>'
         + models_tile(s.get("models"))
-        + f'<a class="tile" href="/maintenance"><h2>🧰 Maintenance</h2><div class="big">{m_big}</div>'
+        + f'<a class="tile" href="/maintenance"><h2 class="lbl">{kit.tab_label("/maintenance")}</h2><div class="big">{m_big}</div>'
         f'<div class="sub">daily report {E(mt["date"] or "—")}'
         + (f' · audit {E(aud["ran"])}: {E(aud["result"])}' if aud else "") + "</div></a>"
         + (TP.tile(templates) if templates else ""))
-    needs = "".join(f'<li><a href="{E(n["tab"])}">{A.brk(n["text"])}</a></li>' for n in s["needs"])
+    needs = "".join(f'<li><a href="{E(n["tab"])}">{kit.chip(n["level"], kit.tab_label(n["tab"], icon=False))}'
+                    f'<span>{A.brk(n["text"])}</span></a></li>' for n in s["needs"])
     body = (f'<h1>Control room</h1><p class="muted">as of {E(s["generated"].replace("T", " "))} · local, read-only (D100)</p>'
             f'<div class="tiles3">{tiles}</div>'
-            f'<h2 class="sec">Needs you ({len(s["needs"])})</h2>'
-            + (f'<ul class="needs">{needs}</ul>' if needs else '<p class="muted">🟢 Nothing needs you.</p>'))
+            f'<h2 class="lbl sec">Needs you · {len(s["needs"])}</h2>'
+            + (f'<ul class="needs">{needs}</ul>' if needs else f'<p>{kit.chip("ok", "Nothing needs you")}</p>'))
     return shell("Home", "home", body)
 
 
@@ -269,11 +292,11 @@ def models_tile(m):
     if m is None:
         return ""
     if not m["up"]:
-        big = '<span>🔴 Ollama not answering</span>'
+        big = kit.chip("bad", "Ollama not answering")
     else:
-        big = (count(m["loaded"], f"🧠 in memory ({gb(m['loaded_gb'])})") + count(m["installed"], "installed")
-               + count(m["missing"], "🟡 lineup gaps"))
-    return (f'<a class="tile" href="/models"><h2>🧠 Models</h2><div class="big">{big}</div>'
+        big = (count(m["loaded"], f"in memory ({gb(m['loaded_gb'])})", "busy") + count(m["installed"], "installed")
+               + count(m["missing"], "lineup gaps", "warn"))
+    return (f'<a class="tile" href="/models"><h2 class="lbl">{kit.tab_label("/models")}</h2><div class="big">{big}</div>'
             f'<div class="sub">Ollama {gb(m["installed_gb"])} · Hugging Face cache {m["hf"]} repos, {gb(m["hf_gb"])}</div></a>')
 
 

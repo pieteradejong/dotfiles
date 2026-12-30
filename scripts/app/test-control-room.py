@@ -659,18 +659,25 @@ class ServerTest(ServerBase):
                          {"broken": "failed", "expired": "failed", "keepalive": "failed", "knownjob": "known",
                           "audit": "found"})
         self.assertTrue(all(j["why"] for j in s["jobs"]))
-        self.assertIn("🟡 known issue", body)
+        self.assertIn('<span class="stat s-warn"><b class="num">1</b><span><span aria-hidden="true">⚠</span> known issue</span></span>', body)
+        self.assertIn('<span class="stat s-bad"><b class="num">3</b><span><span aria-hidden="true">✗</span> failed</span></span>', body)
         self.assertEqual(s["maintenance"]["date"], "2026-11-22")
         self.assertEqual(s["maintenance"]["to_act_on"], 1)
         self.assertEqual(s["maintenance"]["backups_bad"], 2)
         self.assertIn("3 FAIL, 4 WARN (1 new, 0 resolved)", s["maintenance"]["audit"]["result"])
-        for text in ("🤖 Agents", "🕒 Launchd", "🧠 Models", "🧰 Maintenance", "3 FAIL, 4 WARN", "2026-11-22",
-                     f"Needs you ({len(s['needs'])})"):
+        for text in ('<h2 class="lbl">🤖 Agents</h2>', '<h2 class="lbl">🕒 Launchd</h2>', '<h2 class="lbl">🧠 Models</h2>',
+                     '<h2 class="lbl">🧰 Maintenance</h2>', '<a href="/" aria-current=page><span aria-hidden="true">🏠</span>Home</a>', "3 FAIL, 4 WARN", "2026-11-22", f"Needs you · {len(s['needs'])}",
+                     '<span class="chip c-bad"><span aria-hidden="true">✗</span>Launchd</span>'):
             self.assertIn(text, body)
+        # the state is a field and a chip now (D132): no emoji leads a line; emoji mark a tab, never a state
+        self.assertEqual({n["level"] for n in s["needs"]} - {"bad", "warn", "ok", "busy"}, set())
+        self.assertFalse([n["text"] for n in s["needs"] if n["text"][:1] in "🔴🟡🧰🟢🔵"])
+        for emoji in "🔴🟡🟢🔵⚫⚪":
+            self.assertNotIn(emoji, body)
         tabs = {n["tab"] for n in s["needs"]}
         self.assertEqual(tabs, {"/agents", "/launchd", "/models", "/maintenance"})   # /models: Ollama is down here
         self.assertFalse(s["models"]["up"])
-        self.assertIn("🔴 Ollama is not answering", body)
+        self.assertIn('<span class="chip c-bad"><span aria-hidden="true">✗</span>Models</span><span>Ollama is not answering', body)
         self.assertNotIn(EVIL, body)                            # report text and session names are escaped
         self.assertIn("&lt;img src=x", body)
 
@@ -769,7 +776,7 @@ class TemplatesTest(ServerBase):
         self.assertEqual((d["behind"], d["major"], d["totals"]["pins"]), (1, 1, 5))
         r, page = self.get("/templates")
         self.assertEqual(r.status, 200)
-        for text in ("<title>Templates · Control room</title>", '<a href="/templates" aria-current=page>🧩 Templates</a>',
+        for text in ("<title>Templates · Control room</title>", '<a href="/templates" aria-current=page><span aria-hidden="true">🧩</span>Templates</a>',
                      "Versions checked 2026-11-20 (2 days ago)", "2 templates, 5 pins: 2 current, 2 behind (1 major), 1 held on purpose",
                      "<b>🔴 2 updates (1 major)</b>", "<b>🟢 up to date</b>", "2026-11-10 · 12 days ago<small>newest file date (not a git repo)",
                      "<td>7.0.0</td><td>8.1.0</td>", "hold &lt;6.1.0: peer range", "A web thing", "this page changes nothing"):
@@ -777,8 +784,8 @@ class TemplatesTest(ServerBase):
         self.assertNotIn(EVIL, page)
         self.assertNotIn("old-one", page)
         _, home = self.get("/")
-        self.assertIn('<a class="tile" href="/templates"><h2>🧩 Templates</h2>', home)
-        self.assertIn("<b>1</b> of 2 behind", home)
+        self.assertIn('<a class="tile" href="/templates"><h2 class="lbl">🧩 Templates</h2>', home)
+        self.assertIn('<b class="num">1</b><span><span aria-hidden="true">⚠</span> of 2 behind</span>', home)
         self.assertEqual(tree(self.inputs), self.before)
 
     def test_a_template_that_is_a_git_repo_gets_its_commit_date(self):
@@ -808,6 +815,52 @@ class TemplatesTest(ServerBase):
         self.assertIn("No version report yet", templates.body(empty))
         self.assertIn("no version report yet", templates.tile(empty))
         self.assertEqual([templates.ago(n) for n in (None, 0, 1, 9)], ["", "today", "yesterday", "9 days ago"])
+
+
+class StylesTest(unittest.TestCase):
+    """The look (D132): every text and background pair keeps its contrast, and docs/STYLES.md says what the code says."""
+
+    def setUp(self):
+        sys.path.insert(0, str(HERE))
+        import kit  # after the path line above
+        self.kit = kit
+        self.doc = (HERE.parent.parent / "docs" / "STYLES.md").read_text(encoding="utf-8")
+
+    def test_contrast_maths(self):
+        self.assertAlmostEqual(self.kit.contrast("#000000", "#FFFFFF"), 21.0, places=2)
+        self.assertAlmostEqual(self.kit.contrast("#FFFFFF", "#FFFFFF"), 1.0, places=2)
+        self.assertAlmostEqual(self.kit.contrast("#767676", "#FFFFFF"), 4.54, places=2)   # the well-known 4.5:1 grey
+
+    def test_every_pair_keeps_its_contrast_in_both_schemes(self):
+        k = self.kit
+        low = [(fg, bg, scheme, round(k.contrast(k.TOKENS[fg][i], k.TOKENS[bg][i]), 2), need)
+               for fg, bg, need in k.PAIRS for i, scheme in enumerate(("light", "dark"))
+               if k.contrast(k.TOKENS[fg][i], k.TOKENS[bg][i]) < need]
+        self.assertEqual(low, [])
+        named = {x for fg, bg, _ in k.PAIRS for x in (fg, bg)}
+        self.assertEqual(set(k.TOKENS) - named, {"line"})          # every colour but the hairline is in a checked pair
+        for state in ("ok", "bad", "warn", "busy"):                # a state colour is checked on all three grounds
+            self.assertEqual({bg for fg, bg, _ in k.PAIRS if fg == state}, {"bg", "panel", f"{state}-bg"})
+
+    def test_the_style_sheet_says_what_the_code_says(self):
+        k = self.kit
+        for name, (light, dark) in k.TOKENS.items():
+            self.assertIn(f"| `--{name}` | `{light}` | `{dark}` |", self.doc)
+        for fg, bg, need in k.PAIRS:
+            row = (f"| `--{fg}` | `--{bg}` | {k.contrast(k.TOKENS[fg][0], k.TOKENS[bg][0]):.2f} "
+                   f"| {k.contrast(k.TOKENS[fg][1], k.TOKENS[bg][1]):.2f} | {need:g} |")
+            self.assertIn(row, self.doc)
+
+    def test_the_tokens_reach_the_page_and_a_chip_is_never_colour_alone(self):
+        k = self.kit
+        css = k.theme_css({"fg": "ink"}, ":root.x")
+        self.assertIn(f"--ink:{k.TOKENS['ink'][0]}", css)
+        self.assertIn(f"--fg:{k.TOKENS['ink'][1]}", css)
+        self.assertIn("@media (prefers-color-scheme:dark){:root.x{", css)
+        self.assertEqual(k.chip("bad", "<x>"), '<span class="chip c-bad"><span aria-hidden="true">✗</span>&lt;x&gt;</span>')
+        self.assertIn('class="chip c-off"', k.chip("nonsense", "x"))
+        self.assertEqual((k.tab_label("/launchd"), k.tab_label("/launchd", icon=False), k.tab_label("/nope", icon=False)),
+                         ("🕒 Launchd", "Launchd", "Home"))
 
 
 class UsageUnitTest(unittest.TestCase):
@@ -1019,11 +1072,11 @@ class ModelsTest(ServerBase):
         self.assertEqual((m["up"], m["installed"], m["loaded"], m["loaded_gb"], m["missing"], m["hf"]),
                          (True, 4, 2, 25.0, 1, 2))
         texts = [n["text"] for n in s["needs"] if n["tab"] == "/models"]
-        self.assertIn("🟡 lineup model absent:26b (general) is not installed: `llm update`", texts)
-        self.assertIn("🟡 2 models in memory, 25.0 GB: `llm free`", texts)
+        self.assertIn("lineup model absent:26b (general) is not installed: `llm update`", texts)
+        self.assertIn("2 models in memory, 25.0 GB: `llm free`", texts)
         body = self.get("/")[1]
-        self.assertIn('href="/models"><h2>🧠 Models</h2>', body)
-        self.assertIn("<b>2</b> 🧠 in memory (25 GB)", body)
+        self.assertIn('href="/models"><h2 class="lbl">🧠 Models</h2>', body)
+        self.assertIn('<span class="stat s-busy"><b class="num">2</b><span><span aria-hidden="true">…</span> in memory (25 GB)</span></span>', body)
 
     def test_hf_sizes_stay_in_the_cache(self):
         d = json.loads(self.get("/api/models")[1])

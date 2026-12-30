@@ -5345,3 +5345,42 @@ the notes on the timeline and table). `python3 scripts/test-maintenance-app.py`:
 (218 pins; exit 1, a finding), a second `kickstart` printed "fresh … nothing checked" and exit 0. Real jobs: 17 of 18
 have a note (`rcdev*` from the daily report). Mobile audit on `/launchd`, `/agents`, `/flows`, `/templates`, `/`: 0 FAIL,
 exit 0. NOT YET: a run at a real login and at 08:30; the whole `./test.sh`.
+
+## D132 — The control room gets one look, "instrument on paper", with its contrast tested · 2026-12-30
+
+**Problem.** Pieter asked to make the control room better looking, with function and legibility first. It had no
+style sheet and no contrast check; Flows and Audit each had a palette of their own; emoji dots carried the state and
+looked different per system; cards, borders and text sizes were all alike, so nothing led the eye; Home listed one
+failing job two or three times.
+
+**Decision.**
+- One set of colour tokens in `kit.py` (`TOKENS`, light and dark) and the pairs that must keep their contrast
+  (`PAIRS`). `docs/STYLES.md` describes them; a test computes every pair and compares the doc with the code.
+- The look borrows from the edition kit in Pieter's own style files: warm paper and ink, hairlines for structure, one
+  label recipe (small tracked capitals). It keeps a tool's type: system sans, tabular figures.
+- One accent, navy. Green, red, amber and blue mean a state and nothing else.
+- A state is a chip: a drawn symbol and a word on a tinted ground. Emoji stay where they work, as one mark per tab in
+  the nav and on Home's tiles (Pieter, mid-session: "use emojis where effective").
+- Home first: large figures, a zero steps back, one line per failing job. The other tabs take the tokens now and
+  their parts after Pieter has seen Home.
+
+**Rejected.**
+- *The Art Deco looks* (Coevian's navy and gold, the Deco edition). Ornament, wide capitals for running text and a
+  display face cost legibility on dense status pages.
+- *Terracotta or brass as the accent*, as in the edition kit. Too close to the red and amber that mean failed and warning.
+- *A serif body.* These pages are figures and names, not prose.
+- *Emoji dots for state.* Colour differs per system and cannot follow the tokens or dark mode; and no emoji at all,
+  which Pieter turned down.
+- *A theme switch now.* One look in light and dark first; the switch stays a TODO.
+
+**Cost.** Until the rollout is done the tabs mix the new palette with older parts (round pills, boxed cards, emoji as
+state on Agents, Launchd, Models, Templates, Maintenance). The Audit and Memory charts keep their own series colours,
+unchecked by the test. `/api/summary` `needs[].text` lost its leading emoji; nothing else reads it.
+
+**Verified:** 2026-12-30. `python3 scripts/app/test-control-room.py`: 57 tests OK (4 new: the contrast maths, every
+pair in both schemes, the doc against the code, the chip). Broken once on purpose: `--muted` set to `#9A9288` failed
+with 2.87:1 against a needed 4.5, then restored. Lowest real pairs: text 5.28:1 (failed chip, light), meaningful border
+3.53:1. Mobile audit on all eight tabs, five devices: `0 FAIL · 0 WARN`, exit 0 (a first run warned about a hover
+fade in the nav; replaced by a fixed colour). Screenshots looked at: Home on phone, tablet, desktop light and dark;
+Flows and Agents on tablet. NOT YET: the rendered pages measured in a browser (the test computes from the tokens);
+the other tabs' parts; the whole `./test.sh`.

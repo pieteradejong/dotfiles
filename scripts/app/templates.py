@@ -23,7 +23,7 @@ from datetime import date
 from pathlib import Path
 
 import daily as DR
-from kit import esc, soft
+from kit import SYMBOL, esc, soft
 
 ROOT = Path(os.environ.get("TEMPLATES_ROOT") or DR.DEV_ROOT / "templates")
 REPORTS = Path(os.environ.get("TEMPLATE_REPORTS") or DR.DEV_ROOT / "audit-reports")
@@ -227,10 +227,13 @@ def tile(d):
     """Home's tile."""
     rep = d["report"]
     if not rep["date"]:
-        big, sub = "<span>no version report yet</span>", "written by the Sunday audit"
+        big, sub = '<span class="muted">no version report yet</span>', "written daily by the template check"
     else:
-        big = (f'<span><b>{d["behind"]}</b> of {len(d["templates"])} behind</span>'
-               + (f'<span><b>{d["major"]}</b> 🔴 with a major</span>' if d["major"] else ""))
+        def stat(n, word, level):
+            live = f"stat s-{level}" if n else "stat zero"
+            mark = f'<span aria-hidden="true">{SYMBOL[level]}</span> ' if n else ""
+            return f'<span class="{live}"><b class="num">{n}</b><span>{mark}{esc(word)}</span></span>'
+        big = stat(d["behind"], f'of {len(d["templates"])} behind', "warn") + stat(d["major"], "with a major", "bad")
         sub = f'checked {esc(rep["date"])}' + (f' · ⚠ {rep["age_days"]} days old' if rep["stale"] else "")
-    return f'<a class="tile" href="/templates"><h2>🧩 Templates</h2><div class="big">{big}</div><div class="sub">{sub}</div></a>'
+    return f'<a class="tile" href="/templates"><h2 class="lbl">🧩 Templates</h2><div class="big">{big}</div><div class="sub">{sub}</div></a>'
 

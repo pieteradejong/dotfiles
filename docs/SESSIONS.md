@@ -4,7 +4,7 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
-## 2026-12-30 — A Templates tab, a daily template check, and "last ran" on every job (D130, D131)
+## 2026-12-30 — A Templates tab, a daily template check, "last ran" on every job, and a new look (D130–D132)
 
 - **Templates tab** (D130): an eighth control-room tab, `/templates`. Per curated template: last commit, a verdict, the
   share of pins that are current, and on tap the components that are behind with pinned and latest stable versions.
@@ -14,6 +14,8 @@ are logged outside it.
   check, one skip). Registered in the private launchd register and flows catalog.
 - **"Last ran" notes** (D131): one wording (`kit.ago`) on the Launchd timeline and table, the Agents cards and the
   Flows cards, from each job's own log time or the daily report.
+- **A new look** (D132): one set of colour tokens for every tab, `docs/STYLES.md`, a contrast test, and Home redrawn
+  (labels, large figures, chips, one line per failing job). The other tabs have the colours and wait for their parts.
 - **Unverified:** the job at a real login and at 08:30; the whole `./test.sh` in one run; the iOS Simulator pass.
 - **Open** (in `TODO.md`): whether every job should get a "needed?" check; notes for jobs without a log; a CI column
   on the Templates tab.

@@ -450,7 +450,7 @@ CSS = """
 @media (prefers-color-scheme:dark){:root{--bg:#1c1917;--fg:#f5f5f4;--mut:#a8a29e;--card:#292524;
 --line:#44403c;--fail:#f87171;--warn:#fbbf24;--failbg:#7f1d1d;--warnbg:#78350f;--c1:#60a5fa;--c2:#2dd4bf;
 --c3:#c084fc;--c4:#fb923c;--c5:#a3e635;--c6:#f472b6;--c7:#22d3ee;--c8:#facc15;--up:#f87171;--down:#4ade80}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);
+%THEME%*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);
 font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 header{padding:20px 16px 8px;max-width:1100px;margin:auto}header h1{margin:0 0 4px;font-size:22px}
 nav{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);z-index:5}
@@ -498,7 +498,7 @@ table.plain th{text-align:left;font-weight:500}table.plain td{text-align:right}
 .group li input{position:absolute;left:0;top:10px;width:24px;height:24px;margin:0}
 .toggle input{width:24px;height:24px;margin:0}
 .toggle{float:none;display:flex;align-items:center;gap:8px;min-height:44px;justify-content:flex-end}
-"""
+""".replace("%THEME%", kit.theme_css({"fg": "ink", "mut": "muted", "card": "panel"}))
 
 JS = """
 (function(){

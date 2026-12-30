@@ -338,15 +338,11 @@ def card(a, ref):
             + (f'<ul class="det">{det}</ul>' if det else "") + "</li>")
 
 
-CSS = """
-:root{--bg:#f7f7f5;--panel:#fff;--ink:#1c1c1a;--muted:#6b6b66;--line:#dcdcd6;--ok:#1f8a4c;--bad:#c62828;
---warn:#a35f00;--busy:#1f5fbf;--ok-bg:#e3f3e9;--bad-bg:#fbe5e5;--warn-bg:#fbefd9;--busy-bg:#e3ecfa;--off-bg:#ececea}
-@media (prefers-color-scheme:dark){:root{--bg:#151514;--panel:#1f1f1d;--ink:#ecece8;--muted:#a0a09a;--line:#3a3a36;
---ok:#4cc07e;--bad:#ff6b6b;--warn:#f0a23a;--busy:#6fa2ff;--ok-bg:#183424;--bad-bg:#3d1c1c;--warn-bg:#3a2a12;--busy-bg:#1b2a44;--off-bg:#2a2a27}}
+CSS = kit.THEME + kit.BASE_CSS + """
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 main{max-width:1000px;margin:0 auto;padding:14px 14px calc(40px + env(safe-area-inset-bottom))}
-h1{font-size:21px;margin:2px 0}.muted{color:var(--muted)}
+h1{font-size:24px;line-height:1.2;margin:6px 0 2px;letter-spacing:-.01em}.muted{color:var(--muted)}
 .counts{display:flex;flex-wrap:wrap;gap:6px 10px;margin:10px 0}.cnt{white-space:nowrap}
 .st{display:inline-block;padding:2px 9px;border-radius:999px;font-size:13px;font-weight:600;white-space:nowrap;background:var(--off-bg);color:var(--muted)}
 .st.s-waiting,.st.s-known{background:var(--warn-bg);color:var(--warn)}.st.s-failed{background:var(--bad-bg);color:var(--bad)}

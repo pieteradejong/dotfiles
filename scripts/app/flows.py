@@ -518,7 +518,7 @@ CSS = """
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#151514;--panel:#1f1f1d;--ink:#ecece8;--muted:#a0a09a;
 --line:#3a3a36;--edge:#55554f;--ok:#4cc07e;--fail:#ff6b6b;--stale:#f0a23a;--never:#b98ae6;--off:#8f8f88;--manual:#6fa2ff;--once:#45c4c8;
 --ok-bg:#183424;--fail-bg:#3d1c1c;--stale-bg:#3a2a12;--never-bg:#2e2140;--off-bg:#2a2a27;--manual-bg:#1b2a44;--once-bg:#143334}}
-*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+%THEME%*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 main{max-width:1100px;margin:0 auto;padding:16px 16px 48px}
 h1{font-size:22px;margin:4px 0 2px}h3{font-size:16px;margin:20px 0 8px}h4{margin:0;font-size:15px}
@@ -577,7 +577,9 @@ table.cov{border-collapse:collapse;width:100%;min-width:760px}
 .card header{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .card dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:8px 0 4px;font-size:13px}.card dt{color:var(--muted)}.card dd{margin:0;min-width:0}
 .card p{margin:4px 0;font-size:13px}
-"""
+""".replace("%THEME%", kit.theme_css(
+    {"fail": "bad", "stale": "warn", "manual": "busy", "fail-bg": "bad-bg", "stale-bg": "warn-bg", "manual-bg": "busy-bg"},
+    ':root:not([data-theme="light"])'))
 
 JS = """
 document.documentElement.classList.add('js');

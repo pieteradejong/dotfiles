@@ -301,6 +301,9 @@ Planned additions, each with its reference doc. Nothing here is built yet. Sourc
 
 ## Tooling
 
+- [ ] 2026-12-30 — D132: roll the new look out tab by tab after Pieter's OK on Home: Launchd, Agents, Templates, Maintenance, Models, Flows, Audit. Per tab: chips instead of emoji dots and round pills, the label recipe, rules instead of boxes, 16 px body (Flows is 15 px). Then measure the rendered pages' contrast in a browser, and check the Audit and Memory chart colours against the new grounds.
+- [ ] 2026-12-30 — D132: choices Pieter has not confirmed: navy as the accent (terracotta and the templates' blue were the others), and emoji kept in the nav and tile labels only.
+
 - [ ] 2026-12-29, D129, real-time flows step 2: show how fast data moves on a running flow. Sample the job's processes every few seconds for network and disk bytes (`nettop`, the process accounting calls; no admin rights expected, not yet tested on this Mac) and draw bytes per second as line thickness or a rate on the flow.
 - [ ] 2026-12-29, D129, real-time flows step 3: show the transfer's own progress (files done, bytes left, time remaining). The backup wrappers would have to expose what their tool reports; touches each backup job.
 - [ ] 2026-12-29, D129: a flow run by hand from a terminal is not seen as running (only launchd jobs are), and the live view is empty most of the day because jobs run for minutes, mostly at night. Consider a "last run, replayed" mode.
