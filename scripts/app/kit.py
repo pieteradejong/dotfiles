@@ -126,6 +126,24 @@ BASE_CSS = """
 a{color:var(--accent)}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 """
 SYMBOL = {"ok": "✓", "bad": "✗", "warn": "⚠", "busy": "…", "off": "–"}
+# Laid over every tab's own stylesheet by shell(), so the tabs agree (D133): 16 px text, one title size,
+# section headings in the label recipe, square corners, chips instead of round pills.
+LOOK_CSS = """
+body{font-size:16px;line-height:1.5}
+h1,header h1{font-size:24px;line-height:1.2;letter-spacing:-.01em;margin:6px 0 2px;font-weight:700}
+h2.sec,main section>h2,main>h2,main>h3,.tp h2,.use h2{font-size:12px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;
+ color:var(--muted);margin:26px 0 8px}
+main section>h2{margin-top:0}
+section,.tile,.card,.agent,.tbl,.tl,.use-tile,.use-wrap,.tp details,.tp .tbl,.dagbox,#detail,#gdetail,.attn,.scroll,.day,.runwrap,
+.mult,.detail,.heat-wrap,.grid-wrap,#live{border-radius:2px}
+.st,.chip,.dchip,.tp .c,.pill,.cnt,.flag,#live .run,.tl-name .streak{border-radius:4px}
+.bar button,.btn,.bar input,#repo-filter{border-radius:4px}
+.st{display:inline-flex;align-items:center;gap:5px}
+nav.sub a{display:inline-flex;align-items:center;justify-content:center;min-height:46px;min-width:48px;padding:0 4px}
+main details>summary{padding-block:10px}
+footer.site{max-width:1100px;margin:0 auto;padding:14px 16px calc(24px + env(safe-area-inset-bottom));font-size:13px;color:var(--muted);
+ border-top:1px solid var(--line)}
+"""
 
 
 def chip(level, text):
@@ -181,7 +199,7 @@ def shell(title, active, body, css="", js="", refresh=0, app="Control room", wit
     return ('<!doctype html>\n<html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
             f'<meta name="referrer" content="no-referrer">{meta}\n'
-            f"<title>{esc(title)} · {esc(app)}</title><style>{css}{NAV_CSS if with_nav else ''}</style></head>"
+            f"<title>{esc(title)} · {esc(app)}</title><style>{css}{(LOOK_CSS + NAV_CSS) if with_nav else ''}</style></head>"
             f"<body>{nav(active) if with_nav else ''}{body}{script}</body></html>\n")
 
 

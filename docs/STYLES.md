@@ -90,7 +90,10 @@ Least ratio: 4.5 for text, 7 for body text, 3 for a border or mark that carries 
 - A tile has a 3 px ink rule on top; on hover it turns to the accent.
 - Tap targets are at least 44 px tall.
 
-## Not yet in this look
+## One layer for every tab
 
-Home and the nav are done. The other tabs use the tokens but keep their older parts (round pills, boxed cards, emoji
-as state); the Audit charts and the Memory chart keep their own series colours. The rollout is in `TODO.md`.
+`kit.LOOK_CSS` is added by `kit.shell()` after a tab's own stylesheet (D133): 16 px text, the title size, section
+headings in the label recipe, the corners, the chip shape. It wins by order, so a tab rule on the same selector loses
+without a warning: to differ on purpose, use a more specific selector and say why in a comment.
+
+The Audit charts and the Memory chart keep their own series colours; they are not in `PAIRS`.

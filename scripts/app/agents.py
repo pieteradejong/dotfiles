@@ -45,8 +45,9 @@ CSP = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline
 # lower = more urgent; the list sorts by it
 RANK = {"waiting": 0, "failed": 1, "known": 2, "busy": 3, "running": 4, "idle": 5, "scheduled": 6, "loaded": 7,
         "not loaded": 8}
-EMOJI = {"waiting": "🟡", "failed": "🔴", "busy": "🔵", "running": "🟢", "idle": "⚪", "scheduled": "🕒",
-         "loaded": "⚪", "not loaded": "⚫", "known": "🟡"}
+# a state's drawn symbol (D133): the same on every system, in the chip's own colour; never an emoji dot
+EMOJI = {"waiting": "⚠", "failed": "✗", "busy": "…", "running": "✓", "idle": "–", "scheduled": "◷",
+         "loaded": "–", "not loaded": "○", "known": "⚠"}
 LABEL = {"waiting": "waiting for you", "failed": "failed", "busy": "busy", "running": "running",
          "idle": "idle", "scheduled": "waiting for its time", "loaded": "loaded, not running",
          "not loaded": "installed, not loaded", "known": "known issue"}
@@ -309,7 +310,7 @@ def ago(t, ref):
 
 
 def chip(status):
-    return (f'<span class="st s-{re.sub(r"[^a-z]+", "-", status)}">{EMOJI.get(status, "")} '
+    return (f'<span class="st s-{re.sub(r"[^a-z]+", "-", status)}"><span aria-hidden="true">{EMOJI.get(status, "")}</span>'
             f'{E(LABEL.get(status, status))}</span>')
 
 
@@ -352,7 +353,7 @@ h1{font-size:24px;line-height:1.2;margin:6px 0 2px;letter-spacing:-.01em}.muted{
 .bar button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .bar input{font:inherit;font-size:16px;min-height:44px;flex:1 1 180px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink)}
 ul.list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:10px}
-.agent{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;min-width:0}
+.agent{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0}
 .agent .top{display:flex;justify-content:space-between;gap:8px;align-items:center}
 .kind{font-size:12px;color:var(--muted);text-align:right}
 .name{font-weight:650;margin:4px 0 0;overflow-wrap:break-word}.purpose{font-size:14px;overflow-wrap:break-word}
@@ -375,7 +376,7 @@ function ago(t){if(!t)return'';const s=Math.floor((Date.now()-Date.parse(t))/100
  return s<60?'just now':s<3600?Math.floor(s/60)+' min ago':s<86400?Math.floor(s/3600)+' h ago':s<1209600?Math.floor(s/86400)+' d ago':
   s<5184000?Math.floor(s/604800)+' w ago':s<63072000?Math.floor(s/2592000)+' mo ago':Math.floor(s/31536000)+' y ago'}
 function human(n){for(const[l,u]of[[1e9,'B'],[1e6,'M'],[1e3,'k']])if(n>=l){const v=n/l;return(v>=100?v.toFixed(0):v.toFixed(1))+u}return String(n)}
-function chip(s){return `<span class="st s-${s.replace(/[^a-z]+/g,'-')}">${EMOJI[s]||''} ${esc(LABEL[s]||s)}</span>`}
+function chip(s){return `<span class="st s-${s.replace(/[^a-z]+/g,'-')}"><span aria-hidden="true">${EMOJI[s]||''}</span>${esc(LABEL[s]||s)}</span>`}
 function card(a){const m=[];if(a.where&&a.kind!=='Claude session')m.push(brk(a.where));if(a.since)m.push('started '+ago(a.since));
  if(a.last)m.push('last active '+ago(a.last));if(a.last_run&&!a.pid)m.push('last ran '+ago(a.last_run));if(a.pid)m.push('pid '+esc(a.pid));if(a.tokens)m.push(human(a.tokens)+' tokens');
  return `<li class="agent" data-kind="${esc(a.kind)}"><div class="top">${chip(a.status)}<span class="kind">${a.remote?'📱 Remote · ':''}${esc(a.kind)}</span></div>`+

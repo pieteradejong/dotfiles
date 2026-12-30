@@ -40,6 +40,7 @@ SKIP_FILES = {".DS_Store"}
 _answer = {"t": 0.0, "key": None, "data": None}
 
 CSS = """
+.tp .v-bad{color:var(--bad)}.tp .v-busy{color:var(--busy)}.tp .v-ok{color:var(--ok)}
 .tp-top{margin:6px 0 12px}.tp-stale{color:var(--warn);font-weight:600}
 .tp{display:grid;gap:10px}
 .tp details{background:var(--panel);border:1px solid var(--line);border-radius:12px;min-width:0}
@@ -192,10 +193,11 @@ def _row(t):
     else:
         when = "—<small>folder not found</small>"
     share = round(100 * t["counts"]["current"] / t["pins"]) if t["pins"] else 0
-    icon = "🔴" if t["counts"]["major"] else "🔵" if t["behind"] else "🟢"
+    level = "bad" if t["counts"]["major"] else "busy" if t["behind"] else "ok"
+    icon = {"bad": "⚠", "busy": "↑", "ok": "✓"}[level]
     head = (f'<summary><span class="nm">{soft(esc(t["name"]))}<span class="ds"><br>{esc(t["description"])}</span></span>'
             f'<span class="up">{when}</span>'
-            f'<span class="vd"><b>{icon} {esc(verdict(t))}</b><span class="bar" role="img" aria-label="{share}% of {t["pins"]} pins current">'
+            f'<span class="vd"><b class="v-{level}"><span aria-hidden="true">{icon}</span> {esc(verdict(t))}</b><span class="bar" role="img" aria-label="{share}% of {t["pins"]} pins current">'
             f'<i style="width:{share}%"></i></span><span class="ch">{_chips(t["counts"])}</span></span></summary>')
     if not t["rows"]:
         return f'<details>{head}<div class="in"><p class="muted">Every pin is at the latest stable release.</p></div></details>'

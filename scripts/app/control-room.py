@@ -215,6 +215,7 @@ table.ld th,table.ld td{text-align:left;vertical-align:top;padding:8px 10px;bord
 table.ld th{font-size:12px;color:var(--muted);font-weight:600}
 table.ld td.n{font-weight:650;white-space:nowrap}
 table.ld td.w{min-width:14em}
+.flag.big{font-size:14px;padding:6px 10px}
 .flag{display:inline-block;background:var(--warn-bg);color:var(--warn);border-radius:6px;padding:0 6px;font-size:12px;margin:2px 4px 0 0}
 details summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600}
 @media (max-width:640px){table.ld,table.ld tbody,table.ld tr,table.ld td{display:block;width:auto}
@@ -303,18 +304,18 @@ def models_tile(m):
 def models_page(d):
     o, t, dk = d["ollama"], d["totals"], d["disk"]
     if not o["up"]:
-        status = '<p class="flag">⚠ ' + E(o.get("refused") or f"Ollama is not answering ({o.get('error', 'down')}): `brew services start ollama`") + "</p>"
+        status = '<p class="flag big">⚠ ' + E(o.get("refused") or f"Ollama is not answering ({o.get('error', 'down')}): `brew services start ollama`") + "</p>"
     else:
         status = ""
     if o["loaded"]:
-        cards = "".join(f'<li class="agent"><div class="top"><span class="st s-running">🧠 in memory</span>'
+        cards = "".join(f'<li class="agent"><div class="top"><span class="st s-busy"><span aria-hidden="true">…</span>in memory</span>'
                         f'<span class="kind">{E(m["role"] or "not in the lineup")}</span></div>'
                         f'<div class="name">{A.brk(m["name"])}</div>'
                         f'<div class="meta">{gb(m["vram_gb"])} in memory · {E(until(m["unloads_in_s"]))}</div></li>'
                         for m in o["loaded"])
         mem = f'<ul class="list">{cards}</ul>'
     else:
-        mem = '<p class="muted">⚪ Nothing loaded' + (" (Ollama is down)" if not o["up"] else "") + ".</p>"
+        mem = '<p class="muted">Nothing loaded' + (" (Ollama is down)" if not o["up"] else "") + ".</p>"
     rows = "".join(
         f'<tr><td class="n">{A.brk(m["name"])}'
         + "".join(f'<br><span class="flag">⚠ {E(f)}</span>' for f in m["flags"]) + "</td>"
@@ -332,7 +333,7 @@ def models_page(d):
     hhead = "<tr><th>Repo</th><th>On disk</th><th>Snapshots</th><th>Changed</th></tr>"
     foot = [f'Ollama {E(o["version"])}' if o.get("version") else "Ollama down"]
     if dk:
-        foot.append(f'{"🟡 " if dk["free_gb"] < dk["floor_gb"] else ""}{gb(dk["free_gb"])} free of {gb(dk["total_gb"])} '
+        foot.append(f'{"⚠ low: " if dk["free_gb"] < dk["floor_gb"] else ""}{gb(dk["free_gb"])} free of {gb(dk["total_gb"])} '
                     f'(llm update keeps {dk["floor_gb"]:g} GB)')
     foot.append("lineup: config/llm/lineup · commands: llm models, llm free (docs/llm.md)")
     body = (f'<h1>Models</h1><p class="muted">as of {E(d["generated"].replace("T", " "))} · refreshes every 10 s · '
@@ -374,7 +375,7 @@ def launchd_page(rows, inv, timeline="", now=None):
             f'<div class="tbl"><table class="ld">{head}{"".join(tr(r) for r in rows)}</table></div>'
             f'<h2 class="sec">Flagged plists ({len(flagged)})</h2>'
             + (f'<div class="tbl"><table class="ld">{phead}{plist_rows(flagged)}</table></div>' if flagged
-               else '<p class="muted">🟢 None flagged.</p>')
+               else f'<p>{kit.chip("ok", "None flagged")}</p>')
             + f'<details><summary>All other plists ({len(rest)})</summary>'
             f'<div class="tbl"><table class="ld">{phead}{plist_rows(rest)}</table></div></details>')
     return shell("Launchd", "launchd", body)

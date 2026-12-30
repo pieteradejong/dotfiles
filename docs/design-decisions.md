@@ -5384,3 +5384,30 @@ with 2.87:1 against a needed 4.5, then restored. Lowest real pairs: text 5.28:1 
 fade in the nav; replaced by a fixed colour). Screenshots looked at: Home on phone, tablet, desktop light and dark;
 Flows and Agents on tablet. NOT YET: the rendered pages measured in a browser (the test computes from the tokens);
 the other tabs' parts; the whole `./test.sh`.
+
+## D133 — Every tab takes Home's look through one shared layer; navy is the accent · 2026-12-30
+
+**Problem.** After D132 Home had the new look and the other tabs had only its colours: round pills, emoji dots for
+state, three body sizes (14, 15 and 16 px) and three title sizes. Pieter saw Home and asked for every tab to be
+consistent with it, with navy as the accent.
+
+**Decision.** `kit.LOOK_CSS` is added by `kit.shell()` after a tab's own stylesheet, so it wins where they disagree:
+16 px text at line height 1.5, one title size, section headings in the label recipe, corners of 2 px (boxes) and 4 px
+(chips, buttons), sub-menu links 46 px tall. The state symbols of the Agents and Launchd chips, the Models and
+Templates tabs and the Memory page are drawn symbols now. Navy stays the accent, decided.
+
+**Rejected.**
+- *Rewrite each tab's stylesheet.* Seven files and eight sets of rules to keep alike by hand; one layer keeps them
+  alike by construction, and a tab that needs to differ can still out-specify it.
+- *Rebuild each tab's markup to Home's parts* (tiles, ruled lists). The tabs are tables, timelines and maps: their
+  forms fit their data. Consistency here is type, colour, corners and how a state is shown.
+
+**Cost.** The layer overrides by order, so a new tab rule on the same selector loses silently; `docs/STYLES.md` says
+so. Maintenance and Audit keep their small coloured squares beside the state word. The Audit and Memory charts keep
+their own series colours.
+
+**Verified:** 2026-12-30. `python3 scripts/app/test-control-room.py`: 57 OK, with new assertions that the Launchd
+page holds no emoji dot and the chips carry a symbol. Mobile audit on nine pages (`/`, the seven other tabs,
+`/memory`), five devices: 0 FAIL, exit 0. Its first run failed on Maintenance (code text at 11.96 px, sub-menu links
+24 px tall) from the layer itself; both fixed in the layer. Tablet screenshots of Launchd, Audit and Maintenance
+looked at. NOT YET: phone screenshots of every tab looked at one by one; the whole `./test.sh`.

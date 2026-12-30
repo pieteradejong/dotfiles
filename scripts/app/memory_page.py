@@ -180,7 +180,7 @@ def body(samples, now):
         return ('<section><p>No samples yet. launchd adds one every 10 minutes '
                 '(<code>com.pieterdejong.memwatch</code>); <code>memwatch --sample</code> adds one now.</p></section>')
     s = samples[-1]
-    level = {1: "🟢 normal", 2: "🟡 warn", 4: "🔴 critical"}.get(s.get("level"), "unknown")
+    level = {1: "✓ normal", 2: "⚠ warn", 4: "✗ critical"}.get(s.get("level"), "unknown")
     age = int((now - s["t"]) / 60)
     stale = f' <strong>⚠ {age} minutes old: is memwatch running?</strong>' if age > 45 else ""
     tiles = "".join(f'<div class="tile"><div class="tl">{a}</div><div class="tv">{b}</div><div class="ts">{c}</div></div>' for a, b, c in (

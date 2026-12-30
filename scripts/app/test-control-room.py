@@ -694,7 +694,9 @@ class ServerTest(ServerBase):
         r, body = self.get("/launchd")
         self.assertEqual(r.status, 200)
         self.assertIn("next: <code>read its log, then run it again: launchctl kickstart gui/$(id -u)/com.pieterdejong.broken</code>", body)
-        self.assertIn("🟡 known issue", body)
+        self.assertIn('<span class="st s-known"><span aria-hidden="true">⚠</span>known issue</span>', body)
+        for emoji in "🔴🟡🟢🔵⚫⚪":                              # a state is never an emoji dot (D133)
+            self.assertNotIn(emoji, body)
         for text in ("broken", "gdrive FAIL, dev OK", "failed · 2026-11-22 03:00:00",  # the daily report's result
                      "own, not in the register",                                       # web and planned
                      "in the register, but no plist installed",                         # gone
@@ -778,7 +780,7 @@ class TemplatesTest(ServerBase):
         self.assertEqual(r.status, 200)
         for text in ("<title>Templates · Control room</title>", '<a href="/templates" aria-current=page><span aria-hidden="true">🧩</span>Templates</a>',
                      "Versions checked 2026-11-20 (2 days ago)", "2 templates, 5 pins: 2 current, 2 behind (1 major), 1 held on purpose",
-                     "<b>🔴 2 updates (1 major)</b>", "<b>🟢 up to date</b>", "2026-11-10 · 12 days ago<small>newest file date (not a git repo)",
+                     '<b class="v-bad"><span aria-hidden="true">⚠</span> 2 updates (1 major)</b>', '<b class="v-ok"><span aria-hidden="true">✓</span> up to date</b>', "2026-11-10 · 12 days ago<small>newest file date (not a git repo)",
                      "<td>7.0.0</td><td>8.1.0</td>", "hold &lt;6.1.0: peer range", "A web thing", "this page changes nothing"):
             self.assertIn(text, page)
         self.assertNotIn(EVIL, page)
