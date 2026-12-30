@@ -4,6 +4,17 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-30 — Every tab in Home's look, and a public version with invented data (D133, D134)
+
+- **One look** (D133): a shared layer of rules gives every tab Home's type, corners and state symbols; navy is the accent.
+- **A public version** (D134): `scripts/app/simulate.py` runs the real app over an invented machine and saves eight
+  days of every tab as static pages, each with a "Simulated data" banner and "© 2026 Coevian" in banner and footer.
+  The pages and their checks are in a new repo, `control-room-demo`.
+- **Checked:** 63 tests OK here; the demo repo's `./test.sh` 4 of 4; mobile audit of the static pages 0 FAIL, 0 WARN.
+- **Unverified:** the demo repo's CI (GitHub did not start the jobs: an account billing message); the whole `./test.sh`.
+- **Open** (in `TODO.md`): the demo repo is still private, because the GitHub settings check exits 1 and its fix needs
+  an OK; a host for a live URL; the billing message.
+
 ## 2026-12-30 — A Templates tab, a daily template check, "last ran" on every job, and a new look (D130–D132)
 
 - **Templates tab** (D130): an eighth control-room tab, `/templates`. Per curated template: last commit, a verdict, the

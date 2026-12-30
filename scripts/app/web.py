@@ -301,7 +301,7 @@ class Pages(kit.App):
         if path == "/dashboard":  # the Audit tab (D125)
             if not reports.parent.is_dir():
                 return self.send(404, "no audit reports folder yet (scripts/security-audit.sh)\n", "text/plain")
-            return self.send(200, DASH.page(reports.parent, DR.CLEANUP_LOG))
+            return self.send(200, DASH.page(reports.parent, DR.CLEANUP_LOG, DR.now().strftime("%Y-%m-%d %H:%M")))
         if path == "/api/flows/live":  # which flows have a process now (D129)
             return self.send(200, json.dumps(FLOWS.live()), "application/json")
         if path == "/flows":  # the Flows tab: map, Scripts graph, Run history, DAGs (D89, D95, D125)

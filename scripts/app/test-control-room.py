@@ -1129,6 +1129,80 @@ class ModelsUnitTest(unittest.TestCase):
         self.assertIsNone(self.m._until("garbage", ref))
 
 
+class SimulateTest(unittest.TestCase):
+    """simulate.py: the public pages are drawn from an invented machine, labelled, and hold nothing real (D134)."""
+
+    SIM = Path(__file__).resolve().parent / "simulate.py"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.out = Path(cls.tmp.name) / "site"
+        cls.made = subprocess.run([sys.executable, str(cls.SIM), "--out", str(cls.out), "--days", "2", "--holder", "Acme & Co"],
+                                 capture_output=True, text=True, timeout=300, check=False)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def pages(self):
+        return sorted(self.out.glob("f*/*.html"))
+
+    def test_two_days_of_every_tab_are_written(self):
+        self.assertEqual(self.made.returncode, 0, self.made.stderr)
+        self.assertIn("[2/2]", self.made.stdout)
+        for k in (0, 1):
+            for tab in ("index", "agents", "launchd", "models", "maintenance", "dashboard", "flows", "templates"):
+                self.assertTrue((self.out / f"f{k}" / f"{tab}.html").is_file(), f"f{k}/{tab}.html")
+        self.assertIn("f0/index.html", (self.out / "index.html").read_text())
+
+    def test_every_page_has_the_banner_the_footer_and_noindex(self):
+        self.assertGreater(len(self.pages()), 20)
+        for p in self.pages():
+            text = p.read_text()
+            self.assertRegex(text, r'<body[^>]*><div class="sim" role="note"><b>Simulated data</b>', p.name)
+            self.assertEqual(text.count("© 2026 Acme &amp; Co"), 2, p.name)   # the banner and the footer
+            self.assertIn('<footer class="site">© 2026 Acme &amp; Co · Simulated data', text)
+            self.assertIn('<meta name="robots" content="noindex">', text)
+            self.assertNotIn('http-equiv="refresh"', text)
+
+    def test_nothing_of_this_machine_or_the_private_app_is_in_a_page(self):
+        import getpass
+        for p in sorted(self.out.rglob("*")):
+            if p.is_file():
+                text = p.read_text()
+                for real in (str(Path.home()), getpass.getuser(), "com.pieterdejong", "/var/folders/", "private/registers", "do not publish", "?t="):
+                    self.assertNotIn(real, text, f"{p.name}: {real}")
+        self.assertIn("com.example.backup-photos", (self.out / "f0" / "api-agents.json").read_text())
+
+    def test_links_stay_inside_the_day_and_the_page_rolls_to_the_next(self):
+        for p in self.pages():
+            text = p.read_text()
+            for target in re.findall(r'href="([^"#][^"]*)"', text) + re.findall(r"fetch\('([^']*)'", text):
+                self.assertNotRegex(target, r"^(/|[a-z]+:)", f"{p.name}: {target}")
+                self.assertTrue((p.parent / target.split("#")[0]).is_file(), f"{p.name}: {target}")
+        self.assertIn('var next="../f1/flows.html"', (self.out / "f0" / "flows.html").read_text())
+        self.assertIn('var next="../f0/flows.html"', (self.out / "f1" / "flows.html").read_text())
+        self.assertIn("Day 2 of 2", (self.out / "f1" / "index.html").read_text())
+
+    def test_the_story_is_the_invented_one_and_the_clock_is_the_storys(self):
+        home = (self.out / "f0" / "index.html").read_text()
+        self.assertIn("as of 2026-03-02 09:00:00", home)
+        self.assertNotIn(f"{datetime.now():%Y-%m-%d}", "".join(p.read_text() for p in self.pages()))
+
+    def test_a_folder_it_did_not_write_is_left_alone_and_bad_arguments_exit_2(self):
+        other = Path(self.tmp.name) / "mine"
+        other.mkdir()
+        (other / "keep.txt").write_text("keep")
+        r = subprocess.run([sys.executable, str(self.SIM), "--out", str(other), "--days", "1"], capture_output=True, text=True, timeout=300, check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("left alone", r.stderr)
+        self.assertEqual((other / "keep.txt").read_text(), "keep")
+        for bad in (["--days", "9"], ["--seconds", "1"], ["--holder", "<b>"], []):
+            r = subprocess.run([sys.executable, str(self.SIM), *(["--out", str(other)] if bad else []), *bad], capture_output=True, text=True, timeout=60, check=False)
+            self.assertEqual(r.returncode, 2, bad)
+
+
 class CliTest(Base):
     def test_print_url_and_bad_token_file(self):
         tf = self.t / "cfg" / "token"

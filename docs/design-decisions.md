@@ -5411,3 +5411,41 @@ page holds no emoji dot and the chips carry a symbol. Mobile audit on nine pages
 `/memory`), five devices: 0 FAIL, exit 0. Its first run failed on Maintenance (code text at 11.96 px, sub-menu links
 24 px tall) from the layer itself; both fixed in the layer. Tablet screenshots of Launchd, Audit and Maintenance
 looked at. NOT YET: phone screenshots of every tab looked at one by one; the whole `./test.sh`.
+
+## D134 — A public version of the control room is the real app drawn over an invented machine · 2026-12-30
+
+**Problem.** Pieter asked for a public version of the control room with simulated data, in a public GitHub repo, as a
+portfolio piece: a highlighted banner saying all data is simulated, and "© Coevian" with this year in the banner and
+the footer. The app reads one real Mac, and nothing of that Mac may be published.
+
+**Decision.** `scripts/app/simulate.py` builds a throwaway folder that stands in for a whole Mac (launchd jobs, Claude
+sessions with token counts, daily reports, audits, a cleanup log, a flows catalog, templates, models), points every
+input of the real app at it through the same environment variables the tests use, and saves each tab for eight days
+of an invented week as static pages. The story has one failure and its fix: a backup fails on day 4, is repaired on
+day 6. The pages roll to the same tab of the next day in the browser, with a Pause button. Each page gets the banner
+in its own HTML, the footer, and `noindex`. The app's label prefix is shown as `com.example.`, wording that is only
+true of the private app is replaced, and the run fails and keeps nothing if this machine's user name, home folder or
+host name is in any page. The pages live in their own repo, `control-room-demo`, with checks of their own.
+
+**Rejected.**
+- *Scrub real pages.* One missed name is a leak. Invented input cannot leak what it never held.
+- *Draw mock pages by hand or in the browser.* They would drift from the app and show nothing true about it.
+- *Keep the pages in this repo* (`dotfiles/simulated/`). 3.8 MB of generated HTML in a tooling repo, and a deploy would
+  be tied to its branches.
+- *Scaffold from the `static-site` template.* Its checks forbid inline style and script, which the app's pages use.
+- *Make the new repo public at once.* The rule is private first; see Verified.
+
+**Cost.** The pages go stale when the app changes: `./build.sh` in the demo repo writes them again, by hand. The
+simulated Memory page has no samples. One wording table in the generator must follow the app's own sentences. The
+`LICENSE` of the demo repo names Pieter de Jong, as the gate requires, while the pages say "© 2026 Coevian".
+
+**Verified:** 2026-12-30. `python3 scripts/app/test-control-room.py`: 63 OK, six of them new (`SimulateTest`: two days
+generated, banner twice per page with an escaped holder name, no home path, user name, `com.pieterdejong`, token or
+today's date in any file, every link resolves, a folder it did not write is left alone, bad arguments exit 2). The
+first full run failed its own scan (the label prefix split for wrapping) and was fixed. Demo repo `./test.sh`: 4 of 4
+steps; mobile audit on eight static pages, five devices: 0 FAIL, 0 WARN, exit 0; desktop and phone screenshots looked
+at. Pushed to GitHub as **private** (`3db4f86`); `gitleaks git`: no leaks; committer identities noreply only.
+NOT YET: the repo is not public. `github-security-sweep.sh --check` exits 1 (three private repos, this one included,
+need Dependabot alerts on), and `--apply` changes GitHub settings, which needs Pieter's OK. The demo repo's CI did not
+run: GitHub refused to start the jobs for an account billing reason (Actions on a private repo), so CI there is
+unproven. No host is chosen, so there is no live URL. The whole `./test.sh` here in one run.
