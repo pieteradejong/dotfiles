@@ -31,7 +31,7 @@ _files = {}
 _answer = {"t": 0.0, "key": None, "data": None}
 
 CSS = """
-a.use-jump{display:inline-block;padding:11px 0;color:var(--ink);font-size:15px}
+a.use-jump{display:inline-block;padding:13px 0;color:var(--ink);font-size:15px}
 h2.sec{font-size:17px;margin:18px 0 8px}
 details.use-d summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600}
 .use-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:10px 0}

@@ -12,15 +12,17 @@ Order:  the longest failing streak first, then the order the rows came in.
 """
 import os
 import plistlib
+import re
 import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
-from kit import esc
+from kit import ago, esc
 
 PLUTIL = os.environ.get("PLUTIL", "/usr/bin/plutil")
 PAST_DAYS = 7
+_plists = {}  # path -> ((mtime, size), parsed): a job file is parsed again only when it changes
 AHEAD_HOURS = 24
 BAND = 12  # more runs than this in the window are drawn as one band, not as ticks
 BAD = ("failed", "missing")
@@ -47,7 +49,7 @@ CSS = """
 .tl-strip .run{fill:var(--busy)}.tl-strip .band{fill:var(--busy);opacity:.35}
 .tl-strip .on{fill:var(--ok)}.tl-strip .off{fill:var(--bad)}
 .tl-axis{display:flex;justify-content:space-between}
-.tl-when{font-size:13px;color:var(--muted);overflow-wrap:break-word;min-width:0}
+.tl-when{font-size:13px;color:var(--muted);overflow-wrap:break-word;min-width:0}.tl-last{display:block;font-size:12px}
 .tl-key{font-size:13px;color:var(--muted);margin:6px 0;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
 .tl-key span{display:inline-flex;gap:4px;align-items:center}.tl-key i{display:inline-block;box-sizing:border-box;width:16px;height:16px;border-radius:4px;border:1px solid transparent;font:600 12px/14px -apple-system,sans-serif;text-align:center}
 @media (max-width:760px){.tl-row{grid-template-columns:auto 1fr}.tl-name,.tl-when{grid-column:1/-1}
@@ -60,9 +62,18 @@ def load_plist(agents_dir, label):
     files launchd accepts (a comment holding "--"), so those are normalised by plutil first."""
     path = Path(agents_dir) / f"{label}.plist"
     try:
+        st = path.stat()
+        sig = (st.st_mtime_ns, st.st_size)
+        if _plists.get(str(path), (None,))[0] == sig:
+            return _plists[str(path)][1]
         raw = path.read_bytes()
     except OSError:
         return {}
+    _plists[str(path)] = (sig, _parse(raw, path))
+    return _plists[str(path)][1]
+
+
+def _parse(raw, path):
     for attempt in (0, 1):
         try:
             p = plistlib.loads(raw)
@@ -76,6 +87,39 @@ def load_plist(agents_dir, label):
             except (OSError, subprocess.SubprocessError):
                 return {}
     return {}
+
+
+_REDIRECT = re.compile(r'''>>?\s*(?:"([^"]+)"|([^\s;&|"'<>]+))''')
+
+
+def log_paths(p, home=None):
+    """Where a job writes: StandardOutPath, StandardErrorPath and the targets of > and >> in its command."""
+    home = str(home or Path.home())
+    found = [p.get(k) for k in ("StandardOutPath", "StandardErrorPath")]
+    for arg in p.get("ProgramArguments") or []:
+        if isinstance(arg, str) and ">" in arg:
+            found += [a or b for a, b in _REDIRECT.findall(arg)]
+    out = []
+    for f in found:
+        if not isinstance(f, str) or f.startswith(("&", "/dev/")):
+            continue
+        f = f.replace("${HOME}", home).replace("$HOME", home)
+        f = home + f[1:] if f.startswith("~/") else f
+        if f.startswith("/") and "$" not in f and f not in out:
+            out.append(f)
+    return out
+
+
+def last_activity(p, home=None):
+    """When the job last wrote to one of its logs, as a timestamp; None when it has no log or none exists.
+    A job that writes nothing on a run is not seen here; the daily report's last run covers those."""
+    times = []
+    for f in log_paths(p, home):
+        try:
+            times.append(os.stat(f).st_mtime)
+        except OSError:
+            continue
+    return max(times) if times else None
 
 
 def schedule(p):
@@ -163,6 +207,7 @@ def rows(launchd_rows, all_days, agents_dir, now):
         hist = history(all_days, r["label"], now.date())
         ahead = list(runs_between(s, now, now + timedelta(hours=AHEAD_HOURS)))
         out.append({"label": r["label"], "name": r["name"], "status": r["status"], "schedule": s, "hist": hist,
+                    "last": r.get("last"),
                     "streak": streak(hist), "ahead": ahead, "next": next_run(s, now), "order": i})
     out.sort(key=lambda t: (-t["streak"], t["order"]))
     return out
@@ -228,12 +273,16 @@ def render(trows, now):
     head = ('<div class="tl-row tl-head"><div class="tl-name">Job</div><div class="tl-past" aria-hidden="true">'
             + "".join(f'<i title="{d.isoformat()}">{WEEKDAY[d.weekday()][0]}</i>' for d in days)
             + '</div><div class="tl-strip tl-axis" aria-hidden="true"><span>now</span><span>+6h</span><span>+12h</span>'
-            '<span>+18h</span><span>+24h</span></div><div class="tl-when">Next run</div></div>')
+            '<span>+18h</span><span>+24h</span></div><div class="tl-when">Next run · last ran</div></div>')
     body = []
     for t in trows:
         flag = f'<span class="streak">failing {t["streak"]} day{"" if t["streak"] == 1 else "s"}</span>' if t["streak"] else ""
+        last = ("running now" if t["status"] == "running" and t["schedule"]["kind"] != "always"
+                else f'{"last output" if t["schedule"]["kind"] == "always" else "ran"} {ago((now - t["last"]).total_seconds())}'
+                if t.get("last") else "")
         body.append(f'<div class="tl-row"><div class="tl-name">{esc(t["name"])}{flag}</div>{_past(t["hist"])}'
-                    f'<div class="tl-strip">{_strip(t, now)}</div><div class="tl-when">{esc(when(t, now))}</div></div>')
+                    f'<div class="tl-strip">{_strip(t, now)}</div><div class="tl-when">{esc(when(t, now))}'
+                    + (f'<span class="tl-last">{esc(last)}</span>' if last else "") + "</div></div>")
     key = "".join(f'<span><i class="{c}">{GLYPH[c]}</i>{esc(w)}</span>' for c, w in (
         ("d-ok", "ok"), ("d-bad", "failed or missing"), ("d-known", "known issue or pending"),
         ("d-idle", "not due"), ("d-none", "no report")))

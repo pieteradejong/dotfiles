@@ -492,6 +492,15 @@ def render_coverage(d):
             f'<h3>Not backed up anywhere</h3><ul class="gaps">{nb}</ul>')
 
 
+def ran_ago(last_run, now=None):
+    """" · 2 d ago" for a flow's last run ("YYYY-MM-DD HH:MM"); "" when there is none."""
+    try:
+        at = datetime.strptime(last_run or "", "%Y-%m-%d %H:%M")
+    except ValueError:
+        return ""
+    return f' <span class="muted">· {E(kit.ago(((now or DR.now()).replace(tzinfo=None) - at).total_seconds()))}</span>'
+
+
 def card(f):
     note = f'<p>{E(f["note"])}</p>' if f["note"] else ""
     det = f'<p class="muted">{E(" · ".join(f["details"]))}</p>' if f["details"] else ""
@@ -499,7 +508,7 @@ def card(f):
             f'<dl><dt>When</dt><dd>{E(trigger_text(f["trigger"]))}</dd>'
             f'<dt>Runs</dt><dd><code>{E(f["script"])}</code></dd>'
             + (f'<dt>Log</dt><dd><code>{E(f["log"])}</code></dd>' if f["log"] else "")
-            + f'<dt>Last run</dt><dd>{E(f["last_run"] or "unknown")}</dd></dl>{det}{note}</article>')
+            + f'<dt>Last run</dt><dd>{E(f["last_run"] or "unknown")}{ran_ago(f["last_run"])}</dd></dl>{det}{note}</article>')
 
 
 CSS = """
@@ -586,9 +595,12 @@ addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(document.qu
 const svg=document.querySelector('svg.map'),detail=document.getElementById('detail');
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function chip(s){return `<span class="chip s-${s.replace(/[^a-z0-9]+/g,'-')}">${esc(s)}</span>`}
+function agoText(t){const s=Math.floor((Date.now()-Date.parse(t.replace(' ','T')))/1000);if(isNaN(s))return'';
+ return s<60?'just now':s<3600?Math.floor(s/60)+' min ago':s<86400?Math.floor(s/3600)+' h ago':s<1209600?Math.floor(s/86400)+' d ago':
+  s<5184000?Math.floor(s/604800)+' w ago':s<63072000?Math.floor(s/2592000)+' mo ago':Math.floor(s/31536000)+' y ago'}
 function flowHtml(f){return `<p>${chip(f.status)} <b>${esc(f.name)}</b></p><p><span class="muted">Runs</span> <code>${esc(f.script)}</code>`+
  (f.log?`<br><span class="muted">Log</span> <code>${esc(f.log)}</code>`:'')+
- `<br><span class="muted">Last run</span> ${esc(f.last_run||'unknown')}`+
+ `<br><span class="muted">Last run</span> ${esc(f.last_run||'unknown')}${f.last_run?' <span class="muted">· '+esc(agoText(f.last_run))+'</span>':''}`+
  (f.details.length?`<br><span class="muted">${esc(f.details.join(' · '))}</span>`:'')+
  (f.note?`<br>${esc(f.note)}`:'')+'</p>'}
 function select(g){svg.querySelectorAll('.node').forEach(n=>n.classList.remove('sel'));g.classList.add('sel');

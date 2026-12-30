@@ -198,6 +198,15 @@ class App(unittest.TestCase):
         cat.write_text("{not json")
         self.assertFalse(flows.live(cat, lc)["ok"])
 
+    def test_a_flow_card_says_how_long_ago_it_ran(self):
+        from datetime import datetime
+
+        import flows
+        now = datetime(2026, 12, 29, 13, 0)
+        self.assertEqual(flows.ran_ago("2026-12-27 12:00", now), ' <span class="muted">· 2 d ago</span>')
+        self.assertEqual(flows.ran_ago("2026-12-29 12:55", now), ' <span class="muted">· 5 min ago</span>')
+        self.assertEqual((flows.ran_ago("", now), flows.ran_ago(None, now), flows.ran_ago("soon", now)), ("", "", ""))
+
     def test_flows_tab_without_a_catalog_says_so(self):
         import flows
         page = flows.page(Path(self.tmp.name) / "no-such-catalog.json")

@@ -5307,3 +5307,41 @@ an invented report and invented folders, with bad rows dropped and nothing writt
 stale and missing reports). `python3 scripts/test-maintenance-app.py`: 20 OK. On the real report of 2026-12-27 the tab
 showed 10 templates, 215 pins, 166 current, 36 behind (3 major), 13 held. Mobile audit on `/templates`, five devices
 and a throttled load: `0 FAIL · 0 WARN`, exit 0; phone and tablet screenshots looked at. NOT YET: the whole `./test.sh`.
+
+## D131 — The template check runs daily and skips itself when fresh; every job says when it last ran · 2026-12-30
+
+**Problem.** The Templates tab (D130) was as old as the Sunday audit, up to a week. Pieter asked for a daily launchd
+check that also suits a job whose nature is "every startup", with a check of whether a run is needed, and for a note on
+every job in every category saying when it last happened ("1hr, 2days, 2w").
+
+**Decision.**
+- `com.pieterdejong.templateversions` runs `template-versions.py --quiet --out ~/dev/audit-reports --if-older 20` at
+  08:30 and at load (login). `--if-older HOURS` looks at the newest `template-versions-*.tsv` in the folder first and
+  exits 0 without a fetch when it is younger. So the need is decided per run from the report itself: a login, a wake
+  and the daily time make one check a day. The Sunday audit keeps its own run.
+- One wording for "how long ago", `kit.ago`: just now, min, h, d (under 2 weeks), w (under 60 days), mo, y. The Agents
+  tab's own copy and its browser twin follow it.
+- A job's last run is the time it last wrote to its own log (`StandardOutPath`, `StandardErrorPath`, and the targets of
+  `>` and `>>` in its command, read from its plist), or the daily report's last run when that is newer or there is no
+  log. Shown on the Launchd timeline and table, the Agents cards of launchd jobs, and the Flows cards and map detail.
+  An always-on job says "last output", since it does not "run" at a time.
+
+**Rejected.**
+- *A stamp file for "already ran today".* A second fact that can disagree with the report; the report's own time is
+  the thing the tab needs to be fresh.
+- *Run at every login without the check.* About 215 registry lookups per login and per wake for the same answer.
+- *`launchctl print` for the last run.* It gives the last exit, not a time; an hour-level run log is still a TODO.
+- *Only the daily report's last run.* It is a day old by design and has no time for jobs that never failed or ran before 07:00.
+
+**Cost.** A job that writes nothing on a run shows the daily report's time, or no note at all (third-party agents
+mostly). A log's time is its last write, so a long job shows its latest line, not its start. The job asks npm, PyPI,
+endoflife.date, jsDelivr and GitHub once a day, with package names only.
+
+**Verified:** 2026-12-30. `python3 scripts/test-template-versions.py`: 16 OK (new: a fresh report makes the run exit 0
+with a dead registry never asked; a 30-hour-old one is checked again; bad usage exits 2).
+`python3 scripts/app/test-control-room.py`: 53 OK (new: the wording at each boundary, the log paths read from a plist,
+the notes on the timeline and table). `python3 scripts/test-maintenance-app.py`: 21 OK. Installed: `plutil -lint` OK,
+`cmp` with `macos/` identical, `launchctl bootstrap` exit 0; the first run wrote `template-versions-2026-12-30.tsv`
+(218 pins; exit 1, a finding), a second `kickstart` printed "fresh … nothing checked" and exit 0. Real jobs: 17 of 18
+have a note (`rcdev*` from the daily report). Mobile audit on `/launchd`, `/agents`, `/flows`, `/templates`, `/`: 0 FAIL,
+exit 0. NOT YET: a run at a real login and at 08:30; the whole `./test.sh`.

@@ -29,6 +29,7 @@ from pathlib import Path
 import daily as DR  # AGENTS_DIR, REGISTER, now
 import kit
 import status as S
+import timeline as TL  # a job's plist and when it last wrote to its log (D131)
 import usage as U  # Claude Code token counts (D127)  # the one rule for a job's state (D123), and launchctl_list
 
 REPO = Path(__file__).resolve().parents[2]  # scripts/app/agents-app.py → the repo root
@@ -249,8 +250,10 @@ def launch_agents(procs, reg, cat):
             detail.append(f"last exit {code}" + (" (fine for this job)" if v["state"] == "found" else ""))
         if v["state"] == "known" or (v["state"] == "failed" and code in (None, 0)):
             detail.append(v["why"])
+        wrote = TL.last_activity(TL.load_plist(DR.AGENTS_DIR, label)) if kind in ("Our agent", "Third-party agent") else None
         rows.append({"id": f"launchd:{label}", "kind": kind, "name": name, "purpose": purpose,
                      "status": status, "where": label, "pid": pid, "since": None, "last": None,
+                     "last_run": iso(datetime.fromtimestamp(wrote).replace(microsecond=0)) if wrote else None,
                      "status_since": None, "detail": detail, "remote": False,
                      "verdict": v["state"], "why": v["why"], "next": v["next"]})
     # installed (a plist in ~/Library/LaunchAgents) but not loaded
@@ -302,14 +305,7 @@ def collect():
 def ago(t, ref):
     if not t:
         return ""
-    s = int((ref - datetime.fromisoformat(t)).total_seconds())
-    if s < 60:
-        return "just now"
-    if s < 3600:
-        return f"{s // 60} min ago"
-    if s < 86400:
-        return f"{s // 3600} h ago"
-    return f"{s // 86400} d ago"
+    return kit.ago((ref - datetime.fromisoformat(t)).total_seconds())
 
 
 def chip(status):
@@ -328,6 +324,8 @@ def card(a, ref):
         meta.append(f'started {E(ago(a["since"], ref))}')
     if a["last"]:
         meta.append(f'last active {E(ago(a["last"], ref))}')
+    if a.get("last_run") and not a["pid"]:
+        meta.append(f'last ran {E(ago(a["last_run"], ref))}')
     if a["pid"]:
         meta.append(f'pid {E(str(a["pid"]))}')
     if a.get("tokens"):
@@ -378,11 +376,12 @@ let f=(location.hash.slice(1)in FILTERS)?location.hash.slice(1):'agents',q='';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const brk=s=>esc(s).replace(/([./])/g,'$1<wbr>');
 function ago(t){if(!t)return'';const s=Math.floor((Date.now()-Date.parse(t))/1000);
- return s<60?'just now':s<3600?Math.floor(s/60)+' min ago':s<86400?Math.floor(s/3600)+' h ago':Math.floor(s/86400)+' d ago'}
+ return s<60?'just now':s<3600?Math.floor(s/60)+' min ago':s<86400?Math.floor(s/3600)+' h ago':s<1209600?Math.floor(s/86400)+' d ago':
+  s<5184000?Math.floor(s/604800)+' w ago':s<63072000?Math.floor(s/2592000)+' mo ago':Math.floor(s/31536000)+' y ago'}
 function human(n){for(const[l,u]of[[1e9,'B'],[1e6,'M'],[1e3,'k']])if(n>=l){const v=n/l;return(v>=100?v.toFixed(0):v.toFixed(1))+u}return String(n)}
 function chip(s){return `<span class="st s-${s.replace(/[^a-z]+/g,'-')}">${EMOJI[s]||''} ${esc(LABEL[s]||s)}</span>`}
 function card(a){const m=[];if(a.where&&a.kind!=='Claude session')m.push(brk(a.where));if(a.since)m.push('started '+ago(a.since));
- if(a.last)m.push('last active '+ago(a.last));if(a.pid)m.push('pid '+esc(a.pid));if(a.tokens)m.push(human(a.tokens)+' tokens');
+ if(a.last)m.push('last active '+ago(a.last));if(a.last_run&&!a.pid)m.push('last ran '+ago(a.last_run));if(a.pid)m.push('pid '+esc(a.pid));if(a.tokens)m.push(human(a.tokens)+' tokens');
  return `<li class="agent" data-kind="${esc(a.kind)}"><div class="top">${chip(a.status)}<span class="kind">${a.remote?'📱 Remote · ':''}${esc(a.kind)}</span></div>`+
  `<div class="name">${brk(a.name)}</div><div class="purpose">${brk(a.purpose)}</div><div class="meta">${m.join(' · ')}</div>`+
  ((a.card_detail??a.detail).length?`<ul class="det">${(a.card_detail??a.detail).map(x=>'<li>'+esc(x)+'</li>').join('')}</ul>`:'')+'</li>'}

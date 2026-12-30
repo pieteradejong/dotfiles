@@ -15,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import urllib.parse
 from pathlib import Path
@@ -116,6 +117,27 @@ class Check(unittest.TestCase):
         lines = (out_dir / "template-versions-2030-01-02.tsv").read_text().splitlines()
         cols = lines[0].split("\t")
         return {r["name"]: r for r in (dict(zip(cols, x.split("\t"))) for x in lines[1:])}
+
+    def test_if_older_skips_a_fresh_report_and_runs_on_an_old_one(self):
+        t = self.node_template()
+        out = self.f.tmp / "out"
+        p = self.f.run([t], "--out", str(out), "--if-older", "20")      # no report yet: it checks
+        self.assertEqual(p.returncode, 1, p.stderr)
+        report = out / "template-versions-2030-01-02.tsv"
+        first = report.stat().st_mtime_ns
+        p = self.f.run([t], "--out", str(out), "--if-older", "20", NPM_REGISTRY="file:///nonexistent")
+        self.assertEqual(p.returncode, 0, p.stderr)                     # fresh: nothing fetched, so the dead registry is never asked
+        self.assertIn("fresh: the newest report", p.stdout)
+        self.assertIn("nothing checked", p.stdout)
+        self.assertEqual(report.stat().st_mtime_ns, first)
+        old = time.time() - 30 * 3600
+        os.utime(report, (old, old))
+        p = self.f.run([t], "--out", str(out), "--if-older", "20")      # 30 h old: checked and written again
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertGreater(report.stat().st_mtime, old + 3600)
+        for bad in (["--if-older", "20"], ["--out", str(out), "--if-older", "soon"], ["--out", str(out), "--if-older", "-1"],
+                    ["--out", str(out), "--if-older", "20", "--apply"]):
+            self.assertEqual(self.f.run([t], *bad).returncode, 2, bad)
 
     def test_npm_classes_holds_and_types_node(self):
         t = self.node_template()

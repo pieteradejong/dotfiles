@@ -431,7 +431,12 @@ app for agents, launchd, local models and maintenance. It is always on as launch
 - **Agents**: below; at its end, Claude Code token counts for the last 7 days ([`scripts/app/usage.py`](../scripts/app/usage.py), D127),
   read as counts only from the session transcripts under `~/.claude/projects/`;
 - **Templates** ([`scripts/app/templates.py`](../scripts/app/templates.py), D130): each curated template's last change and its pins
-  against the latest stable releases, from the newest `template-versions-DATE.tsv`; it checks and bumps nothing;
+  against the latest stable releases, from the newest `template-versions-DATE.tsv`; it checks and bumps nothing. The report
+  is written daily at 08:30 and at login by `com.pieterdejong.templateversions`, which skips itself when one under 20 hours
+  old exists (D131). Run it now: `launchctl kickstart gui/$(id -u)/com.pieterdejong.templateversions`; stop it:
+  `launchctl bootout gui/$(id -u)/com.pieterdejong.templateversions`;
+- **"Last ran" notes** (D131): every job on the Launchd, Agents and Flows tabs says how long ago it last ran (`3 h ago`,
+  `2 d ago`, `2 w ago`): the time it last wrote to its own log, else the daily report's last run;
 - **Flows**: the views below, with a live strip above them (D129): which jobs have a process now and for how
   long, asked every 3 seconds from `/api/flows/live`; on the flow map a running job's lines move;
 - **Launchd**: first a timeline per agent ([`scripts/app/timeline.py`](../scripts/app/timeline.py), D126): a square

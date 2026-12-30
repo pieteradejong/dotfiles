@@ -695,6 +695,7 @@ class ServerTest(ServerBase):
             self.assertIn(text, body)
         self.assertNotIn("retired", body)                       # Installed: no is not expected on disk
         self.assertNotIn(EVIL, body)
+        self.assertIn('failed · 2026-11-22 03:00:00<div class="muted">last ran 9 h ago</div>', body)   # from the report's last run (D131)
         # the timeline (D126): the fixture's one report is dated today, so the newest square is the failure
         self.assertIn("Last 7 days and next 24 hours", body)
         self.assertIn('<div class="tl-name">broken<span class="streak">failing 1 day</span></div>', body)
@@ -912,6 +913,37 @@ class TimelineTest(unittest.TestCase):
         self.assertEqual(T.streak(h), 2)                         # days with no report are skipped, not counted
         self.assertEqual(T.streak(T.history(days, "other", date(2026, 12, 29))), 0)
         self.assertEqual(T.streak([{"status": "failed"}, {"status": "known"}]), 0)
+
+    def test_ago_wording_and_a_jobs_last_activity(self):
+        T = self.t
+        sys.path.insert(0, str(HERE))
+        import kit  # after the path line above
+        day = 86400
+        self.assertEqual([kit.ago(s) for s in (None, 0, 59, 60, 3599, 3600, day - 1, day, 13 * day, 14 * day, 59 * day, 60 * day, 729 * day, 730 * day)],
+                         ["", "just now", "just now", "1 min ago", "59 min ago", "1 h ago", "23 h ago", "1 d ago", "13 d ago", "2 w ago",
+                          "8 w ago", "2 mo ago", "24 mo ago", "2 y ago"])
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d)
+            (home / "logs").mkdir()
+            for name, hour in (("out.log", 3), ("cmd.log", 9), ("err.log", 5)):
+                (home / "logs" / name).write_text("x")
+                ts = datetime(2026, 12, 29, hour, 0).timestamp()
+                os.utime(home / "logs" / name, (ts, ts))
+            p = {"StandardOutPath": str(home / "logs/out.log"), "StandardErrorPath": str(home / "logs/missing.log"),
+                 "ProgramArguments": ["/bin/bash", "-c", 'mkdir -p "$HOME/logs" && exec "$HOME/x" --flag >> "$HOME/logs/cmd.log" 2>&1; y > ~/logs/err.log; z > /dev/null; w >> "$OTHER/v.log"']}
+            self.assertEqual(T.log_paths(p, home), [str(home / "logs/out.log"), str(home / "logs/missing.log"),
+                                                    str(home / "logs/cmd.log"), str(home / "logs/err.log")])
+            self.assertEqual(datetime.fromtimestamp(T.last_activity(p, home)), datetime(2026, 12, 29, 9, 0))   # the newest that exists
+            self.assertIsNone(T.last_activity({"ProgramArguments": ["/bin/true"]}, home))
+            self.assertIsNone(T.last_activity({"StandardOutPath": str(home / "nope.log")}, home))
+        now = datetime(2026, 12, 29, 13, 0)
+        rows = [{"label": "x.a", "name": "a", "status": "scheduled", "schedule": {"kind": "unknown"}, "hist": T.history([], "x.a", now.date()),
+                 "streak": 0, "ahead": [], "next": None, "order": 0, "last": datetime(2026, 12, 27, 12, 0)},
+                {"label": "x.b", "name": "b", "status": "running", "schedule": {"kind": "calendar", "at": [{"Hour": 3}]}, "hist": T.history([], "x.b", now.date()),
+                 "streak": 0, "ahead": [], "next": None, "order": 1, "last": datetime(2026, 12, 27, 12, 0)}]
+        page = T.render(rows, now)
+        self.assertIn('<span class="tl-last">ran 2 d ago</span>', page)
+        self.assertIn('<span class="tl-last">running now</span>', page)
 
     def test_rows_order_words_and_escaping(self):
         T = self.t

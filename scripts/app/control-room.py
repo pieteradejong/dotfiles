@@ -44,6 +44,7 @@ import secrets
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 import agents as A  # the agent collectors and the Agents tab
@@ -115,14 +116,22 @@ def launchd_rows(agents, inv, day):
         label = a["where"]
         seen.add(label)
         j = jobs.get(label, {})
-        rows.append({"label": label, "name": a["name"], "purpose": a["purpose"], "status": a["status"],
+        seen_at = [t for t in (a.get("last_run"), (j.get("last_run") or "").replace(" ", "T") or None) if t]
+        last = None
+        for t in seen_at:  # the job's own log, or the daily report's last run: whichever is newer
+            try:
+                at = datetime.fromisoformat(t)
+            except ValueError:
+                continue
+            last = at if last is None or at > last else last
+        rows.append({"label": label, "last": last, "name": a["name"], "purpose": a["purpose"], "status": a["status"],
                      "detail": a["detail"], "report": j.get("status"), "last_run": j.get("last_run"),
                      "result": j.get("result") or "", "flags": list(flags.get(label, [])),
                      "next": a.get("next", "")})
     for r in register_rows():
         if r["installed"] and r["label"] not in seen:
             rows.append({"label": r["label"], "name": r["label"].replace(A.OURS, ""), "purpose": "",
-                         "status": "not loaded", "detail": [f"when: {A.clean(r['trigger'])}"], "report": None,
+                         "status": "not loaded", "detail": [f"when: {A.clean(r['trigger'])}"], "report": None, "last": None,
                          "last_run": None, "result": "", "flags": ["in the register, but no plist installed"],
                          "next": ""})
     rows.sort(key=lambda r: (A.RANK.get(r["status"], 9), r["name"]))
@@ -314,15 +323,17 @@ def models_page(d):
     return shell("Models", "models", body, refresh=10)
 
 
-def launchd_page(rows, inv, timeline=""):
+def launchd_page(rows, inv, timeline="", now=None):
     def tr(r):
+        ran = (f'<div class="muted">last ran {E(kit.ago((now - r["last"]).total_seconds()))}</div>'
+               if now and r.get("last") and r["status"] != "running" else "")
         det = "; ".join(r["detail"])
         flags = "".join(f'<span class="flag">⚠ {E(f)}</span>' for f in r["flags"])
         report = (f'{E(r["report"])}' + (f' · {E(r["last_run"])}' if r["last_run"] else "")) if r["report"] else "—"
         return (f'<tr><td class="n">{A.brk(r["name"])}{"<br>" + flags if flags else ""}</td><td>{A.chip(r["status"])}</td>'
                 f'<td class="w">{A.brk(r["purpose"] or "—")}<div class="muted">{E(det)}</div>'
                 + (f'<div class="muted">next: <code>{E(r["next"])}</code></div>' if r.get("next") else "")
-                + f'</td><td>{report}</td><td class="w">{E(r["result"] or "—")}</td></tr>')
+                + f'</td><td>{report}{ran}</td><td class="w">{E(r["result"] or "—")}</td></tr>')
     head = "<tr><th>Agent</th><th>Now</th><th>Purpose · schedule</th><th>Daily report</th><th>Last result</th></tr>"
     flagged = [r for r in inv if r["flags"]]
     rest = [r for r in inv if not r["flags"]]
@@ -378,7 +389,7 @@ class ControlRoom(MA.Pages):
             rows = launchd_rows(A.collect(), inv, latest_day(cfg["reports"]))
             now = A.now().replace(tzinfo=None)
             tl = TL.render(TL.rows(rows, MA.days(cfg["reports"]), DR.AGENTS_DIR, now), now)
-            return self.send(200, launchd_page(rows, inv, tl))
+            return self.send(200, launchd_page(rows, inv, tl, now))
         return super().route(path, query)
 
 

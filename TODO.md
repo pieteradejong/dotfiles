@@ -6,6 +6,11 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
 
 ## Verify after the next scheduled runs
 
+- [ ] 2026-12-30 — D131: after the next login and the next 08:30, check `com.pieterdejong.templateversions` on the Launchd tab: one check a day (the log says "fresh … nothing checked" on the other runs), and the Templates tab shows today's date.
+- [ ] 2026-12-30 — D131: "check per job whether an update is needed" was built for the template check only (it skips itself when its report is under 20 h old). Pieter to say if every launchd job should get such a check.
+- [ ] 2026-12-30 — D131: jobs that write no log (most third-party agents) get no "last ran" note; the hour-level run log (already listed under Tooling) would cover them.
+- [ ] 2026-12-30 — D130: the Templates tab has no CI or canary column per template, and its choices (8-day stale mark, majors first) were taken by default.
+
 - [ ] D125, 2026-12-29: on the next `tests` run on GitHub, check that `app`, `control-room`, `flows`, `views`, `dags`, `tools` and `daily` pass with the modules under `scripts/app/`. A runner has no `private/`, so the Flows tab there has no catalog.
 - [ ] D123, 2026-12-26: on the next `tests` run on GitHub, check that `app` passes (Home no longer answers 500 without the private launchd register). The only red suite left should be `gate`, for `no actionlint: a warning, not a block` (the 2026-12-12 D109 line below).
 - [x] D123, 2026-12-26: on the next `tests` run on GitHub (monthly, or by hand), read how long the `control-room`, `app` and `notes` suites take. Expect seconds, not 9 minutes. If they are still slow, the hostname lookup was not the cause: look next at what Home reads that the runner lacks (the 2026-12-10 line below). Done 2026-12-26, run 52039634830 (by hand, `46e8504`): `control-room` 8 s (it was 533 s), `notes` 1 s, the whole run 834 s. Two suites were red there: `app` (Home 500 without the private register; fixed the same day, to confirm below) and `gate` (the actionlint line below).

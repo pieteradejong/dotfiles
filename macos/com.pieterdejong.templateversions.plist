@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Template version check: scripts/template-versions.py, daily at 08:30 and at every login (D131).
+  It compares every pin in the curated templates with the latest stable release and writes
+  template-versions-DATE.md and .tsv to ~/dev/audit-reports, which the control room's Templates tab
+  draws. It first looks whether a report younger than 20 hours is already there, and then does
+  nothing: so a login, a wake and the daily time together make one check a day, not three.
+  It reads the templates and asks the package registries; it changes no template.
+  Exit 1 means "a newer version exists", which is a finding, not a failure.
+  Install:   cp macos/com.pieterdejong.templateversions.plist ~/Library/LaunchAgents/
+             launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.pieterdejong.templateversions.plist
+             (and update dotfiles/private/registers/launchd.md, D69)
+  Run now:   launchctl kickstart gui/$(id -u)/com.pieterdejong.templateversions
+  Remove:    launchctl bootout gui/$(id -u)/com.pieterdejong.templateversions
+  A time missed while the Mac sleeps runs once on wake.
+  The script path goes through $HOME so no absolute home path is published here.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.pieterdejong.templateversions</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>-c</string>
+        <string>umask 077; mkdir -p "$HOME/Library/Logs/template-versions" &amp;&amp; exec "$HOME/dev/dotfiles/scripts/template-versions.py" --quiet --out "$HOME/dev/audit-reports" --if-older 20 &gt; "$HOME/Library/Logs/template-versions/launchd.out" 2&gt;&amp;1</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>8</integer>
+        <key>Minute</key>
+        <integer>30</integer>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>Nice</key>
+    <integer>10</integer>
+    <key>LowPriorityIO</key>
+    <true/>
+</dict>
+</plist>

@@ -4,6 +4,20 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-30 — A Templates tab, a daily template check, and "last ran" on every job (D130, D131)
+
+- **Templates tab** (D130): an eighth control-room tab, `/templates`. Per curated template: last commit, a verdict, the
+  share of pins that are current, and on tap the components that are behind with pinned and latest stable versions.
+  It draws the report `template-versions.py` writes and checks nothing itself.
+- **Daily check** (D131): the new launchd job `com.pieterdejong.templateversions` runs at 08:30 and at login;
+  `--if-older 20` makes it do nothing when a report under 20 hours old exists. Installed and seen running twice (one
+  check, one skip). Registered in the private launchd register and flows catalog.
+- **"Last ran" notes** (D131): one wording (`kit.ago`) on the Launchd timeline and table, the Agents cards and the
+  Flows cards, from each job's own log time or the daily report.
+- **Unverified:** the job at a real login and at 08:30; the whole `./test.sh` in one run; the iOS Simulator pass.
+- **Open** (in `TODO.md`): whether every job should get a "needed?" check; notes for jobs without a log; a CI column
+  on the Templates tab.
+
 ## 2026-12-29 — Flows tab: which jobs are running now (D129), and the access cookie (D128)
 
 **Asked:** are data flows shown in real time? Build step 1 (running flows lit up), put steps 2 and 3 in the TODO list.

@@ -38,6 +38,21 @@ def esc(s):
     return html.escape(str(s), quote=True)
 
 
+def ago(seconds):
+    """How long ago, short: "just now", "5 min ago", "3 h ago", "2 d ago", "2 w ago", "3 mo ago", "2 y ago".
+    One wording for every tab (D131); "" for None."""
+    if seconds is None:
+        return ""
+    s = int(seconds)
+    if s < 60:
+        return "just now"
+    for limit, size, unit in ((3600, 60, "min"), (86400, 3600, "h"), (14 * 86400, 86400, "d"), (60 * 86400, 7 * 86400, "w"),
+                              (730 * 86400, 30 * 86400, "mo")):
+        if s < limit:
+            return f"{s // size} {unit} ago"
+    return f"{s // (365 * 86400)} y ago"
+
+
 def soft(escaped):
     """Escaped text whose long tokens (labels, paths) may wrap after . / @ _ -, never mid-word."""
     return re.sub(r"[^\s<>]{20,}", lambda m: re.sub(r"([./@_-])", r"\1<wbr>", m.group(0)), escaped)

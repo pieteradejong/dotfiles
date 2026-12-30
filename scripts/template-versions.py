@@ -30,6 +30,11 @@ Usage:  scripts/template-versions.py                        check, markdown tabl
         scripts/template-versions.py --out DIR              also write template-versions-
                                                             YYYY-MM-DD.{md,tsv} (mode 600)
                                                             and print both paths
+        scripts/template-versions.py --out DIR --if-older HOURS
+                                                            do nothing, exit 0, when DIR already
+                                                            holds a report written less than HOURS
+                                                            ago (the daily job, which also runs at
+                                                            every login; no fetch is made)
         scripts/template-versions.py --summary              one LEVEL<TAB>text line per
                                                             template (for security-audit.sh)
         scripts/template-versions.py --apply [--dry-run]    bump the npm and pypi rows
@@ -708,12 +713,21 @@ def apply(templates, rows, dry):
 
 # --- main ----------------------------------------------------------------------------------------
 
+def newest_report_age(out_dir):
+    """Seconds since the newest template-versions-*.tsv in out_dir was written; None when there is none."""
+    try:
+        times = [p.stat().st_mtime for p in out_dir.glob("template-versions-*.tsv")]
+    except OSError:
+        return None
+    return max(0.0, dt.datetime.now().timestamp() - max(times)) if times else None
+
+
 def main(argv):
     if any(a in ("-h", "--help") for a in argv):
         print(__doc__.strip())
         return 0
     quiet = dry = do_apply = do_summary = False
-    out_dir, only = None, []
+    out_dir, only, if_older = None, [], None
     it = iter(argv)
     for a in it:
         if a == "--quiet":
@@ -724,6 +738,15 @@ def main(argv):
             do_apply = True
         elif a == "--summary":
             do_summary = True
+        elif a == "--if-older":
+            v = next(it, "")
+            try:
+                if_older = float(v)
+            except ValueError:
+                if_older = -1.0
+            if if_older < 0:
+                print("--if-older needs a number of hours", file=sys.stderr)
+                return 2
         elif a in ("--out", "--template"):
             v = next(it, None)
             if not v:
@@ -739,6 +762,14 @@ def main(argv):
     if dry and not do_apply:
         print("--dry-run only goes with --apply", file=sys.stderr)
         return 2
+    if if_older is not None:
+        if out_dir is None or do_apply:
+            print("--if-older goes with --out, and not with --apply", file=sys.stderr)
+            return 2
+        age = newest_report_age(out_dir)
+        if age is not None and age < if_older * 3600:
+            print(f"fresh: the newest report in {out_dir} is {age / 3600:.1f} h old (limit {if_older:g} h); nothing checked")
+            return 0
     if not ROOT.is_dir():
         print(f"TEMPLATES_ROOT not found: {ROOT}", file=sys.stderr)
         return 2
