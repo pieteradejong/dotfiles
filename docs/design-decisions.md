@@ -5247,3 +5247,34 @@ reach the port on this Mac that a control room is there; the `Server` header alr
 the 403 text and that the token is not in it. `./test.sh` suites `ruff`, `control-room`, `app`, `notes`: each exit 0.
 NOT YET: which of the two causes Pieter hit (it was not observed; the server keeps no request log), and the whole
 `./test.sh` in one run.
+
+## D129 — The Flows tab shows which jobs are running now; the map's lines move while they do · 2026-12-29
+
+**Problem.** The Flows tab was a still picture of each flow's last result, redrawn at most once a minute. Pieter asked
+whether data flows are shown in real time; they were not. Of three steps (which flows run now, how fast data moves,
+the transfer's own progress), he chose to build the first and list the other two.
+
+**Decision.** `flows.live()` and `/api/flows/live` answer which flows have a process now and for how long, from
+`launchctl list` and `ps`. The page asks every 3 seconds while it is on screen. A strip above the views names what
+runs; on the flow map the running job's lines become moving dashes and its boxes are outlined.
+- A flow is linked to a launchd job by its own check, or by the pipeline that carries it (the catalog's `dags`
+  section). Without the second link only 3 of 23 backup flows could ever light up; the nightly docs backup carries 7.
+- An always-on watcher is outlined and counted, without motion: a line that always moves says nothing.
+- The strip is in the page, not in the cached draw, so the 60-second cache of the page stays.
+
+**Rejected.**
+- *Redraw the whole page every few seconds.* A draw reads every script and log the catalog names (about 1 s).
+- *Server-sent events.* One more long-lived connection type in a stdlib server, for a 3-second question that costs one
+  `launchctl list` and at most one `ps` per running job.
+- *Show bytes moving now.* That is step 2; the moving dashes mean "this job has a process", and the docs say so.
+
+**Cost.** Motion without measurement: the dashes move at one speed whatever the job is doing. A job started by hand
+is not seen. A pipeline lights all its routes at once, not the one it is working on. Most of the day nothing runs.
+
+**Verified:** 2026-12-29. `python3 scripts/test-maintenance-app.py`: 20 tests OK (2 new: the endpoint, its 403 and the
+page hook; and which flows count as running, with this process as the live pid and a pid that does not exist).
+`./test.sh` suites `ruff`, `coverage`, `app`, `flows`, `views`, `control-room`, `docs`: each exit 0. On a spare port with
+a `launchctl` stub that reported a `sleep` as the docs backup job (no backup was started), the API listed its 7 flows
+and the page showed `Running now: docs backup (7 routes) · 53 s` with the 7 lines dashed (screenshot looked at). Mobile
+audit on `/flows`, five devices and a throttled load: `0 FAIL · 0 WARN`, exit 0. NOT YET: seen with a real job running
+(the next is the 03:00 docs backup), and the whole `./test.sh` in one run.

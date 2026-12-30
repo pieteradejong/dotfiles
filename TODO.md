@@ -200,6 +200,7 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
 
 ## Needs Pieter
 
+- [ ] 2026-12-29: simulated public version of the control room on Vercel (invented data, replayed in a loop, in a folder `simulated/`). Agreed in principle, not built. Four choices open: a week with a failure and a fix, or steady activity; frames drawn by the real code, or drawn in the browser; inside `dotfiles/simulated/`, or its own repo; indexed by search engines, or by link only. The first public deploy needs an OK.
 - [ ] 2026-12-29, D128: after `control-room open`, does the plain address `http://127.0.0.1:8750/` still say forbidden in the browser you use? If yes, say which browser and how you opened it: the cause of the two forbiddens was not observed.
 - [ ] D125, 2026-12-29: two stale pages are left in `~/dev/audit-reports/`: `dashboard.html` and `flows/flows.html`. Nothing writes or serves them any more. Move them to the Trash, or say to leave them; a delete needs your OK.
 - [ ] D79, 2026-11-17: approve creating the private canary repo: `gh repo create pieteradejong/template-ci-canary --private --description "Generated: curated template CI runs (dotfiles D79)"`, with a README saying it is generated and the GitHub baseline (`github-security-sweep.sh --check`). Then run `scripts/template-canary.sh --only ts-web/minimal-mvp`, check the run in `gh run list -R pieteradejong/template-ci-canary`, then run all 7. Record the result in D79's `Verified:`. A red template there is fixed in `~/dev/templates`, with its own changelog line.
@@ -295,6 +296,9 @@ Planned additions, each with its reference doc. Nothing here is built yet. Sourc
 
 ## Tooling
 
+- [ ] 2026-12-29, D129, real-time flows step 2: show how fast data moves on a running flow. Sample the job's processes every few seconds for network and disk bytes (`nettop`, the process accounting calls; no admin rights expected, not yet tested on this Mac) and draw bytes per second as line thickness or a rate on the flow.
+- [ ] 2026-12-29, D129, real-time flows step 3: show the transfer's own progress (files done, bytes left, time remaining). The backup wrappers would have to expose what their tool reports; touches each backup job.
+- [ ] 2026-12-29, D129: a flow run by hand from a terminal is not seen as running (only launchd jobs are), and the live view is empty most of the day because jobs run for minutes, mostly at night. Consider a "last run, replayed" mode.
 - [ ] 2026-12-29, D127: the token section shows counts only. Not built: cost in money (needs a price table kept current), plan limits, and a longer history than 7 days (Claude Code deletes old transcripts, so that needs a daily total written to a file).
 - [ ] 2026-12-29, asked by Pieter: control room, investigate colour schemes and themes that make the pages give clear insight and look good (one palette for all tabs, light and dark, checked for colour-blind readers). Related: the three stylesheets not yet merged (D125).
 - [ ] 2026-12-29, asked by Pieter: control room, show through animation what is happening live in the system (a job starting or finishing, a session going busy or waiting, a model loading). Investigate first: which events can be seen as they happen, and motion that respects `prefers-reduced-motion`.

@@ -19,6 +19,11 @@ interval) · never run · not installed · manual · one-time · unknown; the wo
 What it never does: print a log line (a log can hold file names, the D70 rule the daily report
 follows); send anything off the Mac; write a file.
 
+Live:   /api/flows/live (live() here) says which flows have a process right now and for how long, from
+        `launchctl list` and `ps`. The page asks every 3 seconds while it is on screen, lights the
+        running flow's lines on the map and names it above the tabs (D129). An always-on watcher is
+        shown as "watching", without motion. It says a job is running, not how much data moves.
+
 Usage:  scripts/app/flows.py --stdout      print the HTML (tests, a look without the server)
         scripts/app/flows.py --json        print the evaluated flows
         options: --catalog FILE  -h
@@ -56,6 +61,8 @@ SCRIPTS_REPO = Path(os.environ.get("FLOWS_REPO") or REPO)  # whose bin/, scripts
 RUN_DAYS = int(os.environ.get("FLOWS_DAYS") or 14)
 TAIL_BYTES = 65536
 PAGE_TTL = 60  # seconds a drawn page is kept
+PS = os.environ.get("PS", "ps")
+LIVE_EVERY = 3  # seconds between the page's questions to /api/flows/live
 
 # Worst first. "ok" is best; the informational statuses sit between.
 RANK = {"failing": 7, "stale": 6, "never run": 5, "not installed": 4, "unknown": 3,
@@ -533,6 +540,16 @@ svg text{fill:var(--ink)}.colhead,.tick{fill:var(--muted)!important;font-weight:
 .dot.s-manual,.mark.s-manual{fill:var(--manual)}.dot.s-one-time,.mark.s-one-time{fill:var(--once)}
 .edge{fill:none;stroke:var(--edge);stroke-width:1.6;opacity:.9}
 .edge.s-failing{stroke:var(--fail)}.edge.s-stale{stroke:var(--stale)}.edge.s-never-run{stroke:var(--never)}.edge.s-ok{stroke:var(--ok)}
+.edge.live{stroke:var(--manual);stroke-width:3.2;stroke-dasharray:7 7;opacity:1;animation:flowing .7s linear infinite}
+.map.focus .edge.live{opacity:1}
+@keyframes flowing{to{stroke-dashoffset:-14}}
+.node.live rect{stroke:var(--manual);stroke-width:2.4}.node.watch rect{stroke:var(--ok);stroke-width:2}
+#live{display:none;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--line);border-radius:8px;padding:8px 12px;margin:10px 0;font-size:14px}
+.js #live{display:block}#live.on{border-left-color:var(--manual)}#live.bad{border-left-color:var(--stale)}
+#live .run{display:inline-block;background:var(--manual-bg);color:var(--manual);border-radius:999px;padding:1px 9px;font-weight:600;margin:2px 4px 2px 0}
+#live .beat{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--manual);margin-right:6px;animation:beat 1.2s ease-in-out infinite}
+@keyframes beat{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.edge.live,#live .beat{animation:none}}
 .map.focus .edge{opacity:.12}.map.focus .edge.hl{opacity:1;stroke-width:2.6}
 .grid{stroke:var(--line)}.rowlabel{font-weight:600}.marklabel{fill:var(--muted)!important;font-size:11px}
 .legend{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
@@ -581,6 +598,22 @@ function select(g){svg.querySelectorAll('.node').forEach(n=>n.classList.remove('
   const label=kind==='src'?D.sources[k]:D.destinations[k];
   detail.innerHTML=`<p><b>${esc(label)}</b> — ${ids.length} flow(s)</p><ul>`+ids.map(i=>`<li>${chip(byId[i].status)} ${esc(byId[i].name)}</li>`).join('')+'</ul>';}
  svg.classList.add('focus');svg.querySelectorAll('.edge').forEach(e=>e.classList.toggle('hl',ids.includes(e.dataset.flow)&&(key.startsWith('flow:')||e.dataset.node===key)));}
+const liveBox=document.getElementById('live');
+function dur(s){if(s==null)return'';return s<90?s+' s':s<5400?Math.round(s/60)+' min':(s/3600).toFixed(1)+' h'}
+function jobs(rows){const m=new Map();rows.forEach(r=>{const j=m.get(r.job);if(j)j.n++;else m.set(r.job,{job:r.job,name:r.name,seconds:r.seconds,n:1})});return[...m.values()]}
+function paint(L,failed){const run=L.running.filter(r=>!r.always),watch=L.running.filter(r=>r.always);
+ const on=new Set(run.map(r=>r.id)),w=new Set(watch.map(r=>r.id));
+ if(svg){svg.querySelectorAll('.edge').forEach(e=>e.classList.toggle('live',on.has(e.dataset.flow)));
+  svg.querySelectorAll('.node[data-key^="flow:"]').forEach(g=>{const id=g.dataset.key.slice(5);g.classList.toggle('live',on.has(id));g.classList.toggle('watch',w.has(id))});}
+ liveBox.className=failed||!L.ok?'bad':run.length?'on':'';
+ const at=esc((L.generated||'').slice(11));
+ liveBox.innerHTML=failed?'⚠️ Live state is not updating.':!L.ok?'⚠️ Live state cannot be read (launchctl or the catalog).':
+  (run.length?`<span class="beat"></span><b>Running now:</b> `+jobs(run).map(j=>`<span class="run">${esc(j.n>1?j.job.replace(/_/g,' ')+' ('+j.n+' routes)':j.name)}${j.seconds==null?'':' · '+dur(j.seconds)}</span>`).join(''):
+   '<b>Nothing is running right now.</b> ')+
+  `<span class="muted">${watch.length?watch.length+' always-on watcher'+(watch.length>1?'s':'')+' up · ':''}checked ${at} · every %EVERY% s</span>`}
+async function liveTick(){if(document.hidden)return;try{const r=await fetch('/api/flows/live',{cache:'no-store',credentials:'same-origin'});
+ if(!r.ok)throw new Error(r.status);paint(await r.json(),false)}catch(e){paint({running:[],ok:false},true)}}
+if(liveBox){liveTick();setInterval(liveTick,%EVERY%000);document.addEventListener('visibilitychange',liveTick)}
 if(svg){svg.querySelectorAll('.node').forEach(g=>{g.addEventListener('click',()=>select(g));
  g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(g)}})});}
 """
@@ -610,6 +643,7 @@ def render_html(d):
 <p class="muted">As of {E(d["generated"])}, from <code>private/registers/flows.json</code> and live job state. Local page; nothing here leaves the Mac.</p>
 <div class="summary">{summary}</div>
 {attn}
+<div id="live" role="status" aria-live="polite">Checking what is running…</div>
 <nav class="tabs" role="tablist">
 <button data-view="map" role="tab">Flow map</button><button data-view="graph" role="tab">Scripts graph</button>
 <button data-view="runs" role="tab">Run history</button><button data-view="dags" role="tab">DAGs</button><button data-view="when" role="tab">Schedule</button>
@@ -636,10 +670,68 @@ def render_html(d):
 <script type="application/json" id="flows-data">{data}</script>
 <script type="application/json" id="graph-data">{V.data_json(d["graph"])}</script>
 """
-    return kit.shell("Flows", "flows", body, CSS + V.CSS + G.CSS, JS + V.JS)
+    return kit.shell("Flows", "flows", body, CSS + V.CSS + G.CSS, JS.replace("%EVERY%", str(LIVE_EVERY)) + V.JS)
 
 
 _cache = {"t": 0.0, "key": None, "page": None}
+_catalog = {"sig": None, "flows": []}
+
+
+def elapsed(text):
+    """ps's etime, "[[dd-]hh:]mm:ss", as seconds; None when it is not one."""
+    m = re.fullmatch(r"(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)", text.strip())
+    if not m:
+        return None
+    d, h, mi, s = (int(x or 0) for x in m.groups())
+    return ((d * 24 + h) * 60 + mi) * 60 + s
+
+
+def running_for(pid):
+    """How long a process has been running, in seconds, from ps; None when ps cannot say."""
+    try:
+        out = subprocess.run([PS, "-o", "etime=", "-p", str(int(pid))], capture_output=True, text=True, timeout=5, check=False).stdout
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return elapsed(out)
+
+
+def live(catalog_path=None, launchctl=None):
+    """The flows that have a process now: [{id, name, kind, always, job, seconds}], always-on watchers
+    last. A flow is found through its own launchd check or through the pipeline job that carries it
+    (the catalog's dags section); "job" is that pipeline's id, the same for every flow it carries.
+    Reads the catalog (kept until the file changes), `launchctl list` and `ps`; runs and writes nothing else."""
+    path = Path(catalog_path or CATALOG)
+    try:
+        st = path.stat()
+        sig = (str(path), st.st_mtime_ns, st.st_size)
+        if _catalog["sig"] != sig:
+            cat = json.loads(path.read_text())
+            flows = cat.get("flows") or []
+            via = {}  # a flow's pipeline job (the dags section): one launchd job can carry several flows
+            for g in (cat.get("dags") or {}).get("dags") or []:
+                if g.get("label"):
+                    for fid in g.get("flows") or []:
+                        via.setdefault(fid, []).append((g["label"], g.get("trigger") == "fswatch", g.get("id", "")))
+            _catalog.update(sig=sig, flows=[
+                {"id": f["id"], "name": f.get("name", f["id"]), "kind": f.get("kind", "backup"),
+                 "jobs": [(c["launchd"], bool(c.get("running")), "") for c in f.get("checks") or [] if c.get("launchd")]
+                         + via.get(f["id"], [])}
+                for f in flows if isinstance(f, dict) and f.get("id")])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {"generated": f"{DR.now():%Y-%m-%d %H:%M:%S}", "ok": False, "running": []}
+    lc = DR.launchctl_list("") if launchctl is None else launchctl
+    rows, seconds = [], {}
+    for f in _catalog["flows"]:
+        for label, always, job in f["jobs"]:
+            pid = (lc or {}).get(label, (None, None))[0]
+            if pid:
+                if pid not in seconds:
+                    seconds[pid] = running_for(pid)
+                rows.append({"id": f["id"], "name": f["name"], "kind": f["kind"], "always": always,
+                             "job": job or f["id"], "seconds": seconds[pid]})
+                break
+    rows.sort(key=lambda r: (r["always"], r["name"].lower()))
+    return {"generated": f"{DR.now():%Y-%m-%d %H:%M:%S}", "ok": lc is not None, "running": rows}
 
 
 def page(catalog_path=None, ttl=PAGE_TTL):

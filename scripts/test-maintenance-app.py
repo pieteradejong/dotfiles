@@ -155,6 +155,49 @@ class App(unittest.TestCase):
         self.assertIn('<a href="/dashboard" aria-current=page>', body)
         self.assertEqual(self.get("/dashboard", token=False)[0].status, 403)
 
+    def test_live_flows_endpoint_and_page_hook(self):
+        r, body = self.get("/api/flows/live")
+        self.assertEqual(r.status, 200)
+        self.assertEqual(r.getheader("Content-Type"), "application/json")
+        d = json.loads(body)
+        self.assertEqual((d["ok"], d["running"]), (True, []))   # the stub launchctl lists nothing
+        self.assertRegex(d["generated"], r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$")
+        self.assertEqual(self.get("/api/flows/live", token=False)[0].status, 403)
+        _, page = self.get("/flows")
+        self.assertIn('<div id="live" role="status" aria-live="polite">', page)
+        self.assertIn("fetch('/api/flows/live'", page)
+        self.assertIn("prefers-reduced-motion:reduce", page)    # the moving lines stop for readers who ask
+
+    def test_live_flows_which_have_a_process(self):
+        import flows
+        self.assertEqual([flows.elapsed(x) for x in ("00:07", "01:02", "02:03:04", "1-02:03:04", " 12:00\n", "", "x")],
+                         [7, 62, 7384, 93784, 720, None, None])
+        me, gone = os.getpid(), 2 ** 22 + 12345                 # this process, and a pid that does not exist
+        cat = Path(self.tmp.name) / "live-catalog.json"
+        cat.write_text(json.dumps({
+            "flows": [{"id": "own", "name": "Own check", "checks": [{"launchd": "x.own"}]},
+                      {"id": "watch", "name": "A watcher", "kind": "maintenance", "checks": [{"launchd": "x.watch", "running": True}]},
+                      {"id": "idle", "name": "Idle", "checks": [{"launchd": "x.idle"}]},
+                      {"id": "a", "name": f"Route A {EVIL}", "checks": [{"state": "a"}]}, {"id": "b", "name": "Route B"},
+                      {"id": "manual", "name": "By hand", "checks": []}, {"name": "no id"}, "junk"],
+            "dags": {"dags": [{"id": "pipe_line", "label": "x.pipe", "trigger": "launchd", "flows": ["a", "b", "nope"]},
+                              {"id": "by_hand", "trigger": "manual", "flows": ["manual"]}]}}))
+        lc = {"x.own": (me, 0), "x.watch": (me, 0), "x.idle": (None, 0), "x.pipe": (gone, None)}
+        d = flows.live(cat, lc)
+        self.assertTrue(d["ok"])
+        rows = {r["id"]: r for r in d["running"]}
+        self.assertEqual(sorted(rows), ["a", "b", "own", "watch"])
+        self.assertEqual([r["id"] for r in d["running"]][-1], "watch")            # always-on last
+        self.assertEqual((rows["a"]["job"], rows["b"]["job"], rows["own"]["job"]), ("pipe_line", "pipe_line", "own"))
+        self.assertIsInstance(rows["own"]["seconds"], int)
+        self.assertIsNone(rows["a"]["seconds"])                                    # ps knows no such process
+        self.assertEqual((rows["watch"]["always"], rows["own"]["always"]), (True, False))
+        self.assertEqual(flows.live(cat, {})["running"], [])
+        missing = flows.live(Path(self.tmp.name) / "none.json", lc)
+        self.assertEqual((missing["ok"], missing["running"]), (False, []))
+        cat.write_text("{not json")
+        self.assertFalse(flows.live(cat, lc)["ok"])
+
     def test_flows_tab_without_a_catalog_says_so(self):
         import flows
         page = flows.page(Path(self.tmp.name) / "no-such-catalog.json")

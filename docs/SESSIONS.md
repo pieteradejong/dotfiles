@@ -4,6 +4,20 @@ One dated section per session that changed this repo, newest first (`~/dev/CLAUD
 workflow, step 6; D68). This repo is public: nothing private goes here. Workspace-level sessions
 are logged outside it.
 
+## 2026-12-29 — Flows tab: which jobs are running now (D129), and the access cookie (D128)
+
+**Asked:** are data flows shown in real time? Build step 1 (running flows lit up), put steps 2 and 3 in the TODO list.
+Before that: two "forbidden" pages, and a simulated public version for Vercel (ideas discussed, not built, four choices open).
+
+**Done:** `/api/flows/live`, the live strip and the moving lines on the flow map; the control room's access cookie lasts
+30 days and its 403 page says what to run.
+
+**Checked:** 20 and 49 tests OK; related suites exit 0; mobile audit on `/flows`: `0 FAIL · 0 WARN`, exit 0.
+
+**Not verified:** the live view with a real job running; which cause the two forbiddens had; the whole `./test.sh`.
+
+**Open (TODO.md):** real-time steps 2 and 3; jobs run by hand; a replay mode; the simulated Vercel version waits for choices.
+
 ## 2026-12-29 — Agents tab: Claude Code token counts (D127)
 
 **Asked:** "can we add token usage?", then yes to token counts read from the session transcripts. Also asked, for later:
