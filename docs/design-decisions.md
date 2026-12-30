@@ -5221,3 +5221,29 @@ bad lines, and the window, folding and refresh). `./test.sh` suites `ruff`, `cov
 `flows`, `daily`, `notes`: each exit 0. On the real files a control room on a spare port counted 226.5M tokens over 7
 days from 58 files and answered in 0.07 s. Mobile audit on `/agents`, five devices and a throttled load:
 `0 FAIL · 0 WARN`, exit 0. NOT YET: the whole `./test.sh` in one run.
+
+## D128 — The control room's access cookie lasts 30 days, and its 403 page says how to get in · 2026-12-29
+
+**Problem.** Pieter met a bare `forbidden` twice in one day when opening the control room by its address. The access
+cookie had no lifetime, so it ended when the browser quit and never existed in a second browser or profile; the 403
+page was one word and gave no way forward.
+
+**Decision.** `kit.App` takes two optional settings. With `cookie_days`, the cookie gets `Max-Age`; the control room
+sets 30. With `forbidden`, the 403 page adds text after the word; the control room's says the browser has no access
+cookie and to run `control-room open`. The page never holds the token. The notes app sets neither and is unchanged.
+
+**Rejected.**
+- *No token on loopback.* Any page in any browser on this Mac could then read the control room; the token and the Host
+  check are what stop that (D96, D100).
+- *A cookie with no end.* The token file does not rotate, but a bounded cookie means a browser that is no longer used
+  loses access by itself.
+- *A login form on the 403 page.* It would ask for the token to be pasted, which trains the wrong habit; the command
+  hands it over without showing it.
+
+**Cost.** A browser that was let in keeps access for 30 days without the command. The 403 text tells anyone who can
+reach the port on this Mac that a control room is there; the `Server` header already did.
+
+**Verified:** 2026-12-29. `python3 scripts/app/test-control-room.py`: 49 tests OK; `test_guards` pins `Max-Age=2592000`,
+the 403 text and that the token is not in it. `./test.sh` suites `ruff`, `control-room`, `app`, `notes`: each exit 0.
+NOT YET: which of the two causes Pieter hit (it was not observed; the server keeps no request log), and the whole
+`./test.sh` in one run.

@@ -54,6 +54,10 @@ import web as MA  # the pages drawn from files: Maintenance, Audit, Flows
 E = html.escape
 CSP = A.CSP
 TAB_PATHS = {"/", "/agents", "/launchd", "/models", "/maintenance", "/memory", "/live", "/dashboard", "/flows"}
+COOKIE_DAYS = 30  # the browser keeps the access cookie this long, so the plain address keeps working (D128)
+FORBIDDEN = ("\nThis browser has no access cookie for the control room (a new browser or profile, or the cookie expired).\n"
+             "In a terminal on this Mac, run:\n\n    control-room open\n\n"
+             "It opens the control room in your default browser, with access for 30 days.\n")
 INVENTORY_TTL = 30  # seconds: launchctl print per LaunchDaemon is slow, so the plist inventory is cached
 _inventory = {"t": 0.0, "rows": None}
 
@@ -411,7 +415,7 @@ def main(argv):
     port = srv.server_address[1]
     stable = token is not None
     token = token or secrets.token_urlsafe(24)
-    srv.cfg = {"token": token, "cookie": "cr", "csp": CSP, "reports": args.reports,
+    srv.cfg = {"token": token, "cookie": "cr", "csp": CSP, "cookie_days": COOKIE_DAYS, "forbidden": FORBIDDEN, "reports": args.reports,
                "hosts": {f"127.0.0.1:{port}", f"localhost:{port}"}}
     url = f"http://127.0.0.1:{port}/?t={token}"
     shown = f"http://127.0.0.1:{port}/ (token in {args.token_file})" if stable else url

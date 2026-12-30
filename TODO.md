@@ -200,6 +200,7 @@ only; this file is public. Workspace-wide items: `~/dev/TODO.md`. Decisions: `do
 
 ## Needs Pieter
 
+- [ ] 2026-12-29, D128: after `control-room open`, does the plain address `http://127.0.0.1:8750/` still say forbidden in the browser you use? If yes, say which browser and how you opened it: the cause of the two forbiddens was not observed.
 - [ ] D125, 2026-12-29: two stale pages are left in `~/dev/audit-reports/`: `dashboard.html` and `flows/flows.html`. Nothing writes or serves them any more. Move them to the Trash, or say to leave them; a delete needs your OK.
 - [ ] D79, 2026-11-17: approve creating the private canary repo: `gh repo create pieteradejong/template-ci-canary --private --description "Generated: curated template CI runs (dotfiles D79)"`, with a README saying it is generated and the GitHub baseline (`github-security-sweep.sh --check`). Then run `scripts/template-canary.sh --only ts-web/minimal-mvp`, check the run in `gh run list -R pieteradejong/template-ci-canary`, then run all 7. Record the result in D79's `Verified:`. A red template there is fixed in `~/dev/templates`, with its own changelog line.
 - [ ] D79, 2026-11-17: decide whether the weekly audit runs the template canary unattended (each run pushes 7 `canary/*` branches to the private repo). If yes, make it a section 12 behind the existing `--templates`-style flag and record the standing OK in D79. Until then it runs by hand after a template change.

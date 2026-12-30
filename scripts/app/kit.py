@@ -121,7 +121,9 @@ class LocalServer(ThreadingHTTPServer):
 class App(BaseHTTPRequestHandler):
     """The guards and the headers, once. A subclass gives route(path, query): it answers with
     self.send(...) and returns True, or returns None for a path it does not serve (404 here).
-    self.server.cfg holds "token", "hosts", and optionally "cookie" and "csp"."""
+    self.server.cfg holds "token", "hosts", and optionally "cookie", "csp", "cookie_days" (how long
+    the browser keeps the cookie; without it, until the browser quits) and "forbidden" (what the
+    403 page says after "forbidden": how to get in, never the token)."""
     server_version = "local"  # a subclass names its app
     sys_version = ""
     errors = (OSError, ValueError, KeyError)  # what a route may raise: answered with a bare 500
@@ -161,10 +163,12 @@ class App(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         query = parse_qs(url.query)
         if not self.authorised(query):
-            return self.send(403, "forbidden\n", "text/plain; charset=utf-8")
+            return self.send(403, "forbidden\n" + self.server.cfg.get("forbidden", ""), "text/plain; charset=utf-8")
         cfg, path = self.server.cfg, url.path
         if "t" in query:  # take the token out of the address bar, keep it in a cookie
             cookie = f"{cfg.get('cookie', 'ma')}={cfg['token']}; HttpOnly; SameSite=Strict; Path=/"
+            if cfg.get("cookie_days"):
+                cookie += f"; Max-Age={int(cfg['cookie_days']) * 86400}"
             return self.send(303, "", extra=(("Location", path or "/"), ("Set-Cookie", cookie)))
         try:
             if self.route(path, query):
